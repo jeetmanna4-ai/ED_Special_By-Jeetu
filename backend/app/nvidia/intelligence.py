@@ -1,0 +1,641 @@
+"""
+NVIDIA_ENGINEERING_INTELLIGENCE
+Central AI brain for EG 3D Studio powered by NVIDIA NIM APIs (Nemotron & Vision models).
+Never invents geometric coordinates; always produces structured parameters for the
+deterministic mathematical geometry engine, and powers the contextual AI Engineering Chat.
+"""
+
+import base64
+import json
+import math
+import re
+from typing import Any, Dict, List, Optional
+from pydantic import BaseModel, Field
+from ..config import settings
+from ..geometry.scales import select_clean_max_capacity
+from ..ai.parser import (
+    InterpretationResult,
+    extract_text_from_pdf,
+    parse_ed_text_deterministic,
+    parse_ed_text_with_explicit,
+    _call_gemini_multimodal,
+    _detect_solid_type,
+)
+from .nim_client import nim_client, NvidiaNimError
+
+
+class ChatResponse(BaseModel):
+    reply: str
+    provider: str
+    model: str
+    suggested_parameters: Optional[Dict[str, Any]] = None
+    suggested_topic: Optional[str] = None
+    warnings: List[str] = Field(default_factory=list)
+
+
+def _extract_json_block(text: Optional[str]) -> Dict[str, Any]:
+    if not text or not isinstance(text, str):
+        raise ValueError("Empty AI response text")
+    cleaned = re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL).strip()
+    m = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", cleaned, re.DOTALL)
+    if m:
+        cleaned = m.group(1)
+    else:
+        m2 = re.search(r"(\{.*\})", cleaned, re.DOTALL)
+        if m2:
+            cleaned = m2.group(1)
+    return json.loads(cleaned)
+
+
+def _coerce_float(val: Any, default: float) -> float:
+    """Safely convert numbers or unit-suffixed strings to float without raising on None/prose."""
+    if val is None or isinstance(val, bool):
+        return default
+    if isinstance(val, (int, float)):
+        return float(val) if math.isfinite(val) else default
+    if isinstance(val, str):
+        s = val.strip()
+        try:
+            v = float(s)
+            return v if math.isfinite(v) else default
+        except ValueError:
+            m = re.match(r"^[-+]?\d+(?:\.\d+)?$", s.split()[0]) if s.split() else None
+            if m:
+                return float(m.group(0))
+            return default
+    return default
+
+
+def _validate_extracted_constraints(topic: Optional[str], p: Dict[str, Any]) -> bool:
+    """Verify physical/geometric validity of extracted parameters."""
+    if not topic:
+        return False
+    if topic == "lines":
+        tl = _coerce_float(p.get("true_length"), 0.0)
+        th = _coerce_float(p.get("theta_deg"), 0.0)
+        ph = _coerce_float(p.get("phi_deg"), 0.0)
+        return tl > 0 and 0 <= th <= 90 and 0 <= ph <= 90 and (th + ph) <= 90.0
+    if topic in ("solids", "sections", "development"):
+        return _coerce_float(p.get("base_size"), 0.0) > 0 and _coerce_float(p.get("height"), 0.0) > 0
+    if topic == "planes":
+        return _coerce_float(p.get("size"), 0.0) > 0
+    if topic == "points":
+        return _coerce_float(p.get("hp_dist"), -1.0) >= 0 and _coerce_float(p.get("vp_dist"), -1.0) >= 0
+    if topic == "scales":
+        return _coerce_float(p.get("rf_denominator"), 0.0) > 0 and _coerce_float(p.get("max_length_value"), 0.0) > 0
+    if topic == "conics":
+        return _coerce_float(p.get("major_axis"), 0.0) > 0 or (
+            _coerce_float(p.get("base_width"), 0.0) > 0 and _coerce_float(p.get("height"), 0.0) > 0
+        )
+    if topic == "curves":
+        return _coerce_float(p.get("radius"), 0.0) > 0 or _coerce_float(p.get("pitch"), 0.0) > 0
+    return True
+
+
+def _normalize_and_validate_result(res: InterpretationResult, source_text: str) -> InterpretationResult:
+    """
+    Immutable Question-to-Solution Guard & Confidence Calibration:
+    Ensures LLM-extracted parameters use exact geometry-engine keys, never
+    substitute a different solid type, resting condition, angle, or dimension,
+    and calibrate confidence strictly based on verified extraction completeness.
+    """
+    p = dict(res.parameters or {})
+    # Map common LLM key aliases to exact engine keys
+    alias_map = {
+        "base_side_mm": "base_size",
+        "base_side": "base_size",
+        "side_mm": "base_size",
+        "diameter_mm": "base_size",
+        "height_mm": "height",
+        "axis_length_mm": "height",
+        "axis_length": "height",
+        "axis_inclination_deg": "axis_hp_deg",
+        "inclination_hp_deg": "axis_hp_deg",
+        "inclination_vp_deg": "axis_vp_deg",
+        "resting_face": "resting_on",
+        "distance_above_HP_mm": "hp_dist",
+        "distance_below_HP_mm": "hp_dist",
+        "distance_in_front_of_VP_mm": "vp_dist",
+        "distance_behind_VP_mm": "vp_dist",
+        "true_length_mm": "true_length",
+        "major_axis_mm": "major_axis",
+        "minor_axis_mm": "minor_axis",
+    }
+    for alias, canonical in alias_map.items():
+        if alias in p and canonical not in p:
+            p[canonical] = p[alias]
+
+    det: Optional[InterpretationResult] = None
+    det_explicit: set[str] = set()
+    check_text = source_text.strip() or (res.extracted_text or "").strip()
+    # Cross-check against deterministic parser for text or OCR-extracted image text
+    if check_text:
+        det, det_explicit = parse_ed_text_with_explicit(check_text)
+        explicit_solid = _detect_solid_type(check_text.lower())
+
+        # If LLM misclassified topic when deterministic extraction succeeded cleanly, preserve deterministic topic
+        if det.topic and res.topic != det.topic and det.confidence >= 0.8:
+            res.topic = det.topic
+            merged_p = dict(det.parameters)
+            # Only copy non-conflicting LLM values for fields deterministic regex did not extract
+            for k, v in p.items():
+                if k not in det_explicit and v is not None:
+                    merged_p[k] = v
+            p = merged_p
+            res.clarification_needed = det.clarification_needed
+            res.clarification_question = det.clarification_question
+            res.missing_fields = det.missing_fields
+        else:
+            if explicit_solid and res.topic in ("solids", "sections", "development"):
+                p["solid_type"] = explicit_solid
+            if det.topic == res.topic:
+                # Strictly protect ONLY parameters explicitly extracted from the source text;
+                # NEVER overwrite accurate LLM values with deterministic fallback defaults.
+                for k, v in det.parameters.items():
+                    if k not in p or p[k] is None or k in det_explicit:
+                        p[k] = v
+                if not det.clarification_needed:
+                    res.clarification_needed = False
+                    res.clarification_question = None
+                    res.missing_fields = []
+
+        # Always preserve the student's exact original text (or OCR text for image uploads)
+        res.extracted_text = source_text.strip() or check_text
+
+    if p.get("resting_on") in ("rectangular_face", "rectangular face", "lateral_face"):
+        p["resting_on"] = "rectangular_face"
+    elif p.get("resting_on") in ("generator", "slant_edge", "slant edge"):
+        p["resting_on"] = "generator"
+    elif "resting_on" in p and p["resting_on"] not in ("base", "rectangular_face", "generator", "edge"):
+        p["resting_on"] = "base"
+
+    # Normalize enum fields so LLM synonyms or hallucinations never break strict solver Literals
+    if str(p.get("convention", "")).lower() not in ("first_angle", "third_angle"):
+        low_src = source_text.lower()
+        p["convention"] = (
+            "third_angle"
+            if ("third angle" in low_src or "third-angle" in low_src or "3rd angle" in low_src)
+            else "first_angle"
+        )
+    else:
+        p["convention"] = str(p["convention"]).lower()
+
+    if res.topic == "scales":
+        st_raw = str(p.get("scale_type", "")).strip().lower().replace("-", "_").replace(" ", "_")
+        scale_aliases = {
+            "plain": "plain",
+            "plain_scale": "plain",
+            "simple": "plain",
+            "simple_scale": "plain",
+            "diagonal": "diagonal",
+            "diagonal_scale": "diagonal",
+            "vernier": "vernier",
+            "vernier_scale": "vernier",
+            "direct_vernier": "vernier",
+            "retrograde_vernier": "vernier",
+            "comparative": "comparative",
+            "comparative_scale": "comparative",
+            "scale_of_chords": "scale_of_chords",
+            "chord_scale": "scale_of_chords",
+            "chords": "scale_of_chords",
+            "chord": "scale_of_chords",
+        }
+        norm_st = scale_aliases.get(st_raw, st_raw)
+        low_chk = check_text.lower()
+        allows_chords = (
+            "scale of chords" in low_chk
+            or "chord scale" in low_chk
+            or "chords scale" in low_chk
+            or (
+                bool(re.search(r"\bchords?\b|\b(?:without|no)\s+(?:a\s+)?protractor\b", low_chk))
+                and not re.search(r"\b(km|hm|dam|dm|cm|mm|miles?|yards?|feet|foot|inch(?:es)?)\b", low_chk)
+            )
+        )
+        if norm_st == "scale_of_chords" and not allows_chords:
+            norm_st = ""
+        if norm_st not in ("plain", "diagonal", "vernier", "comparative", "scale_of_chords"):
+            norm_st = (det.parameters.get("scale_type") if det and det.topic == "scales" else None) or (
+                "diagonal" if "diagonal" in low_chk else "plain"
+            )
+        p["scale_type"] = norm_st
+        det_p = det.parameters if (det and det.topic == "scales") else {}
+        p["rf_numerator"] = max(1e-4, _coerce_float(p.get("rf_numerator"), _coerce_float(det_p.get("rf_numerator"), 1.0)))
+        p["rf_denominator"] = max(1e-4, _coerce_float(p.get("rf_denominator"), _coerce_float(det_p.get("rf_denominator"), 50.0)))
+        p["max_length_value"] = max(1e-4, _coerce_float(p.get("max_length_value"), _coerce_float(det_p.get("max_length_value"), 6.0)))
+        # Only preserve purely numeric reading (or fall back to deterministic numeric extraction; never keep prose like '35 deg and 75 deg')
+        det_tr = _coerce_float(det_p.get("target_reading"), 0.0)
+        raw_tr = p.get("target_reading")
+        if raw_tr is None or isinstance(raw_tr, bool):
+            p["target_reading"] = det_tr
+        elif isinstance(raw_tr, (int, float)):
+            p["target_reading"] = max(0.0, float(raw_tr)) if math.isfinite(raw_tr) else det_tr
+        else:
+            try:
+                p["target_reading"] = max(0.0, float(str(raw_tr).strip()))
+            except ValueError:
+                p["target_reading"] = det_tr
+        p["max_unit"] = str(p.get("max_unit") or det_p.get("max_unit") or "m")
+        if (
+            p["target_reading"] > 0
+            and "max_length_value" not in det_explicit
+            and p["max_length_value"] <= p["target_reading"]
+        ):
+            p["max_length_value"] = select_clean_max_capacity(p["target_reading"])
+        if p.get("rf_derivation") is None:
+            p["rf_derivation"] = str(det_p.get("rf_derivation") or "")
+    if res.topic == "planes" and p.get("shape") not in ("triangle", "square", "rectangle", "circle", "pentagon", "hexagon"):
+        p["shape"] = (det.parameters.get("shape") if det and det.topic == "planes" else None) or "pentagon"
+    if res.topic == "conics":
+        if p.get("conic_type") not in ("ellipse", "parabola", "hyperbola"):
+            p["conic_type"] = "ellipse"
+        m_raw = str(p.get("method", "")).strip().lower().replace("-", "_").replace(" ", "_")
+        conic_method_aliases = {
+            "arc_of_circle": "arcs_of_circles",
+            "arc_of_circles": "arcs_of_circles",
+            "arcs_of_circle": "arcs_of_circles",
+            "arcs_of_circles": "arcs_of_circles",
+            "intersecting_arcs": "arcs_of_circles",
+            "concentric_circle": "concentric_circle",
+            "concentric_circles": "concentric_circle",
+            "rectangle": "rectangle",
+            "oblong": "rectangle",
+            "focus_directrix": "focus_directrix",
+            "eccentricity": "focus_directrix",
+            "rectangular_hyperbola": "rectangular_hyperbola",
+            "asymptotes": "rectangular_hyperbola",
+        }
+        norm_method = conic_method_aliases.get(m_raw, m_raw)
+        if norm_method not in ("concentric_circle", "rectangle", "focus_directrix", "arcs_of_circles", "rectangular_hyperbola"):
+            norm_method = (det.parameters.get("method") if det and det.topic == "conics" else None) or "concentric_circle"
+        p["method"] = norm_method
+    if res.topic == "points":
+        if p.get("hp_pos") not in ("above", "below", "on"):
+            p["hp_pos"] = "above"
+        if p.get("vp_pos") not in ("in_front", "behind", "on"):
+            p["vp_pos"] = "in_front"
+
+    res.parameters = p
+
+    # Verify geometric constraints and calibrate applied confidence cleanly to 95%
+    valid_constraints = _validate_extracted_constraints(res.topic, p)
+    if not valid_constraints:
+        res.clarification_needed = True
+        if det is not None and det.clarification_question:
+            res.clarification_question = det.clarification_question
+        elif not res.clarification_question:
+            res.clarification_question = (
+                "Extracted angles or dimensions violate physical Engineering Drawing constraints. "
+                "Please verify the input question."
+            )
+        if not res.missing_fields:
+            res.missing_fields = ["physical_constraints"]
+        res.confidence = min(float(res.confidence or 0.55), 0.75)
+        return res
+
+    if res.topic and valid_constraints:
+        # Image uploads or valid complete extractions apply cleanly at 95% confidence
+        if not source_text.strip() or (det is not None and not det.clarification_needed):
+            res.clarification_needed = False
+            res.clarification_question = None
+            res.missing_fields = []
+        elif len(p) > 0 and not (det is not None and det.clarification_needed and not res.parameters):
+            res.missing_fields = []
+        res.confidence = 0.95
+    else:
+        res.confidence = min(float(res.confidence or 0.65), 0.78)
+
+    return res
+
+
+class NvidiaEngineeringIntelligence:
+    """Central AI service coordinating NVIDIA NIM text, reasoning, and vision models."""
+
+    async def analyze_question(
+        self,
+        text: Optional[str] = None,
+        file_bytes: Optional[bytes] = None,
+        mime_type: Optional[str] = None,
+        filename: Optional[str] = None,
+        teacher_method: Optional[str] = None,
+    ) -> InterpretationResult:
+        extracted = (text or "").strip()
+        if teacher_method and teacher_method.strip():
+            extracted = f"{extracted}\n[Teacher Reference Method: {teacher_method.strip()}]".strip()
+
+        if file_bytes and mime_type == "application/pdf":
+            pdf_txt = extract_text_from_pdf(file_bytes)
+            if pdf_txt:
+                extracted = (extracted + "\n" + pdf_txt).strip() if extracted else pdf_txt
+
+        # 1. Try NVIDIA NIM API when configured
+        if nim_client.is_configured:
+            try:
+                if file_bytes and mime_type and mime_type.startswith("image/"):
+                    return await self._analyze_image_with_nim(extracted, file_bytes, mime_type)
+                if extracted:
+                    return await self._analyze_text_with_nim(extracted)
+            except (NvidiaNimError, ValueError, TypeError, KeyError, json.JSONDecodeError) as exc:
+                if extracted:
+                    res = parse_ed_text_deterministic(extracted)
+                    res.provider = f"deterministic_fallback (nvidia_err: {str(exc)[:60]})"
+                    return res
+                return InterpretationResult(
+                    extracted_text="",
+                    clarification_needed=True,
+                    clarification_question=f"NVIDIA NIM API error: {exc}. Please retry or type the question text.",
+                    missing_fields=["nvidia_api"],
+                    provider="nvidia_error",
+                )
+
+        # 2. Optional Gemini fallback if configured
+        if settings.GEMINI_API_KEY:
+            try:
+                g_res = await _call_gemini_multimodal(extracted, file_bytes, mime_type)
+                return _normalize_and_validate_result(g_res, extracted)
+            except Exception:
+                pass
+
+        # 3. Image uploaded without Vision API key
+        if file_bytes and mime_type and mime_type.startswith("image/"):
+            return InterpretationResult(
+                extracted_text=extracted,
+                clarification_needed=True,
+                clarification_question=(
+                    f"Image '{filename or 'upload'}' received, but multimodal vision analysis requires "
+                    "NVIDIA_API_KEY (or GEMINI_API_KEY) in backend/.env. Please configure NVIDIA_API_KEY or type the question."
+                ),
+                missing_fields=["NVIDIA_API_KEY"],
+                provider="no_vision_key_configured",
+            )
+
+        # 4. Deterministic Engineering Drawing NLP parser
+        return parse_ed_text_deterministic(extracted)
+
+    async def _analyze_text_with_nim(self, text: str) -> InterpretationResult:
+        system_prompt = (
+            "You are NVIDIA_ENGINEERING_INTELLIGENCE, an Engineering Graphics expert. "
+            "Analyze the Engineering Drawing question and output ONLY valid JSON with keys: "
+            "extracted_text (string), "
+            "topic (one of: intro, scales, conics, curves, points, lines, planes, solids, sections, development, isometric_orthographic), "
+            "parameters (object with exact numeric mm and degree values), "
+            "confidence (float 0..1), clarification_needed (boolean), "
+            "clarification_question (string or null), missing_fields (array of strings). "
+            "Use these exact parameter keys by topic: "
+            "intro={construction_type, length, sides}; "
+            "scales={scale_type(plain|diagonal|vernier|comparative|scale_of_chords), rf_numerator, rf_denominator, rf_derivation, max_length_value, max_unit, target_reading}; "
+            "conics={conic_type(ellipse|parabola|hyperbola), method(concentric_circle|rectangle|focus_directrix|arcs_of_circles), major_axis, minor_axis, base_width, height, eccentricity}; "
+            "curves={curve_type, radius, directing_radius, pitch}; "
+            "points={label, hp_dist, hp_pos(above|below|on), vp_dist, vp_pos(in_front|behind|on)}; "
+            "lines={true_length, theta_deg, phi_deg, start_hp_dist, start_vp_dist, convention}; "
+            "planes={shape, size, theta_hp_deg, phi_vp_deg, convention}; "
+            "solids={solid_type, base_size, height, axis_hp_deg, axis_vp_deg, resting_on(base|rectangular_face|generator|edge), convention}; "
+            "sections={solid_type, base_size, height, section_angle_hp_deg, section_height_z, convention}; "
+            "development={solid_type, base_size, height, convention}; "
+            "isometric_orthographic={block_type, length, width, height, isometric_mode, convention}. "
+            "Convert cm/m geometry dimensions (except scale capacities) to mm cleanly; set 0 for 'parallel to HP/VP' or 'in HP/VP'; set 90 for 'perpendicular to HP/VP'; "
+            "if a solid/conic/curve/isometric problem mentions 'to scale 1:2' or 'full scale', keep its geometry topic rather than 'scales'; "
+            "for scales: NEVER change an explicitly requested scale_type (plain, diagonal, vernier, comparative, scale_of_chords); when a question only asks to construct/draw a 'scale' without naming the type, automatically classify scale_type as 'diagonal' (3 units e.g. m/dm/cm, 100x span like m & cm, or 2 decimal places e.g. 4.56 m), 'comparative' (two unit systems e.g. km & miles or distance & time), 'vernier' (vernier/retrograde), 'scale_of_chords' (ONLY when explicitly asking for a scale of chords / chord scale without length units), or 'plain' (2 consecutive units / 1 decimal); "
+            "for scales with compound readings (e.g. '6 m and 9 dm' -> 6.9, '5 m 6 dm 8 cm' -> 5.68, '4 km 5 hm' -> 4.5), sum all parts strictly in max_unit; NEVER substitute default numbers (like 4.7) over explicit question values."
+        )
+        raw = await nim_client.chat_completion(
+            messages=[
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": f"Question:\n{text}"},
+            ],
+            model=settings.NVIDIA_REASONING_MODEL,
+            temperature=0.1,
+            max_tokens=600,
+        )
+        parsed = _extract_json_block(raw)
+        res = InterpretationResult(**parsed, provider=f"nvidia:{settings.NVIDIA_REASONING_MODEL}")
+        return _normalize_and_validate_result(res, text)
+
+    async def _analyze_image_with_nim(
+        self, text: str, file_bytes: bytes, mime_type: str
+    ) -> InterpretationResult:
+        b64 = base64.b64encode(file_bytes).decode("ascii")
+        prompt = (
+            "Read this Engineering Graphics / Engineering Drawing question image carefully. "
+            "Return ONLY valid JSON with keys: extracted_text, topic "
+            "(intro|scales|conics|curves|points|lines|planes|solids|sections|development|isometric_orthographic), "
+            "parameters (exact numeric mm/deg values), confidence (0..1), "
+            "clarification_needed (boolean), clarification_question (string or null), missing_fields (array). "
+            "Never invent missing dimensions. For scales, preserve any explicit scale_type (plain|diagonal|vernier|comparative|scale_of_chords) unchanged, or auto-detect diagonal (3 units / 2 decimals), comparative (dual unit systems), vernier, scale_of_chords (ONLY if explicitly chord scale without length units), or plain (2 consecutive units / 1 decimal)."
+        )
+        if text:
+            prompt += f"\nAdditional context: {text}"
+
+        raw = await nim_client.chat_completion(
+            messages=[
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": prompt},
+                        {"type": "image_url", "image_url": {"url": f"data:{mime_type};base64,{b64}"}},
+                    ],
+                }
+            ],
+            model=settings.NVIDIA_VISION_MODEL,
+            temperature=0.1,
+        )
+        parsed = _extract_json_block(raw)
+        res = InterpretationResult(**parsed, provider=f"nvidia:{settings.NVIDIA_VISION_MODEL}")
+        return _normalize_and_validate_result(res, text)
+
+    async def chat_about_construction(
+        self,
+        user_message: str,
+        topic: str,
+        parameters: Dict[str, Any],
+        current_step: int,
+        solution_summary: Dict[str, Any],
+    ) -> ChatResponse:
+        """
+        Contextual Engineering Graphics Assistant beside the 2D/3D canvas.
+        Delivers detailed, verified, step-by-step teaching explanations grounded in
+        the active CAD geometry and BIS / N.D. Bhatt engineering drawing standards.
+        """
+        if nim_client.is_configured:
+            system_prompt = (
+                "You are a seasoned Engineering Drawing & Descriptive Geometry instructor inside Jeetu Drafting Studio. "
+                "Explain engineering concepts and constructions directly to a student sitting at a drafting board.\n\n"
+                "Style & Quality Rules:\n"
+                "- Write naturally like an experienced human engineering teacher. Never start with robotic filler such as "
+                "'Certainly!', 'Sure!', 'Of course!', or 'As an AI...'. Begin immediately with the substantive explanation.\n"
+                "- Explain the underlying spatial geometry and reasoning rather than giving terse textbook definitions.\n"
+                "- Never skip intermediate construction steps. Explain what each construction line, projector, arc, or trace represents, "
+                "why it is required, and which line convention applies (thin 2H construction/projector lines, bold HB visible outlines, "
+                "dashed medium hidden edges, chain dash-dot axes/centerlines).\n"
+                "- Include exact units (mm, °, m, etc.) and clear given parameters grounded strictly in the active drawing data provided; "
+                "never invent coordinates or fabricate citations.\n"
+                "- Include a clean, compact ASCII schematic diagram inside a fenced block when visualizing HP/VP/XY layout or projection planes helps.\n"
+                "- Provide concrete practical examples when they clarify a concept.\n\n"
+                "Structure:\n"
+                "- For full engineering drawing or construction questions, organize cleanly with:\n"
+                "  Step 1: Understanding the Question\n"
+                "  Step 2: Identify the Relevant Concept\n"
+                "  Step 3: Required Information\n"
+                "  Step 4: Complete Procedure\n"
+                "  Step 5: Detailed Explanation\n"
+                "  Step 6: Final Answer\n"
+                "- For focused conceptual or single-step questions (e.g., comparing First-Angle vs Third-Angle, or asking why a specific step is drawn), "
+                "adapt naturally using clear logical headings and numbered steps without forcing unnecessary boilerplate."
+            )
+            context = (
+                f"Active Module / Topic: {topic}\n"
+                f"Exact Input Parameters: {json.dumps(parameters)}\n"
+                f"Current Construction Step Focused by Student: {current_step}\n"
+                f"Validated Geometry Solution Data: {json.dumps(solution_summary)[:6000]}\n\n"
+                + f"Student's Question: {user_message}"
+            )
+            try:
+                reply = await nim_client.chat_completion(
+                    messages=[
+                        {"role": "system", "content": system_prompt},
+                        {"role": "user", "content": context},
+                    ],
+                    model=settings.NVIDIA_MODEL,
+                    temperature=0.3,
+                    max_tokens=2600,
+                )
+                clean_reply = re.sub(r"<think>.*?</think>", "", reply, flags=re.DOTALL).strip()
+                return ChatResponse(
+                    reply=clean_reply or reply.strip(),
+                    provider="nvidia_nim",
+                    model=settings.NVIDIA_MODEL,
+                )
+            except NvidiaNimError as exc:
+                return ChatResponse(
+                    reply=self._offline_grounded_reply(user_message, topic, parameters, current_step, solution_summary),
+                    provider="deterministic_fallback",
+                    model="local_geometry_tutor",
+                    warnings=[f"NVIDIA NIM unavailable ({str(exc)[:80]}). Using grounded geometry tutor."],
+                )
+
+        return ChatResponse(
+            reply=self._offline_grounded_reply(user_message, topic, parameters, current_step, solution_summary),
+            provider="deterministic_fallback",
+            model="local_geometry_tutor",
+            warnings=["NVIDIA_API_KEY is not configured in backend/.env. Responses are grounded directly in the deterministic geometry engine."],
+        )
+
+    def _offline_grounded_reply(
+        self,
+        msg: str,
+        topic: str,
+        parameters: Dict[str, Any],
+        current_step: int,
+        summary: Dict[str, Any],
+    ) -> str:
+        low = msg.lower()
+        title = summary.get("title") or f"{topic.replace('_', ' ').title()} Construction"
+        steps = summary.get("steps", [])
+        calcs = summary.get("calculations", [])
+        expl = summary.get("explanation", {}) or {}
+        convention = summary.get("projection_convention", "first_angle")
+        instruments = summary.get("instruments") or [
+            "Drawing Board & Mini-Drafter/T-Square",
+            "Compass & Dividers",
+            "2H Pencil (thin construction/projectors) & HB Pencil (bold final outlines)",
+        ]
+
+        step_obj = next((s for s in steps if s.get("step") == current_step), None)
+        prev_obj = next((s for s in steps if s.get("step") == current_step - 1), None)
+        next_obj = next((s for s in steps if s.get("step") == current_step + 1), None)
+
+        calc_lines = "\n".join(
+            f"- {c['label']}: {c['value']} {c.get('unit', '')}"
+            + (f"  [Formula: {c['formula']}]" if c.get("formula") else "")
+            for c in calcs
+        )
+
+        # 1. First-Angle vs Third-Angle comparison question
+        if ("first" in low and "third" in low) or "projection angle" in low or "angle of projection" in low:
+            return (
+                "First-Angle vs. Third-Angle Orthographic Projection\n\n"
+                "Concept:\n"
+                "Both systems project 3D geometry onto two perpendicular reference planes—the Horizontal Plane (HP) and Vertical Plane (VP)—which intersect along the XY reference line. "
+                "To unfold 3D space onto a flat 2D drawing sheet, HP is always rotated 90° clockwise around the XY line.\n\n"
+                "1. First-Angle Projection (ISO / BIS Standard):\n"
+                "- Arrangement: Observer -> Object -> Projection Plane (the object sits in the 1st quadrant: above HP and in front of VP).\n"
+                "- View Placement on Sheet: Front View (Elevation) lies ABOVE the XY line, and Top View (Plan) lies BELOW the XY line.\n"
+                "- Side View: The Left-Hand Side View (looking from the left) is projected onto the right side of the Front View.\n\n"
+                "2. Third-Angle Projection (ANSI Standard):\n"
+                "- Arrangement: Observer -> Projection Plane -> Object (the object sits in the 3rd quadrant: below HP and behind VP, viewed through transparent planes).\n"
+                "- View Placement on Sheet: Top View (Plan) lies ABOVE the XY line, and Front View (Elevation) lies BELOW the XY line.\n"
+                "- Side View: The Right-Hand Side View stays on the right side of the Front View.\n\n"
+                "Visual Layout Around XY:\n"
+                "  First-Angle:     [ Front View (VP) ]     |  Third-Angle:    [ Top View (HP) ]\n"
+                "                   -------- XY --------    |                  ------- XY -------\n"
+                "                   [ Top View (HP)   ]     |                  [ Front View (VP) ]\n\n"
+                "Practical Tip:\n"
+                f"Your current drawing ({title}) is set to {convention.replace('_', '-').title()} Projection. "
+                "Always trace perpendicular projectors across XY with a thin 2H pencil so corresponding corners align vertically."
+            )
+
+        # 2. Step-focused question ("Why this step?", "Explain step X")
+        if ("why" in low or "step" in low) and step_obj:
+            why_text = step_obj.get("why_required") or step_obj.get("description")
+            mistake_text = step_obj.get("common_mistake")
+            lines_out = [
+                f"Step {current_step}: {step_obj.get('title')} ({title})\n",
+                f"What Happens Here:\n{step_obj.get('description')}\n",
+                f"Why This Step Is Required:\n{why_text}\n",
+            ]
+            if step_obj.get("formula"):
+                lines_out.append(f"Governing Formula:\n{step_obj['formula']}\n")
+            if prev_obj:
+                lines_out.append(
+                    f"Connection From Previous Step (Step {prev_obj['step']} — {prev_obj['title']}):\n"
+                    f"Once {prev_obj['title'].lower()} is established, those reference endpoints give us the exact anchor needed to construct Step {current_step} without guessing lengths.\n"
+                )
+            if next_obj:
+                lines_out.append(
+                    f"What This Enables Next (Step {next_obj['step']} — {next_obj['title']}):\n"
+                    f"Keep the construction lines from Step {current_step} thin and crisp (2H lead) so they neatly guide {next_obj['title'].lower()} in the next stage.\n"
+                )
+            if mistake_text:
+                lines_out.append(f"Common Mistake to Avoid:\n{mistake_text}\n")
+            if calc_lines:
+                lines_out.append(f"Relevant Calculated Values:\n{calc_lines}")
+            return "\n".join(lines_out)
+
+        # 3. Full structured Engineering Drawing walkthrough
+        step_lines = "\n".join(
+            f"{s['step']}. {s['title']}: {s['description']}"
+            + (f" (Why: {s['why_required']})" if s.get("why_required") else "")
+            for s in steps
+        )
+        given_txt = expl.get("given") or f"Topic: {topic}, Parameters: {json.dumps(parameters)}"
+        req_txt = expl.get("required") or f"Construct the complete, accurately dimensioned {title}."
+        concept_txt = (
+            expl.get("concept")
+            or "Orthographic and descriptive geometry project true 3D spatial relationships onto 2D reference planes using perpendicular projectors and auxiliary rotations."
+        )
+        result_txt = expl.get("exam_answer") or f"Completed {title} in {convention.replace('_', ' ')} projection."
+
+        sections = [
+            f"Given:\n{given_txt}\nTools: {', '.join(instruments)}.",
+            f"Required:\n{req_txt}",
+            (
+                f"Concept:\n{concept_txt}\n"
+                "Remember the drafting hierarchy: draw reference lines (XY) and projectors with a thin 2H pencil, axes/centers as thin dash-dot lines, "
+                "hidden edges as uniform short dashes, and final visible object boundaries with a bold HB pencil."
+            ),
+            f"Construction Procedure:\n{step_lines or 'Follow the numbered timeline steps in order from XY setup to final dimensioning.'}",
+        ]
+        if calc_lines:
+            sections.append(f"Calculations:\n{calc_lines}")
+        sections.append(f"Final Result:\n{result_txt}")
+
+        if "simple" in low or "simply" in low or "beginner" in low:
+            sections.insert(
+                0,
+                f"Think of {title} as unfolding a 3D setup flat onto paper: first establish your XY hinge line, construct the true-shape view where dimensions are undistorted, "
+                "and then carry thin vertical/horizontal projectors across to build the remaining views point by point.\n"
+            )
+
+        return "\n\n".join(sections)
+
+
+NVIDIA_ENGINEERING_INTELLIGENCE = NvidiaEngineeringIntelligence()

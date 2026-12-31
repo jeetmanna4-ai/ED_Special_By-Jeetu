@@ -1,0 +1,1393 @@
+"""
+AI Question Upload, OCR & Structured Parameter Extraction Module.
+- Extracts text from PDFs using pypdf.
+- If GEMINI_API_KEY is configured, uses Gemini Multimodal API for image/PDF/text understanding.
+- Otherwise uses a deterministic Engineering Drawing NLP parser for text/PDFs and clearly reports
+  when an image requires a multimodal API key (never fakes OCR or invents missing dimensions).
+"""
+
+import base64
+import io
+import json
+import math
+import re
+from typing import Any, Dict, List, Optional
+import httpx
+from pypdf import PdfReader
+from pydantic import BaseModel, Field
+from ..config import settings
+from ..geometry.scales import select_clean_max_capacity
+
+
+class InterpretationResult(BaseModel):
+    extracted_text: str
+    topic: Optional[str] = None
+    parameters: Dict[str, Any] = Field(default_factory=dict)
+    confidence: float = 0.0
+    clarification_needed: bool = False
+    clarification_question: Optional[str] = None
+    missing_fields: List[str] = Field(default_factory=list)
+    provider: str = "deterministic_ed_parser"
+
+
+def extract_text_from_pdf(file_bytes: bytes) -> str:
+    reader = PdfReader(io.BytesIO(file_bytes))
+    chunks = []
+    for page in reader.pages:
+        txt = page.extract_text() or ""
+        if txt.strip():
+            chunks.append(txt.strip())
+    return "\n".join(chunks).strip()
+
+
+def normalize_ed_text(text: str) -> str:
+    """
+    Normalize voice dictation variants, unit words, symbols, and ratios into canonical
+    Engineering Drawing phrasing for accurate deterministic matching.
+    """
+    s = text.lower().strip()
+    # Clean reference line tags appended internally
+    s = re.sub(r"\[teacher reference method:.*?\]", " ", s, flags=re.DOTALL)
+    # Symbols and unicode operators
+    s = s.replace("ø", " diameter ").replace("°", " deg ").replace("×", " x ")
+    # Area & volume unit shorthands
+    s = re.sub(r"\bsquare\s+", "sq ", s)
+    s = re.sub(r"\bsq\.\s*", "sq ", s)
+    s = re.sub(r"\bcubic\s+", "cu ", s)
+    s = re.sub(r"\bcu\.\s*", "cu ", s)
+    # Voice-to-text unit words
+    s = re.sub(r"\bmillimet(?:er|re)s?\b|\bmms\b", "mm", s)
+    s = re.sub(r"\bcentimet(?:er|re)s?\b|\bcms\b", "cm", s)
+    s = re.sub(r"\bdecimet(?:er|re)s?\b|\bdms\b", "dm", s)
+    s = re.sub(r"\bhectomet(?:er|re)s?\b|\bhms\b", "hm", s)
+    s = re.sub(r"\b(?:decamet|dekamet)(?:er|re)s?\b|\bdams\b", "dam", s)
+    s = re.sub(r"\bkilomet(?:er|re)s?\b|\bkms\b", "km", s)
+    s = re.sub(r"\bmet(?:er|re)s?\b", "m", s)
+    s = re.sub(r"\bmiles?\b", "mi", s)
+    s = re.sub(r"\bfurlongs?\b", "furlong", s)
+    s = re.sub(r"\byards?\b|\byds?\b", "yd", s)
+    s = re.sub(r"\bfeet\b|\bfoot\b|\bfts\b", "ft", s)
+    s = re.sub(r"\binches\b|\binch\b|\bins\b", "inch", s)
+    # Trailing area/volume words ("5 cm square" -> "5 sq cm")
+    s = re.sub(r"\b(mm|cm|dm|dam|hm|km|m|mi|yd|ft|inch)\s+(?:sq|square)\b", r"sq \1", s)
+    s = re.sub(r"\b(mm|cm|dm|dam|hm|km|m)\s+(?:cu|cubic)\b", r"cu \1", s)
+    s = re.sub(r"\bhectares?\b", "hectare", s)
+    s = re.sub(r"\bdegrees?\b|\bdegs?\b", "deg", s)
+    # Voice ratios like "1 is to 50" or "1 by 50" or "1 to 50"
+    s = re.sub(r"\b(\d+)\s+(?:is\s+to|by|to)\s+(\d+)\b", r"\1:\2", s)
+    # Normalize text shorthands & voice typos ("upto" / "measure option 400" -> "up to")
+    s = re.sub(r"\bupto\b", "up to", s)
+    s = re.sub(r"\b(?:option)\s+(?=\d)", "up to ", s)
+    # Reference plane variants
+    s = re.sub(r"\bhorizontal\s+plane\b|\bh\.p\.?\b|\bh\s+p\b", "hp", s)
+    s = re.sub(r"\bvertical\s+plane\b|\bv\.p\.?\b|\bv\s+p\b", "vp", s)
+    s = re.sub(r"\binfront\s+of\b", "in front of", s)
+    s = re.sub(r"\bperp(?:endicular)?\.?\s+to\b", "perpendicular to", s)
+    s = re.sub(r"\b1st\s+angle\b", "first angle", s)
+    s = re.sub(r"\b3rd\s+angle\b", "third angle", s)
+    # Collapse excess whitespace
+    s = re.sub(r"\s+", " ", s).strip()
+    return s
+
+
+def _to_mm(value_str: str, unit_str: Optional[str]) -> float:
+    val = float(value_str)
+    if unit_str and unit_str.lower() == "cm":
+        return val * 10.0
+    if unit_str and unit_str.lower() == "dm":
+        return val * 100.0
+    if unit_str and unit_str.lower() == "m":
+        return val * 1000.0
+    return val
+
+
+def _extract_dimension_mm(low: str, pattern_list: List[str]) -> Optional[float]:
+    for pat in pattern_list:
+        m = re.search(pat, low)
+        if m:
+            val_str = m.group(1)
+            unit_str = m.group(2) if m.lastindex and m.lastindex >= 2 else "mm"
+            return _to_mm(val_str, unit_str)
+    return None
+
+
+def _extract_scale_reading(
+    low: str, occupied_spans: List[tuple[int, int]], max_unit: Optional[str]
+) -> Optional[tuple[float, str]]:
+    """
+    Extract explicit single or compound scale target readings, e.g.:
+      'mark the distance of 6 m and 9 dm' -> (6.9, 'm')
+      'indicate 375 m' -> (375.0, 'm')
+      'show 4 km 5 hm' -> (4.5, 'km')
+    """
+    unit_to_m = {
+        "mm": 0.001,
+        "cm": 0.01,
+        "dm": 0.1,
+        "m": 1.0,
+        "dam": 10.0,
+        "hm": 100.0,
+        "km": 1000.0,
+        "inch": 0.0254,
+        "in": 0.0254,
+        "ft": 0.3048,
+        "yd": 0.9144,
+        "furlong": 201.168,
+        "mi": 1609.344,
+    }
+    canon_unit_out = {"inch": "in", "furlong": "mi"}
+    chars = list(low)
+    for start, end in occupied_spans:
+        for i in range(max(0, start), min(len(chars), end)):
+            chars[i] = " "
+    masked = "".join(chars)
+
+    unit_pat = r"(?:km|hm|dam|dm|cm|mm|m|mi|furlong|yd|ft|inch)"
+    qty_seq = rf"((?:\d+(?:\.\d+)?\s*{unit_pat}\b(?:\s*(?:,|and)?\s*)?)+)"
+
+    read_m = re.search(
+        rf"(?:mark|indicate|plot|locate|read\s*off|measure\s*off|"
+        rf"(?:show|read|measure|take|find)\s+(?:on\s+(?:it|the\s+scale)\s+)?(?:(?:a|the)\s+)?(?:distance|length|reading))\s*"
+        rf"(?:(?:on\s+(?:it|the\s+scale)|of|is|=|:|as|for|to|equal\s+to|(?:a|the)\s+(?:distance|length|reading))\s*)*"
+        rf"{qty_seq}",
+        masked,
+    )
+    if not read_m:
+        read_m = re.search(
+            rf"(?:mark|indicate|show|read|measure)\s+(?:on\s+(?:it|the\s+scale)\s+)?(?:(?:a|the)\s+)?{qty_seq}",
+            masked,
+        )
+    if read_m:
+        clause = read_m.group(1)
+    else:
+        comp_m = re.search(
+            rf"(\d+(?:\.\d+)?\s*{unit_pat}\b(?:\s*(?:,|and)?\s*\d+(?:\.\d+)?\s*{unit_pat}\b)+)",
+            masked,
+        )
+        clause = comp_m.group(1) if comp_m else ""
+
+    if not clause:
+        return None
+
+    pairs = re.findall(rf"(\d+(?:\.\d+)?)\s*({unit_pat})\b", clause)
+    if not pairs:
+        return None
+
+    raw_pri = canon_unit_out.get(pairs[0][1], pairs[0][1])
+    primary_unit = max_unit if (max_unit and max_unit in unit_to_m) else raw_pri
+    total_m = sum(float(v) * unit_to_m[u] for v, u in pairs)
+    return round(total_m / unit_to_m[primary_unit], 6), primary_unit
+
+
+def parse_ed_text_with_explicit(text: str) -> tuple[InterpretationResult, set[str]]:
+    """
+    High-precision deterministic Engineering Drawing NLP parser returning both the
+    InterpretationResult and the exact set of parameter keys explicitly extracted
+    from text (excluding fallback defaults).
+    """
+    explicit: set[str] = set()
+    raw = text.strip()
+    if not raw:
+        return InterpretationResult(
+            extracted_text="",
+            clarification_needed=True,
+            clarification_question="The input text is empty. Please enter or upload an Engineering Drawing problem.",
+            missing_fields=["question_text"],
+        ), explicit
+
+    low = normalize_ed_text(raw)
+    convention = "third_angle" if "third angle" in low or "third-angle" in low else "first_angle"
+
+    # 0Z. Detect Mechanisms, Gears, Oblique, Auxiliary, and Intersections
+    if any(k in low for k in ["cam ", "cam profile", "follower", "involute gear", "spur gear", "slider-crank", "slider crank"]):
+        mode = "involute_gear" if "gear" in low else ("slider_crank" if "slider" in low else "cam_profile")
+        motion = "uniform_velocity" if "uniform velocity" in low else ("uniform_acceleration" if "uniform acceleration" in low else "simple_harmonic")
+        base_r = _extract_dimension_mm(low, [r"(?:base\s*(?:circle)?\s*radius|module)\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?"])
+        lift_v = _extract_dimension_mm(low, [r"(?:lift|stroke|teeth)\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?"])
+        params: Dict[str, Any] = {"mode": mode, "motion_type": motion}
+        if base_r:
+            params["base_radius"] = base_r
+        if lift_v:
+            params["lift"] = lift_v
+        return InterpretationResult(
+            extracted_text=raw,
+            topic="mechanisms_gears",
+            parameters=params,
+            confidence=0.95,
+        ), set(params.keys())
+
+    if any(k in low for k in ["oblique", "cabinet projection", "cavalier projection", "auxiliary view", "auxiliary elevation", "x1y1"]):
+        is_aux = "auxiliary" in low or "x1y1" in low
+        proj_type = "cavalier" if "cavalier" in low else "cabinet"
+        return InterpretationResult(
+            extracted_text=raw,
+            topic="oblique_auxiliary",
+            parameters={"mode": "auxiliary" if is_aux else "oblique", "projection_type": proj_type},
+            confidence=0.95,
+        ), {"mode", "projection_type"}
+
+    if any(k in low for k in ["interpenetration", "intersection of", "intersecting cylinder", "intersecting prism", "t-joint"]):
+        itype = "prism_prism" if "prism" in low else ("cone_cylinder" if "cone" in low else "cylinder_cylinder")
+        return InterpretationResult(
+            extracted_text=raw,
+            topic="intersections",
+            parameters={"intersection_type": itype},
+            confidence=0.95,
+        ), {"intersection_type"}
+
+    # 0A. Detect Scales (guard against solids/conics/isometrics that only mention 'scale 1:2' or 'full scale')
+    _explicit_scale_phrases = (
+        "plain scale",
+        "simple scale",
+        "diagonal scale",
+        "vernier scale",
+        "retrograde vernier",
+        "direct vernier",
+        "comparative scale",
+        "scale of chords",
+        "chord scale",
+        "construct a scale",
+        "draw a scale",
+        "prepare a scale",
+        "make a scale",
+        "design a scale",
+        "construct the scale",
+        "draw the scale",
+        "scale to read",
+        "scale to measure",
+        "scale to show",
+    )
+    _non_scale_topic_cues = (
+        "ellipse",
+        "parabola",
+        "hyperbola",
+        "concentric circle",
+        "arcs of circles",
+        "arc of circle",
+        "cycloid",
+        "epicycloid",
+        "hypocycloid",
+        "involute",
+        "spiral",
+        "helix",
+        "prism",
+        "pyramid",
+        "cylinder",
+        "cone",
+        "sphere",
+        "tetrahedron",
+        "octahedron",
+        "cube",
+        "cuboid",
+        "section plane",
+        "cut by",
+        "truncated",
+        "development of",
+        "isometric view",
+        "isometric projection",
+        "orthographic",
+        "front view",
+        "top view",
+        "side view",
+        "above hp",
+        "below hp",
+        "in front of vp",
+        "behind vp",
+        "true length",
+        "true shape",
+        "apparent inclination",
+        "inclined to hp",
+        "inclined to vp",
+        "lamina",
+        "square plate",
+        "pentagonal plate",
+        "hexagonal plate",
+        "triangular plate",
+        "rectangular plate",
+        "circular plate",
+        "pentagon",
+        "hexagon",
+        "heptagon",
+        "octagon",
+        "regular polygon",
+        "bisector",
+        "straight line",
+        "first angle",
+        "third angle",
+        "projection of point",
+        "projection of a point",
+        "projection of line",
+        "projection of plane",
+        "projection of solid",
+        "resting on hp",
+        "resting on vp",
+        "bisect",
+    )
+    _has_scale_word = (
+        bool(re.search(r"\bscales?\b", low))
+        or "representative fraction" in low
+        or "r.f." in low
+        or "rf =" in low
+        or "rf=" in low
+        or bool(re.search(r"\brf\b", low))
+    )
+    if any(k in low for k in _explicit_scale_phrases) or (
+        _has_scale_word and not any(k in low for k in _non_scale_topic_cues)
+    ):
+        # 1. Strictly preserve explicitly requested scale type without altering it
+        explicit_scale_type: Optional[str] = None
+        if (
+            "scale of chords" in low
+            or "chord scale" in low
+            or "chords scale" in low
+        ):
+            explicit_scale_type = "scale_of_chords"
+        elif "vernier" in low or "retrograde" in low or "backward scale" in low:
+            explicit_scale_type = "vernier"
+        elif "comparative" in low:
+            explicit_scale_type = "comparative"
+        elif "diagonal" in low:
+            explicit_scale_type = "diagonal"
+        elif "plain scale" in low or "simple scale" in low or bool(re.search(r"\bplain\b", low)):
+            explicit_scale_type = "plain"
+
+        rf_num, rf_den = 1.0, 50.0
+        has_rf = False
+        rf_derivation = ""
+        rf_occupied_spans: List[tuple[int, int]] = []
+        occupied_spans: List[tuple[int, int]] = []
+
+        rf_m = re.search(r"(?:rf|r\.f\.?|representative\s+fraction|scale\s+of)\s*(?:=|is|of|:)?\s*(\d+)\s*[:/]\s*(\d+)", low)
+        if not rf_m:
+            rf_m = re.search(r"\b(\d+)\s*[:/]\s*(\d+)\b", low)
+        if rf_m:
+            rf_num = float(rf_m.group(1))
+            rf_den = float(rf_m.group(2))
+            has_rf = True
+            rf_derivation = f"RF = {rf_num:g}/{rf_den:g} (Given)"
+            rf_occupied_spans.append(rf_m.span())
+            occupied_spans.append(rf_m.span())
+        elif "full scale" in low:
+            rf_num, rf_den = 1.0, 1.0
+            has_rf = True
+            rf_derivation = "RF = 1/1 (Full Scale)"
+        else:
+            dec_rf_m = re.search(r"(?:rf|r\.f\.?|representative\s+fraction)\s*(?:=|is|of|:)?\s*(0?\.\d+)\b", low)
+            if dec_rf_m and float(dec_rf_m.group(1)) > 0:
+                dec_v = float(dec_rf_m.group(1))
+                rf_num = 1.0
+                rf_den = round(1.0 / dec_v, 4)
+                has_rf = True
+                rf_derivation = f"RF = {dec_v:g} = 1/{rf_den:g}"
+                rf_occupied_spans.append(dec_rf_m.span())
+                occupied_spans.append(dec_rf_m.span())
+            else:
+                # 1. Try Area scale statement (supports single sentence or adjacent sentences like "0.45 hectare. It is represented by 5 sq cm.")
+                area_u = r"(?:sq\s*(?:km|hm|dam|dm|cm|mm|m|mi|yd|ft|inch)|(?:km|hm|dam|dm|cm|mm|m)\s*(?:\^2|²)|hectare)"
+                area_cm2 = {
+                    "mm": 0.01, "cm": 1.0, "dm": 100.0, "m": 1e4,
+                    "dam": 1e6, "hm": 1e8, "km": 1e10, "hectare": 1e8,
+                    "inch": 6.4516, "ft": 929.0304, "yd": 8361.2736, "mi": 2.589988e10,
+                }
+                area_m = re.search(
+                    rf"(\d+(?:\.\d+)?)\s*({area_u})\b([^;]{{0,140}}?)\b(=|equals|represents?|shows?|corresponds?\s+to|is\s+represented\s+by|is\s+shown\s+by)\b([^;.]{{0,120}}?)(\d+(?:\.\d+)?)\s*({area_u})\b",
+                    low,
+                )
+                if area_m:
+                    def _norm_sq(u: str) -> str:
+                        if "hectare" in u:
+                            return "hectare"
+                        cleaned = re.sub(r"sq\s*|\^2|²", "", u).strip()
+                        return cleaned
+
+                    v1, u1_raw, mid_txt, verb, post_txt, v2, u2_raw = area_m.groups()
+                    u1, u2 = _norm_sq(u1_raw), _norm_sq(u2_raw)
+                    c1 = float(v1) * area_cm2[u1]
+                    c2 = float(v2) * area_cm2[u2]
+                    if "represented by" in verb or "shown by" in verb or "ground" in mid_txt or "actual" in mid_txt or "field" in mid_txt or "on a map" in post_txt or "on map" in post_txt or (c1 > c2 and "represents" in verb and "represented by" in mid_txt):
+                        map_c2, act_c2 = c2, c1
+                        map_lbl, act_lbl = f"{v2} {u2_raw}", f"{v1} {u1_raw}"
+                    else:
+                        map_c2, act_c2 = c1, c2
+                        map_lbl, act_lbl = f"{v1} {u1_raw}", f"{v2} {u2_raw}"
+                    if map_c2 > 0 and act_c2 > 0:
+                        map_s, act_s = math.sqrt(map_c2), math.sqrt(act_c2)
+                        if act_s >= map_s:
+                            rf_num = 1.0
+                            rf_den = round(act_s / map_s, 4)
+                        else:
+                            rf_num = round(map_s / act_s, 4)
+                            rf_den = 1.0
+                        has_rf = True
+                        rf_derivation = f"RF = √({map_lbl} / {act_lbl}) = {map_s:g} cm / {act_s:g} cm = {rf_num:g}/{rf_den:g}"
+                        rf_occupied_spans.append(area_m.span())
+                        occupied_spans.append(area_m.span())
+
+                # 2. Try Volume scale statement: "8 cu cm represents 27 cu m" / "8 cm^3 = 27 m^3"
+                if not has_rf:
+                    vol_u = r"(?:cu\s*(?:km|hm|dam|dm|cm|mm|m)|(?:km|hm|dam|dm|cm|mm|m)(?:\^3|³))"
+                    vol_cm3 = {"mm": 0.001, "cm": 1.0, "dm": 1e3, "m": 1e6, "dam": 1e9, "hm": 1e12, "km": 1e15}
+                    vol_m = re.search(
+                        rf"(\d+(?:\.\d+)?)\s*({vol_u})\b([^;]{{0,140}}?)\b(=|equals|represents?|shows?|corresponds?\s+to|is\s+represented\s+by|is\s+shown\s+by)\b([^;.]{{0,120}}?)(\d+(?:\.\d+)?)\s*({vol_u})\b",
+                        low,
+                    )
+                    if vol_m:
+                        v1, u1_raw, mid_txt, verb, post_txt, v2, u2_raw = vol_m.groups()
+                        u1 = re.sub(r"cu\s*|\^3|³", "", u1_raw).strip()
+                        u2 = re.sub(r"cu\s*|\^3|³", "", u2_raw).strip()
+                        c1 = float(v1) * vol_cm3[u1]
+                        c2 = float(v2) * vol_cm3[u2]
+                        if "represented by" in verb or "shown by" in verb or "actual" in mid_txt or "on a map" in post_txt:
+                            map_c3, act_c3 = c2, c1
+                            map_lbl, act_lbl = f"{v2} {u2_raw}", f"{v1} {u1_raw}"
+                        else:
+                            map_c3, act_c3 = c1, c2
+                            map_lbl, act_lbl = f"{v1} {u1_raw}", f"{v2} {u2_raw}"
+                        if map_c3 > 0 and act_c3 > 0:
+                            map_s, act_s = map_c3 ** (1.0 / 3.0), act_c3 ** (1.0 / 3.0)
+                            if act_s >= map_s:
+                                rf_num = 1.0
+                                rf_den = round(act_s / map_s, 4)
+                            else:
+                                rf_num = round(map_s / act_s, 4)
+                                rf_den = 1.0
+                            has_rf = True
+                            rf_derivation = f"RF = ∛({map_lbl} / {act_lbl}) = {map_s:g} cm / {act_s:g} cm = {rf_num:g}/{rf_den:g}"
+                            rf_occupied_spans.append(vol_m.span())
+                            occupied_spans.append(vol_m.span())
+
+                # 3. Try Linear worded statement across metric & imperial units ("1.5 inch = 1 ft", "10 cm = 25 mi", "1 cm = 5 m")
+                if not has_rf:
+                    lin_u = r"(?:mm|cm|dm|m|dam|hm|km|mi|furlong|yd|ft|inch)"
+                    stmt_m = re.search(
+                        rf"(\d+(?:\.\d+)?)\s*({lin_u})\b([^.;]*?)(?:=|equals|represents?|shows?|corresponds?\s+to|is\s+represented\s+by|is\s+shown\s+by|is\s+drawn\s+as)\s*([^.;]*?)(\d+(?:\.\d+)?)\s*({lin_u})\b",
+                        low,
+                    )
+                    if stmt_m:
+                        u_mm = {
+                            "mm": 1.0, "cm": 10.0, "dm": 100.0, "m": 1000.0, "dam": 10000.0, "hm": 100000.0, "km": 1000000.0,
+                            "inch": 25.4, "ft": 304.8, "yd": 914.4, "furlong": 201168.0, "mi": 1609344.0,
+                        }
+                        v1, u1, pre_mid, post_mid, v2, u2 = stmt_m.groups()
+                        full_clause = stmt_m.group(0)
+                        d1 = float(v1) * u_mm[u1]
+                        d2 = float(v2) * u_mm[u2]
+                        reversed_order = (
+                            "represented by" in full_clause
+                            or "shown by" in full_clause
+                            or "drawn as" in full_clause
+                            or "actual" in pre_mid
+                            or "ground" in pre_mid
+                            or "on drawing" in post_mid
+                            or "on map" in post_mid
+                            or "on paper" in post_mid
+                        )
+                        if reversed_order:
+                            map_mm, act_mm = d2, d1
+                            map_lbl, act_lbl = f"{v2} {u2}", f"{v1} {u1}"
+                        else:
+                            map_mm, act_mm = d1, d2
+                            map_lbl, act_lbl = f"{v1} {u1}", f"{v2} {u2}"
+                        if map_mm > 0 and act_mm > 0:
+                            if act_mm >= map_mm:
+                                rf_num = 1.0
+                                rf_den = round(act_mm / map_mm, 4)
+                            else:
+                                rf_num = round(map_mm / act_mm, 4)
+                                rf_den = 1.0
+                            has_rf = True
+                            rf_derivation = f"RF = ({map_lbl}) / ({act_lbl}) = {map_mm / 10:g} cm / {act_mm / 10:g} cm = {rf_num:g}/{rf_den:g}"
+                            rf_occupied_spans.append(stmt_m.span())
+                            occupied_spans.append(stmt_m.span())
+
+        if has_rf:
+            explicit.update({"rf_numerator", "rf_denominator", "rf_derivation"})
+
+        max_m = re.search(
+            r"(?:long\s+enough\s+to\s+(?:measure|read)(?:\s+distances?)?(?:\s+up\s+to)?|to\s+(?:measure|read)\s+(?:distances?\s+)?(?:up\s+to)?|to\s+show\s+up\s+to|measur(?:e|ing)\s+(?:distances?\s+)?up\s+to|up\s+to|max(?:imum)?\s*(?:length|capacity|distance)?\s*(?:of|=|:)?)\s*(\d+(?:\.\d+)?)\s*(km|hm|dam|dm|cm|mm|m|mi|yd|ft|inch)\b",
+            low,
+        )
+        if not max_m:
+            max_m = re.search(r"\bmeasur(?:e|ing)\s+(\d+(?:\.\d+)?)\s*(km|hm|dam|dm|cm|mm|m|mi|yd|ft|inch)\b", low)
+        if max_m:
+            occupied_spans.append(max_m.span())
+            max_val = float(max_m.group(1))
+            max_u = "in" if max_m.group(2) == "inch" else max_m.group(2)
+            explicit.update({"max_length_value", "max_unit"})
+        else:
+            max_val = None
+            max_u = None
+
+        parsed_read = _extract_scale_reading(low, occupied_spans, max_u)
+        if parsed_read is not None:
+            target_val, inferred_u = parsed_read
+            explicit.add("target_reading")
+            if max_u is None:
+                max_u = inferred_u
+            if max_val is None:
+                max_val = select_clean_max_capacity(target_val)
+        else:
+            if max_u is None:
+                max_u = "m"
+            if max_val is None:
+                max_val = 6.0
+            # Do NOT invent an unrequested reading (such as 4.7 m) if the question did not ask to mark one
+            target_val = 0.0
+
+        # 2. Automatic Engineering Drawing Scale-Type Detection when user did not explicitly name the type
+        if explicit_scale_type is not None:
+            scale_type = explicit_scale_type
+            explicit.add("scale_type")
+        else:
+            non_rf_chars = list(low)
+            for s_i, e_i in rf_occupied_spans:
+                for idx_c in range(max(0, s_i), min(len(non_rf_chars), e_i)):
+                    non_rf_chars[idx_c] = " "
+            non_rf_low = "".join(non_rf_chars)
+
+            inferred_strong = False
+            has_metric_u = bool(re.search(r"\b(km|hm|dam|m|dm|cm|mm)\b", non_rf_low))
+            has_imp_u = bool(
+                re.search(
+                    r"\b(miles?|mi|furlongs?|furlong|yards?|yd|feet|foot|ft|inch(?:es)?|knots?|leagues?)\b",
+                    non_rf_low,
+                )
+            )
+            has_time_dist = bool(re.search(r"\b(hours?|hrs?|minutes?|mins?)\b", non_rf_low)) and any(
+                k in non_rf_low for k in ("km", "mile", "mi", "speed", "travels", "running", "train", "car")
+            )
+
+            _has_chord_or_angle_intent = (
+                not has_rf
+                and not has_metric_u
+                and not has_imp_u
+                and (
+                    bool(re.search(r"\bchords?\b", non_rf_low))
+                    or bool(re.search(r"\b(?:without|no)\s+(?:a\s+)?protractor\b", non_rf_low))
+                )
+            )
+            if _has_chord_or_angle_intent:
+                scale_type = "scale_of_chords"
+                inferred_strong = True
+            elif (has_metric_u and has_imp_u) or has_time_dist or any(
+                k in non_rf_low for k in ("corresponding", "compare", "comparative")
+            ):
+                scale_type = "comparative"
+                inferred_strong = True
+            elif "least count" in non_rf_low and any(
+                k in non_rf_low for k in ("n-1", "n+1", "main scale", "retrograde")
+            ):
+                scale_type = "vernier"
+                inferred_strong = True
+            else:
+                unit_rank = {"km": 6, "hm": 5, "dam": 4, "m": 3, "dm": 2, "cm": 1, "mm": 0}
+                found_metric_units = list(dict.fromkeys(re.findall(r"\b(km|hm|dam|m|dm|cm|mm)\b", non_rf_low)))
+                metric_span = (
+                    max(unit_rank[u] for u in found_metric_units) - min(unit_rank[u] for u in found_metric_units)
+                    if len(found_metric_units) >= 2
+                    else 0
+                )
+                has_imp_3 = (
+                    bool(re.search(r"\byards?\b|\byd\b", non_rf_low))
+                    and bool(re.search(r"\bfeet\b|\bfoot\b|\bft\b", non_rf_low))
+                    and bool(re.search(r"\binch(?:es)?\b", non_rf_low))
+                )
+                main_step_est = 1.0 if max_val <= 12.0 else (10.0 ** math.floor(math.log10(max_val)))
+                if max_val > 12.0 and round(max_val / main_step_est) < 2:
+                    main_step_est /= 2.0
+                is_imperial_max = max_u in ("yd", "ft", "mi")
+                needs_hundredths = (not is_imperial_max) and (target_val > 0) and (
+                    abs((target_val / main_step_est) * 10.0 - round((target_val / main_step_est) * 10.0)) > 1e-4
+                )
+                has_diag_precision = any(
+                    k in non_rf_low
+                    for k in (
+                        "two decimal",
+                        "2 decimal",
+                        "two places of decimal",
+                        "hundredth",
+                        "0.01",
+                        "1/100",
+                        "three consecutive",
+                        "3 consecutive",
+                    )
+                )
+
+                if len(found_metric_units) >= 3 or metric_span >= 2 or has_imp_3 or needs_hundredths or has_diag_precision:
+                    scale_type = "diagonal"
+                    inferred_strong = True
+                elif len(found_metric_units) == 2 or target_val > 0:
+                    scale_type = "plain"
+                    inferred_strong = True
+                else:
+                    scale_type = "plain"
+                    inferred_strong = False
+
+            if inferred_strong:
+                explicit.add("scale_type")
+
+        params = {
+            "scale_type": scale_type,
+            "rf_numerator": rf_num,
+            "rf_denominator": rf_den,
+            "rf_derivation": rf_derivation or f"RF = {rf_num:g}/{rf_den:g}",
+            "max_length_value": max_val,
+            "max_unit": max_u,
+            "target_reading": target_val,
+        }
+        explicit_ok = has_rf or scale_type == "scale_of_chords"
+        return InterpretationResult(
+            extracted_text=raw,
+            topic="scales",
+            parameters=params,
+            confidence=0.95,
+            clarification_needed=not explicit_ok and not bool(max_m or parsed_read),
+            clarification_question="Please confirm the Representative Fraction (RF, e.g. 1:50)." if (not explicit_ok and not bool(max_m or parsed_read)) else None,
+            missing_fields=[] if explicit_ok else ["RF (e.g. 1:50)"],
+        ), explicit
+
+    # 0B. Detect Conic Sections (Ellipse, Parabola, Hyperbola)
+    if any(
+        k in low
+        for k in [
+            "ellipse",
+            "parabola",
+            "hyperbola",
+            "concentric circle",
+            "focus-directrix",
+            "focus and directrix",
+            "eccentricity",
+            "arc of circle",
+            "arc of circles",
+            "arcs of circle",
+            "arcs of circles",
+            "intersecting arc",
+            "oblong method",
+        ]
+    ):
+        conic_type = "parabola" if "parabola" in low else ("hyperbola" if "hyperbola" in low else "ellipse")
+        method = "concentric_circle"
+        if any(
+            k in low
+            for k in (
+                "arc of circle",
+                "arc of circles",
+                "arcs of circle",
+                "arcs of circles",
+                "intersecting arc",
+            )
+        ):
+            method = "arcs_of_circles"
+        elif "rectangular hyperbola" in low or (conic_type == "hyperbola" and "asymptote" in low):
+            conic_type = "hyperbola"
+            method = "rectangular_hyperbola"
+        elif "rectangle" in low or "oblong" in low:
+            method = "rectangle"
+        elif "focus" in low or "directrix" in low or "eccentricity" in low:
+            method = "focus_directrix"
+
+        maj = _extract_dimension_mm(low, [r"major\s*(?:axis|diameter)\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?"])
+        min_ax = _extract_dimension_mm(low, [r"minor\s*(?:axis|diameter)\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?"])
+        foci_dist = _extract_dimension_mm(
+            low,
+            [
+                r"distance\s*between\s*(?:the\s*)?(?:two\s*)?foci\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?",
+                r"foci\s*(?:are\s*)?(\d+(?:\.\d+)?)\s*(mm|cm)?\s*apart",
+            ],
+        )
+        base_w = _extract_dimension_mm(low, [r"(?:base|width)\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?"])
+        h_val = _extract_dimension_mm(low, [r"(?:height|altitude)\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?"])
+        fd_val = _extract_dimension_mm(low, [r"(?:focus.*?from.*?directrix|directrix\s*distance|focus-directrix)\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?"])
+        if maj is None and min_ax is None:
+            axes_pair = re.search(r"(\d+(?:\.\d+)?)\s*(mm|cm)?\s*(?:x|by|and)\s*(\d+(?:\.\d+)?)\s*(mm|cm)?", low)
+            if axes_pair:
+                u_a = axes_pair.group(2) or axes_pair.group(4) or "mm"
+                u_b = axes_pair.group(4) or axes_pair.group(2) or "mm"
+                v1, v2 = _to_mm(axes_pair.group(1), u_a), _to_mm(axes_pair.group(3), u_b)
+                if conic_type == "ellipse":
+                    maj, min_ax = max(v1, v2), min(v1, v2)
+                else:
+                    base_w, h_val = v1, v2
+
+        if conic_type == "ellipse" and maj is not None and min_ax is None and foci_dist is not None and 0 < foci_dist < maj:
+            half_a = maj / 2.0
+            half_c = foci_dist / 2.0
+            min_ax = round(2.0 * math.sqrt(max(1.0, half_a * half_a - half_c * half_c)), 2)
+
+        ecc_val: Optional[float] = None
+        ecc_frac = re.search(r"eccentricity\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*/\s*(\d+(?:\.\d+)?)", low)
+        if ecc_frac and float(ecc_frac.group(2)) > 0:
+            ecc_val = round(float(ecc_frac.group(1)) / float(ecc_frac.group(2)), 4)
+        else:
+            ecc_m = re.search(r"eccentricity\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)", low)
+            if ecc_m:
+                ecc_val = float(ecc_m.group(1))
+
+        params = {
+            "conic_type": conic_type,
+            "method": method,
+            "major_axis": maj if maj is not None else 100.0,
+            "minor_axis": min_ax if min_ax is not None else 60.0,
+            "base_width": base_w if base_w is not None else 80.0,
+            "height": h_val if h_val is not None else 60.0,
+            "eccentricity": ecc_val if ecc_val is not None else (1.5 if conic_type == "hyperbola" else 0.75),
+        }
+        if maj is not None:
+            explicit.add("major_axis")
+        if min_ax is not None:
+            explicit.add("minor_axis")
+        if base_w is not None:
+            explicit.add("base_width")
+        if h_val is not None:
+            explicit.add("height")
+        if ecc_val is not None:
+            explicit.add("eccentricity")
+        if fd_val is not None:
+            params["focus_directrix_dist"] = fd_val
+            explicit.add("focus_directrix_dist")
+        explicit.update({"conic_type", "method"})
+
+        return InterpretationResult(
+            extracted_text=raw,
+            topic="conics",
+            parameters=params,
+            confidence=0.95,
+            clarification_needed=False,
+        ), explicit
+
+    # 0C. Detect Engineering Curves
+    for c_kw, c_type in [
+        ("epicycloid", "epicycloid"),
+        ("hypocycloid", "hypocycloid"),
+        ("cycloid", "cycloid"),
+        ("involute", "involute_circle"),
+        ("logarithmic spiral", "logarithmic_spiral"),
+        ("archimedean spiral", "archimedean_spiral"),
+        ("spiral", "archimedean_spiral"),
+        ("helix", "helix"),
+    ]:
+        if c_kw in low:
+            rad = _extract_dimension_mm(low, [
+                r"(?:generating|rolling|base)?\s*(?:circle\s*)?(?:radius|r)\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?",
+                r"(\d+(?:\.\d+)?)\s*(mm|cm)\s*(?:generating|rolling|base)?\s*(?:circle\s*)?radius",
+            ])
+            if rad is None:
+                dia = _extract_dimension_mm(low, [
+                    r"(?:generating|rolling|base)?\s*(?:circle\s*)?diameter\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?",
+                    r"(\d+(?:\.\d+)?)\s*(mm|cm)\s*(?:generating|rolling|base)?\s*(?:circle\s*)?diameter",
+                ])
+                if dia is not None:
+                    rad = dia / 2.0
+            dir_r = _extract_dimension_mm(low, [
+                r"directing\s*(?:circle\s*)?radius\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?",
+                r"(\d+(?:\.\d+)?)\s*(mm|cm)\s*directing\s*(?:circle\s*)?radius",
+            ])
+            if dir_r is None:
+                dir_d = _extract_dimension_mm(low, [
+                    r"directing\s*(?:circle\s*)?diameter\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?",
+                    r"(\d+(?:\.\d+)?)\s*(mm|cm)\s*directing\s*(?:circle\s*)?diameter",
+                ])
+                if dir_d is not None:
+                    dir_r = dir_d / 2.0
+            pitch = _extract_dimension_mm(low, [
+                r"pitch\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?",
+                r"(\d+(?:\.\d+)?)\s*(mm|cm)\s*pitch",
+            ])
+
+            curve_params: Dict[str, Any] = {
+                "curve_type": c_type,
+                "radius": rad if rad is not None else 25.0,
+                "pitch": pitch if pitch is not None else 60.0,
+            }
+            explicit.add("curve_type")
+            if rad is not None:
+                explicit.add("radius")
+            if pitch is not None:
+                explicit.add("pitch")
+            if dir_r is not None:
+                curve_params["directing_radius"] = dir_r
+                explicit.add("directing_radius")
+            return InterpretationResult(
+                extracted_text=raw,
+                topic="curves",
+                parameters=curve_params,
+                confidence=0.95,
+                clarification_needed=False,
+            ), explicit
+
+    # 1. Detect Section of Solids
+    if "section" in low or "cutting plane" in low or "truncated" in low:
+        solid_type = _detect_solid_type(low) or "square_pyramid"
+        base_v = _extract_dimension_mm(low, [
+            r"(?:base\s*(?:side|size|edge|diameter)?|edge\s+of\s+(?:the\s+)?base|side|edge|diameter)\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?",
+            r"(\d+(?:\.\d+)?)\s*(mm|cm)\s*(?:base\s*)?(?:side|edge|diameter)",
+        ])
+        if base_v is None and solid_type in ("cone", "cylinder", "sphere"):
+            rad_v = _extract_dimension_mm(low, [
+                r"radius\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?",
+                r"(\d+(?:\.\d+)?)\s*(mm|cm)\s*radius",
+            ])
+            if rad_v is not None:
+                base_v = rad_v * 2.0
+        height_v = _extract_dimension_mm(low, [
+            r"(?:axis\s*(?:of\s*)?(?:length|height)?|height|altitude)\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?",
+            r"(\d+(?:\.\d+)?)\s*(mm|cm)\s*(?:high|tall|long|axis|altitude)",
+        ])
+        ang_m = re.search(r"(?:inclined|angle|at)\s*(?:at|to|=)?\s*(\d+(?:\.\d+)?)\s*deg", low)
+        apex_dist = _extract_dimension_mm(low, [r"(\d+(?:\.\d+)?)\s*(mm|cm)?\s*from\s*(?:the\s*)?apex"])
+        z_v = _extract_dimension_mm(low, [
+            r"(?:at\s+a\s+height|at\s+height|bisects|passes\s+through|height\s+of)\s*(?:of|=)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?",
+        ])
+
+        missing = []
+        if base_v is None:
+            missing.append("base_size (mm)")
+        if height_v is None:
+            missing.append("height (mm)")
+
+        h_final = height_v if height_v is not None else 65.0
+        if apex_dist is not None:
+            z_final = max(5.0, h_final - apex_dist)
+        elif z_v is not None:
+            z_final = z_v
+        else:
+            z_final = round(h_final * 0.5, 2)
+
+        params = {
+            "solid_type": solid_type,
+            "base_size": base_v if base_v is not None else 35.0,
+            "height": h_final,
+            "section_angle_hp_deg": float(ang_m.group(1)) if ang_m else 45.0,
+            "section_height_z": z_final,
+            "convention": convention,
+        }
+        if _detect_solid_type(low):
+            explicit.add("solid_type")
+        if base_v is not None:
+            explicit.add("base_size")
+        if height_v is not None:
+            explicit.add("height")
+        if ang_m:
+            explicit.add("section_angle_hp_deg")
+        if apex_dist is not None or z_v is not None:
+            explicit.add("section_height_z")
+        return InterpretationResult(
+            extracted_text=raw,
+            topic="sections",
+            parameters=params,
+            confidence=0.95,
+            clarification_needed=False,
+            missing_fields=missing,
+        ), explicit
+
+    # 2. Detect Development of Surfaces
+    if "develop" in low or "development" in low or "unfold" in low or "lateral surface" in low:
+        solid_type = _detect_solid_type(low) or "cone"
+        base_v = _extract_dimension_mm(low, [
+            r"(?:base\s*(?:side|size|edge|diameter)?|edge\s+of\s+(?:the\s+)?base|side|size|edge|diameter)\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?",
+            r"(\d+(?:\.\d+)?)\s*(mm|cm)\s*(?:base\s*)?(?:side|edge|diameter)",
+        ])
+        if base_v is None and solid_type in ("cone", "cylinder", "sphere"):
+            rad_v = _extract_dimension_mm(low, [
+                r"radius\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?",
+                r"(\d+(?:\.\d+)?)\s*(mm|cm)\s*radius",
+            ])
+            if rad_v is not None:
+                base_v = rad_v * 2.0
+        height_v = _extract_dimension_mm(low, [
+            r"(?:axis\s*(?:of\s*)?(?:length|height)?|height|altitude)\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?",
+            r"(\d+(?:\.\d+)?)\s*(mm|cm)\s*(?:high|tall|long|axis|altitude)",
+        ])
+        missing = []
+        if base_v is None:
+            missing.append("base_size (mm)")
+        if height_v is None and solid_type not in ("cube", "tetrahedron", "sphere"):
+            missing.append("height (mm)")
+        params = {
+            "solid_type": solid_type,
+            "base_size": base_v if base_v is not None else 40.0,
+            "height": height_v if height_v is not None else (base_v if base_v and solid_type == "cube" else 60.0),
+            "convention": convention,
+        }
+        if _detect_solid_type(low):
+            explicit.add("solid_type")
+        if base_v is not None:
+            explicit.add("base_size")
+        if height_v is not None or solid_type == "cube":
+            explicit.add("height")
+        return InterpretationResult(
+            extracted_text=raw,
+            topic="development",
+            parameters=params,
+            confidence=0.95,
+            clarification_needed=False,
+            missing_fields=missing,
+        ), explicit
+
+    # 3. Detect Isometric / Orthographic
+    if "isometric" in low or "orthographic" in low or "bracket" in low or "stepped" in low:
+        block_type = (
+            "stepped_block"
+            if "stepped" in low
+            else ("isometric_cone" if "cone" in low else ("isometric_cylinder" if "cylinder" in low else "l_bracket"))
+        )
+        iso_mode = "isometric_projection" if "isometric projection" in low else "isometric_view"
+        l_v = _extract_dimension_mm(low, [r"length\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?"])
+        w_v = _extract_dimension_mm(low, [r"width\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?"])
+        h_v = _extract_dimension_mm(low, [r"height\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?"])
+        raw_dims = [_to_mm(val, unit) for val, unit in re.findall(r"(\d+(?:\.\d+)?)\s*(mm|cm)", low)]
+        if not raw_dims:
+            triple = re.search(r"(\d+(?:\.\d+)?)\s*x\s*(\d+(?:\.\d+)?)(?:\s*x\s*(\d+(?:\.\d+)?))?", low)
+            if triple:
+                raw_dims = [float(triple.group(1)), float(triple.group(2))] + ([float(triple.group(3))] if triple.group(3) else [])
+        params = {
+            "block_type": block_type,
+            "length": l_v if l_v is not None else (raw_dims[0] if len(raw_dims) > 0 else 60.0),
+            "width": w_v if w_v is not None else (raw_dims[1] if len(raw_dims) > 1 else 40.0),
+            "height": h_v if h_v is not None else (raw_dims[2] if len(raw_dims) > 2 else 45.0),
+            "isometric_mode": iso_mode,
+            "convention": convention,
+        }
+        explicit.update({"block_type", "isometric_mode"})
+        if l_v is not None or len(raw_dims) > 0:
+            explicit.add("length")
+        if w_v is not None or len(raw_dims) > 1:
+            explicit.add("width")
+        if h_v is not None or len(raw_dims) > 2:
+            explicit.add("height")
+        return InterpretationResult(
+            extracted_text=raw,
+            topic="isometric_orthographic",
+            parameters=params,
+            confidence=0.95,
+            clarification_needed=False,
+        ), explicit
+
+    # 4. Detect Solids
+    detected_solid = _detect_solid_type(low)
+    if detected_solid:
+        base_v = _extract_dimension_mm(low, [
+            r"(?:base\s*(?:side|size|edge|diameter)?|edge\s+of\s+(?:the\s+)?base|diameter(?:\s+of\s+(?:the\s+)?base)?|side|size|edge)\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?",
+            r"(\d+(?:\.\d+)?)\s*(mm|cm)\s*(?:base\s*)?(?:side|size|diameter|edge)",
+        ])
+        if base_v is None and detected_solid in ("cone", "cylinder", "sphere"):
+            rad_v = _extract_dimension_mm(low, [
+                r"radius\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?",
+                r"(\d+(?:\.\d+)?)\s*(mm|cm)\s*radius",
+            ])
+            if rad_v is not None:
+                base_v = rad_v * 2.0
+        height_v = _extract_dimension_mm(low, [
+            r"(?:axis\s*(?:of\s*)?(?:length|height)?|height|altitude)\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?",
+            r"(\d+(?:\.\d+)?)\s*(mm|cm)\s*(?:high|tall|long|axis|altitude)",
+        ])
+        if base_v is None and height_v is None:
+            pair_m = re.search(r"(\d+(?:\.\d+)?)\s*(mm|cm)?\s*x\s*(\d+(?:\.\d+)?)\s*(mm|cm)?", low)
+            if pair_m:
+                u_a = pair_m.group(2) or pair_m.group(4) or "mm"
+                u_b = pair_m.group(4) or pair_m.group(2) or "mm"
+                base_v = _to_mm(pair_m.group(1), u_a)
+                height_v = _to_mm(pair_m.group(3), u_b)
+        hp_ang = re.search(r"(?:axis|it)?\s*(?:is\s+)?(?:inclined\s+at|makes\s+(?:an\s+)?angle\s*(?:of)?|at)?\s*(\d+(?:\.\d+)?)\s*deg\s*(?:to|with)\s*(?:the\s*)?hp", low)
+        base_hp_ang = re.search(r"base\s*(?:is\s+)?(?:inclined\s+at|makes)?\s*(\d+(?:\.\d+)?)\s*deg\s*(?:to|with)\s*(?:the\s*)?hp", low)
+        vp_ang = re.search(r"(\d+(?:\.\d+)?)\s*deg\s*(?:to|with)\s*(?:the\s*)?vp", low)
+
+        if "generator" in low or "slant edge" in low:
+            resting_on = "generator"
+        elif "rectangular face" in low or "longer face" in low or "lateral face" in low:
+            resting_on = "rectangular_face"
+        else:
+            resting_on = "base"
+
+        b_final = base_v if base_v is not None else 30.0
+        h_final = height_v if height_v is not None else (b_final if detected_solid == "cube" else 60.0)
+
+        if base_hp_ang:
+            axis_hp_deg = round(max(0.0, 90.0 - float(base_hp_ang.group(1))), 2)
+        elif hp_ang:
+            axis_hp_deg = float(hp_ang.group(1))
+        elif "perpendicular to hp" in low:
+            axis_hp_deg = 90.0
+        elif resting_on == "generator" and detected_solid == "cone":
+            # Exact axis inclination to HP when cone generator rests on HP: semi-apex angle = atan(R / H)
+            axis_hp_deg = round(math.degrees(math.atan2(b_final / 2.0, h_final)), 2)
+        elif "parallel to hp" in low or resting_on in ("rectangular_face", "generator"):
+            axis_hp_deg = 0.0
+        else:
+            axis_hp_deg = 90.0 if resting_on == "base" else 0.0
+
+        if vp_ang:
+            axis_vp_deg = float(vp_ang.group(1))
+        elif "parallel to vp" in low or "parallel to hp and vp" in low:
+            axis_vp_deg = 0.0
+        elif "perpendicular to vp" in low:
+            axis_vp_deg = 90.0
+        else:
+            axis_vp_deg = 0.0
+
+        missing = []
+        if base_v is None:
+            missing.append("base_size (mm)")
+        if height_v is None and detected_solid not in ("cube", "tetrahedron", "sphere"):
+            missing.append("height (mm)")
+        params = {
+            "solid_type": detected_solid,
+            "base_size": b_final,
+            "height": h_final,
+            "axis_hp_deg": axis_hp_deg,
+            "axis_vp_deg": axis_vp_deg,
+            "resting_on": resting_on,
+            "convention": convention,
+        }
+        explicit.add("solid_type")
+        if "generator" in low or "slant edge" in low or "rectangular face" in low or "longer face" in low or "lateral face" in low or "base" in low:
+            explicit.add("resting_on")
+        if base_v is not None:
+            explicit.add("base_size")
+        if height_v is not None or detected_solid in ("cube", "tetrahedron", "sphere"):
+            explicit.add("height")
+        if (
+            base_hp_ang
+            or hp_ang
+            or "perpendicular to hp" in low
+            or "parallel to hp" in low
+            or resting_on in ("rectangular_face", "generator")
+            or (resting_on == "base" and "hp" in low)
+        ):
+            explicit.add("axis_hp_deg")
+        if vp_ang or "parallel to vp" in low or "parallel to hp and vp" in low or "perpendicular to vp" in low:
+            explicit.add("axis_vp_deg")
+        return InterpretationResult(
+            extracted_text=raw,
+            topic="solids",
+            parameters=params,
+            confidence=0.95,
+            clarification_needed=False,
+            missing_fields=missing,
+        ), explicit
+
+    # 5. Detect Planes / Lamina
+    plane_shapes = [
+        ("pentagonal", "pentagon"),
+        ("pentagon", "pentagon"),
+        ("hexagonal", "hexagon"),
+        ("hexagon", "hexagon"),
+        ("triangular", "triangle"),
+        ("triangle", "triangle"),
+        ("rectangular", "rectangle"),
+        ("rectangle", "rectangle"),
+        ("circular", "circle"),
+        ("circle", "circle"),
+        ("square", "square"),
+    ]
+    matched_shape = next((canon for kw, canon in plane_shapes if kw in low), None)
+    if matched_shape is not None or "lamina" in low or ("plane" in low and "point" not in low):
+        norm_shape = matched_shape or "pentagon"
+
+        size_v = _extract_dimension_mm(low, [
+            r"(?:side|edge|diameter)\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?",
+            r"(\d+(?:\.\d+)?)\s*(mm|cm)\s*(?:side|edge|diameter)",
+        ])
+        if size_v is None and norm_shape == "circle":
+            rad_v = _extract_dimension_mm(low, [
+                r"radius\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?",
+                r"(\d+(?:\.\d+)?)\s*(mm|cm)\s*radius",
+            ])
+            if rad_v is not None:
+                size_v = rad_v * 2.0
+        hp_ang = re.search(r"(\d+(?:\.\d+)?)\s*deg\s*(?:to|with)\s*(?:the\s*)?hp", low)
+        vp_ang = re.search(r"(\d+(?:\.\d+)?)\s*deg\s*(?:to|with)\s*(?:the\s*)?vp", low)
+
+        theta_hp = float(hp_ang.group(1)) if hp_ang else (0.0 if "parallel to hp" in low else (90.0 if "perpendicular to hp" in low else 40.0))
+        phi_vp = float(vp_ang.group(1)) if vp_ang else (0.0 if "parallel to vp" in low else (90.0 if "perpendicular to vp" in low else 30.0))
+
+        missing = []
+        if matched_shape is None:
+            missing.append("shape")
+        if size_v is None:
+            missing.append("size (mm)")
+        params = {
+            "shape": norm_shape,
+            "size": size_v if size_v is not None else 35.0,
+            "theta_hp_deg": theta_hp,
+            "phi_vp_deg": phi_vp,
+            "convention": convention,
+        }
+        if matched_shape is not None:
+            explicit.add("shape")
+        if size_v is not None:
+            explicit.add("size")
+        if hp_ang or "parallel to hp" in low or "perpendicular to hp" in low:
+            explicit.add("theta_hp_deg")
+        if vp_ang or "parallel to vp" in low or "perpendicular to vp" in low:
+            explicit.add("phi_vp_deg")
+        return InterpretationResult(
+            extracted_text=raw,
+            topic="planes",
+            parameters=params,
+            confidence=0.95,
+            clarification_needed=False,
+            missing_fields=missing,
+        ), explicit
+
+    # 6. Detect Straight Lines
+    if "line" in low or "true length" in low:
+        tl_v = _extract_dimension_mm(low, [
+            r"(?:line\s*[a-z]{0,2}\s*(?:of|is|=)?|true\s+length\s*(?:of|is|=)?|length\s*(?:of|is|=)?)\s*(\d+(?:\.\d+)?)\s*(mm|cm)?",
+            r"(\d+(?:\.\d+)?)\s*(mm|cm)\s*(?:long|length)",
+        ])
+        hp_ang = re.search(r"(\d+(?:\.\d+)?)\s*deg\s*(?:to|with)\s*(?:the\s*)?hp", low)
+        vp_ang = re.search(r"(\d+(?:\.\d+)?)\s*deg\s*(?:to|with)\s*(?:the\s*)?vp", low)
+
+        if hp_ang:
+            theta_deg = float(hp_ang.group(1))
+        elif "parallel to hp" in low:
+            theta_deg = 0.0
+        elif "perpendicular to hp" in low:
+            theta_deg = 90.0
+        else:
+            theta_deg = 30.0
+
+        if vp_ang:
+            phi_deg = float(vp_ang.group(1))
+        elif "parallel to vp" in low:
+            phi_deg = 0.0
+        elif "perpendicular to vp" in low:
+            phi_deg = 90.0
+        else:
+            phi_deg = 45.0
+
+        hp_d = _extract_dimension_mm(low, [r"(\d+(?:\.\d+)?)\s*(mm|cm)?\s*(?:above|below)\s*(?:the\s*)?hp"])
+        if hp_d is None and ("in hp" in low or "on hp" in low or "lies on hp" in low):
+            hp_d = 0.0
+
+        vp_d = _extract_dimension_mm(low, [r"(\d+(?:\.\d+)?)\s*(mm|cm)?\s*(?:in front of|behind)\s*(?:the\s*)?vp"])
+        if vp_d is None and ("in vp" in low or "on vp" in low or "lies on vp" in low):
+            vp_d = 0.0
+
+        missing = []
+        if tl_v is None:
+            missing.append("true_length (mm)")
+        invalid_angles = (theta_deg + phi_deg) > 90.0
+        only_no_dims = tl_v is None and not hp_ang and not vp_ang and hp_d is None and vp_d is None and "parallel" not in low and "perpendicular" not in low
+        params = {
+            "true_length": tl_v if tl_v is not None else 70.0,
+            "theta_deg": theta_deg,
+            "phi_deg": phi_deg,
+            "start_hp_dist": hp_d if hp_d is not None else 15.0,
+            "start_vp_dist": vp_d if vp_d is not None else 20.0,
+            "convention": convention,
+        }
+        if tl_v is not None:
+            explicit.add("true_length")
+        if hp_ang or "parallel to hp" in low or "perpendicular to hp" in low:
+            explicit.add("theta_deg")
+        if vp_ang or "parallel to vp" in low or "perpendicular to vp" in low:
+            explicit.add("phi_deg")
+        if hp_d is not None:
+            explicit.add("start_hp_dist")
+        if vp_d is not None:
+            explicit.add("start_vp_dist")
+        return InterpretationResult(
+            extracted_text=raw,
+            topic="lines",
+            parameters=params,
+            confidence=0.55 if invalid_angles else 0.95,
+            clarification_needed=invalid_angles or only_no_dims,
+            clarification_question=(
+                f"Sum of inclinations ({theta_deg}° + {phi_deg}° > 90°) is geometrically impossible."
+                if invalid_angles
+                else ("Please specify line length and inclinations." if only_no_dims else None)
+            ),
+            missing_fields=missing,
+        ), explicit
+
+    # 7. Detect Point Projection
+    if "point" in low or "hp" in low or "vp" in low:
+        lbl_m = re.search(r"point\s+([a-zA-Z])\b", raw)
+        hp_m = re.search(r"(\d+(?:\.\d+)?)\s*(mm|cm)?\s*(above|below|on|from)\s*(?:the\s*)?hp", low)
+        vp_m = re.search(r"(\d+(?:\.\d+)?)\s*(mm|cm)?\s*(in front of|behind|on|from)\s*(?:the\s*)?vp", low)
+
+        hp_on = bool(re.search(r"(?:\bin|\bon)\s*(?:the\s*)?hp\b", low)) and hp_m is None
+        vp_on = bool(re.search(r"(?:\bin|\bon)\s*(?:the\s*)?vp\b", low)) and vp_m is None
+
+        missing = []
+        if not hp_m and not hp_on:
+            missing.append("distance from HP (mm)")
+        if not vp_m and not vp_on:
+            missing.append("distance from VP (mm)")
+
+        hp_pos = "on" if hp_on else ("below" if ("third quadrant" in low or "fourth quadrant" in low) else "above")
+        if hp_m and hp_m.group(3) in ("below", "on"):
+            hp_pos = hp_m.group(3)
+        vp_pos = "on" if vp_on else ("behind" if ("second quadrant" in low or "third quadrant" in low) else "in_front")
+        if vp_m:
+            if "behind" in vp_m.group(3):
+                vp_pos = "behind"
+            elif "on" in vp_m.group(3):
+                vp_pos = "on"
+
+        hp_dist = 0.0 if hp_on else (_to_mm(hp_m.group(1), hp_m.group(2)) if hp_m else 30.0)
+        vp_dist = 0.0 if vp_on else (_to_mm(vp_m.group(1), vp_m.group(2)) if vp_m else 40.0)
+
+        params = {
+            "label": lbl_m.group(1).upper() if lbl_m else "A",
+            "hp_dist": hp_dist,
+            "hp_pos": hp_pos,
+            "vp_dist": vp_dist,
+            "vp_pos": vp_pos,
+            "convention": convention,
+        }
+        if lbl_m:
+            explicit.add("label")
+        if hp_m or hp_on:
+            explicit.update({"hp_dist", "hp_pos"})
+        if vp_m or vp_on:
+            explicit.update({"vp_dist", "vp_pos"})
+        return InterpretationResult(
+            extracted_text=raw,
+            topic="points",
+            parameters=params,
+            confidence=0.95,
+            clarification_needed=False,
+            missing_fields=missing,
+        ), explicit
+
+    # 8. Detect Basic Geometrical Constructions (Intro)
+    if any(k in low for k in ["bisect", "divide", "polygon", "hexagon", "pentagon", "triangle", "tangent", "inscribed circle"]):
+        ctype = (
+            "bisect_angle" if "bisect" in low and "angle" in low
+            else ("bisect_line" if "bisect" in low
+                  else ("divide_circle" if "divide" in low and "circle" in low
+                        else ("divide_line" if "divide" in low
+                              else ("tangency" if "tangent" in low
+                                    else ("inscribed_circle" if "inscribed" in low else "regular_polygon")))))
+        )
+        length_v = _extract_dimension_mm(low, [r"(\d+(?:\.\d+)?)\s*(mm|cm)"]) or 80.0
+        sides = 6 if "hex" in low else (5 if "pent" in low else (8 if "oct" in low else (4 if "square" in low else 6)))
+        explicit.update({"construction_type", "length", "sides"})
+        return InterpretationResult(
+            extracted_text=raw,
+            topic="intro",
+            parameters={"construction_type": ctype, "length": length_v, "sides": sides},
+            confidence=0.95,
+            clarification_needed=False,
+        ), explicit
+
+    return InterpretationResult(
+        extracted_text=raw,
+        clarification_needed=True,
+        clarification_question="Could not unambiguously identify the Engineering Drawing topic. Please specify whether this is a Point, Line, Plane, Solid, Section, Development, or Isometric/Orthographic problem, along with dimensions in mm.",
+        missing_fields=["topic", "dimensions"],
+    ), explicit
+
+
+def parse_ed_text_deterministic(text: str) -> InterpretationResult:
+    """Wrapper returning only the InterpretationResult from parse_ed_text_with_explicit."""
+    return parse_ed_text_with_explicit(text)[0]
+
+
+def _detect_solid_type(low: str) -> Optional[str]:
+    mapping = [
+        ("hexagonal prism", "hexagonal_prism"),
+        ("pentagonal prism", "pentagonal_prism"),
+        ("triangular prism", "triangular_prism"),
+        ("square prism", "square_prism"),
+        ("rectangular prism", "cuboid"),
+        ("hexagonal pyramid", "hexagonal_pyramid"),
+        ("pentagonal pyramid", "pentagonal_pyramid"),
+        ("triangular pyramid", "triangular_pyramid"),
+        ("square pyramid", "square_pyramid"),
+        ("tetrahedron", "tetrahedron"),
+        ("octahedron", "octahedron"),
+        ("sphere", "sphere"),
+        ("cylinder", "cylinder"),
+        ("cone", "cone"),
+        ("cuboid", "cuboid"),
+        ("cube", "cube"),
+        ("prism", "square_prism"),
+        ("pyramid", "square_pyramid"),
+    ]
+    for kw, st in mapping:
+        if kw in low:
+            return st
+    return None
+
+
+async def interpret_with_ai_or_fallback(
+    text: Optional[str] = None,
+    file_bytes: Optional[bytes] = None,
+    mime_type: Optional[str] = None,
+    filename: Optional[str] = None,
+) -> InterpretationResult:
+    """
+    Uses Gemini Multimodal API if GEMINI_API_KEY is configured;
+    otherwise uses pypdf + deterministic ED parser for PDF/text,
+    and clearly reports missing API key for raster images.
+    """
+    extracted = (text or "").strip()
+
+    if file_bytes and mime_type == "application/pdf":
+        pdf_txt = extract_text_from_pdf(file_bytes)
+        if pdf_txt:
+            extracted = (extracted + "\n" + pdf_txt).strip() if extracted else pdf_txt
+
+    if settings.GEMINI_API_KEY:
+        try:
+            return await _call_gemini_multimodal(extracted, file_bytes, mime_type)
+        except Exception as exc:
+            if extracted:
+                res = parse_ed_text_deterministic(extracted)
+                res.provider = f"deterministic_fallback (gemini_err: {str(exc)[:60]})"
+                return res
+            raise
+
+    if file_bytes and mime_type and mime_type.startswith("image/"):
+        return InterpretationResult(
+            extracted_text=extracted,
+            clarification_needed=True,
+            clarification_question=(
+                f"Image '{filename or 'upload'}' received, but OCR / Multimodal Vision requires GEMINI_API_KEY "
+                "to be configured in backend/.env. Please configure GEMINI_API_KEY or type/paste the question text."
+            ),
+            missing_fields=["GEMINI_API_KEY"],
+            provider="no_ocr_key_configured",
+        )
+
+    return parse_ed_text_deterministic(extracted)
+
+
+async def _call_gemini_multimodal(
+    text: str,
+    file_bytes: Optional[bytes],
+    mime_type: Optional[str],
+) -> InterpretationResult:
+    prompt = (
+        "You are an Engineering Drawing (Engineering Graphics) expert. "
+        "Extract the exact question text and structured parameters as JSON ONLY with keys: "
+        "extracted_text (string), topic (one of: intro, scales, conics, curves, points, lines, planes, solids, sections, development, isometric_orthographic), "
+        "parameters (object with exact numeric mm and degree values), confidence (0..1), "
+        "clarification_needed (boolean), clarification_question (string or null), missing_fields (array of strings). "
+        "Do NOT invent missing dimensions; set clarification_needed=true if key dimensions are absent."
+    )
+    parts: List[Dict[str, Any]] = [{"text": prompt + (f"\n\nUser text:\n{text}" if text else "")}]
+    if file_bytes and mime_type:
+        parts.append({
+            "inline_data": {
+                "mime_type": mime_type,
+                "data": base64.b64encode(file_bytes).decode("ascii"),
+            }
+        })
+
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={settings.GEMINI_API_KEY}"
+    payload = {
+        "contents": [{"parts": parts}],
+        "generationConfig": {"response_mime_type": "application/json", "temperature": 0.1},
+    }
+    async with httpx.AsyncClient(timeout=30.0) as client:
+        resp = await client.post(url, json=payload)
+        resp.raise_for_status()
+        data = resp.json()
+        raw_json = data["candidates"][0]["content"]["parts"][0]["text"]
+        parsed = json.loads(raw_json)
+        return InterpretationResult(**parsed, provider="gemini-2.5-flash")

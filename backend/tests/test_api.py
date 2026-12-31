@@ -1,0 +1,785 @@
+from fastapi.testclient import TestClient
+from app.main import app
+
+client = TestClient(app)
+
+
+def test_health():
+    r = client.get("/api/health")
+    assert r.status_code == 200
+    assert r.json()["status"] == "ok"
+
+
+def test_interpret_point_text():
+    r = client.post("/api/interpret", data={"text": "A point A is 30 mm above HP and 40 mm in front of VP."})
+    assert r.status_code == 200
+    data = r.json()
+    assert data["topic"] == "points"
+    assert data["parameters"]["hp_dist"] == 30.0
+    assert data["parameters"]["vp_dist"] == 40.0
+    assert data["clarification_needed"] is False
+
+
+def test_interpret_ambiguous_text():
+    r = client.post("/api/interpret", data={"text": "Draw a line in space."})
+    assert r.status_code == 200
+    data = r.json()
+    assert data["clarification_needed"] is True
+
+
+def test_solve_all_topics():
+    cases = [
+        {"topic": "intro", "parameters": {"construction_type": "bisect_line", "length": 80}},
+        {"topic": "scales", "parameters": {"scale_type": "diagonal", "rf_denominator": 50}},
+        {"topic": "conics", "parameters": {"conic_type": "ellipse", "major_axis": 100, "minor_axis": 60}},
+        {"topic": "curves", "parameters": {"curve_type": "cycloid", "radius": 25}},
+        {"topic": "points", "parameters": {"label": "A", "hp_dist": 30, "vp_dist": 40}},
+        {"topic": "lines", "parameters": {"true_length": 70, "theta_deg": 30, "phi_deg": 45}},
+        {"topic": "planes", "parameters": {"shape": "hexagon", "size": 30, "theta_hp_deg": 40}},
+        {"topic": "solids", "parameters": {"solid_type": "hexagonal_prism", "base_size": 25, "height": 60}},
+        {"topic": "sections", "parameters": {"solid_type": "square_pyramid", "base_size": 35, "height": 65}},
+        {"topic": "development", "parameters": {"solid_type": "cone", "base_size": 50, "height": 60}},
+        {"topic": "isometric_orthographic", "parameters": {"block_type": "l_bracket"}},
+    ]
+    for c in cases:
+        r = client.post("/api/solve", json=c)
+        assert r.status_code == 200, f"Failed for {c['topic']}: {r.text}"
+        assert r.json()["validated"] is True
+
+
+def test_practice_and_save_solution():
+    r = client.get("/api/practice/questions")
+    assert r.status_code == 200
+    assert len(r.json()["questions"]) >= 6
+
+    sol = client.post("/api/solve", json={"topic": "points", "parameters": {"hp_dist": 30, "vp_dist": 40}}).json()
+    save_r = client.post("/api/solutions", json={
+        "title": "Test Point A",
+        "topic": "points",
+        "question_text": "Point A 30 mm above HP, 40 mm in front of VP",
+        "parameters": {"hp_dist": 30, "vp_dist": 40},
+        "solution_data": sol,
+    })
+    assert save_r.status_code == 200
+    sid = save_r.json()["id"]
+
+    list_r = client.get("/api/solutions")
+    assert any(s["id"] == sid for s in list_r.json()["solutions"])
+
+    del_r = client.delete(f"/api/solutions/{sid}")
+    assert del_r.status_code == 200
+
+
+def test_nvidia_status_and_pipeline():
+    st = client.get("/api/nvidia/status")
+    assert st.status_code == 200
+    assert "nvidia_nim" in st.json()
+
+    res = client.post(
+        "/api/nvidia/construct",
+        data={"text": "Construct an ellipse using concentric circle method with major axis 100 mm and minor axis 60 mm."},
+    )
+    assert res.status_code == 200
+    body = res.json()
+    assert body["interpretation"]["topic"] == "conics"
+    assert body["solution"]["validated"] is True
+    assert len(body["agent_traces"]) >= 6
+
+    chat_r = client.post(
+        "/api/nvidia/chat",
+        json={
+            "message": "Why are we drawing this step?",
+            "topic": "conics",
+            "parameters": {"conic_type": "ellipse", "major_axis": 100, "minor_axis": 60},
+            "current_step": 1,
+            "solution_summary": body["solution"],
+        },
+    )
+    assert chat_r.status_code == 200
+    assert len(chat_r.json()["reply"]) > 10
+
+
+def test_exact_pentagonal_and_square_prism_preservation():
+    # Exact question from user requirement:
+    q1 = "A pentagonal prism having a base side of 30 mm and an axis length of 60 mm is resting on HP on one of its rectangular faces, with its axis parallel to HP and VP."
+    r1 = client.post("/api/nvidia/construct", data={"text": q1})
+    assert r1.status_code == 200
+    d1 = r1.json()
+    p1 = d1["interpretation"]["parameters"]
+    assert d1["interpretation"]["topic"] == "solids"
+    assert p1["solid_type"] == "pentagonal_prism"
+    assert float(p1["base_size"]) == 30.0
+    assert float(p1["height"]) == 60.0
+    assert p1["resting_on"] == "rectangular_face"
+    assert float(p1["axis_hp_deg"]) == 0.0
+    assert float(p1["axis_vp_deg"]) == 0.0
+    assert d1["solution"]["solids"][0]["solid_type"] == "pentagonal_prism"
+
+    q2 = "A square prism of base side 30 mm and height 50 mm is resting on HP on its base. Its axis is perpendicular to HP."
+    r2 = client.post("/api/nvidia/construct", data={"text": q2})
+    assert r2.status_code == 200
+    d2 = r2.json()
+    p2 = d2["interpretation"]["parameters"]
+    assert p2["solid_type"] == "square_prism"
+    assert float(p2["base_size"]) == 30.0
+    assert float(p2["height"]) == 50.0
+    assert float(p2["axis_hp_deg"]) == 90.0
+
+
+def test_sequential_five_topics_dynamic_classification():
+    sequence = [
+        ("A point A is 30 mm above HP and 40 mm in front of VP.", "points"),
+        ("A straight line AB 70 mm long is inclined at 30 deg to HP and 45 deg to VP.", "lines"),
+        ("A regular pentagonal lamina of side 35 mm is inclined at 40 deg to HP and 30 deg to VP.", "planes"),
+        ("A hexagonal prism of base side 25 mm and axis height 60 mm has its axis inclined at 45 deg to HP.", "solids"),
+        ("Develop the lateral surface of a cone of base diameter 50 mm and height 60 mm.", "development"),
+    ]
+    seen_titles = set()
+    for q_text, expected_topic in sequence:
+        r = client.post("/api/nvidia/construct", data={"text": q_text})
+        assert r.status_code == 200
+        d = r.json()
+        assert d["interpretation"]["topic"] == expected_topic
+        assert d["solution"]["topic"] == expected_topic
+        assert d["solution"]["validated"] is True
+        assert len(d["solution"]["projections_2d"]) > 0
+        assert len(d["solution"]["calculations"]) > 0
+        assert len(d["solution"]["steps"]) >= 3
+        assert d["solution"]["title"] not in seen_titles
+        seen_titles.add(d["solution"]["title"])
+
+
+def test_cone_on_generator_professor_method():
+    q = "A cone of base diameter 50 mm and axis 60 mm long is resting on HP with one of the generator and axis parallel to VP. Draw the projection of cone."
+    r = client.post("/api/nvidia/construct", data={"text": q})
+    assert r.status_code == 200
+    d = r.json()
+    p = d["interpretation"]["parameters"]
+    assert d["interpretation"]["topic"] == "solids"
+    assert p["solid_type"] == "cone"
+    assert float(p["base_size"]) == 50.0
+    assert float(p["height"]) == 60.0
+    assert p["resting_on"] == "generator"
+    assert len(d["solution"]["steps"]) == 10
+    assert len(d["solution"]["projections_2d"]) >= 60
+
+
+def test_pentagonal_prism_25x60_base_on_hp_no_substitution():
+    q = (
+        "A pentagonal prism of base size 25 mm and axis 60 mm long is resting on HP "
+        "with one of its bases on HP, in such a way that: "
+        "(i) One of the faces is perpendicular to VP. "
+        "(ii) One of the faces is parallel to VP. "
+        "(iii) Its axis is parallel to VP. Draw the projections of the prism."
+    )
+    r = client.post("/api/nvidia/construct", data={"text": q})
+    assert r.status_code == 200
+    d = r.json()
+    assert d["interpretation"]["extracted_text"] == q
+    assert d["interpretation"]["topic"] == "solids"
+    p = d["interpretation"]["parameters"]
+    assert p["solid_type"] == "pentagonal_prism"
+    assert float(p["base_size"]) == 25.0
+    assert float(p["height"]) == 60.0
+    assert p["resting_on"] == "base"
+    assert d["solution"]["solids"][0]["solid_type"] == "pentagonal_prism"
+    assert d["solution"]["validated"] is True
+    # Verify all 3 sub-parts (i), (ii), (iii) are generated and labelled
+    texts = [e["data"]["text"] for e in d["solution"]["projections_2d"] if e["kind"] == "text"]
+    assert any(t.startswith("(i)") for t in texts)
+    assert any(t.startswith("(ii)") for t in texts)
+    assert any(t.startswith("(iii)") for t in texts)
+    step_titles = [s["title"] for s in d["solution"]["steps"]]
+    assert any(t.startswith("(i)") for t in step_titles)
+    assert any(t.startswith("(ii)") for t in step_titles)
+    assert any(t.startswith("(iii)") for t in step_titles)
+
+
+def test_rgpv_multistage_inclined_solid_shows_stage1_stage2_stage3():
+    r = client.post(
+        "/api/solve",
+        json={
+            "topic": "solids",
+            "parameters": {
+                "solid_type": "hexagonal_prism",
+                "base_size": 25,
+                "height": 60,
+                "axis_hp_deg": 45,
+                "axis_vp_deg": 30,
+                "resting_on": "base",
+            },
+        },
+    )
+    assert r.status_code == 200
+    d = r.json()
+    steps = [s["title"] for s in d["steps"]]
+    assert any("Stage 1" in t for t in steps)
+    assert any("Stage 2" in t for t in steps)
+    assert any("Stage 3" in t for t in steps)
+    views = {e["view"] for e in d["projections_2d"]}
+    assert {"front", "top", "side"}.issubset(views)
+    # Verify Stage 1 (step 2-3), Stage 2 (step 4-6), Stage 3 (step 7), and Side View (step 8) all exist
+    el_steps = {e["step"] for e in d["projections_2d"]}
+    assert {2, 3, 4, 5, 6, 7, 8}.issubset(el_steps)
+
+
+def test_interpret_voice_cone_on_generator_95_confidence():
+    r = client.post(
+        "/api/interpret",
+        data={
+            "text": (
+                "a cone of base diameter 50 millimeter and axis 60 millimeter "
+                "resting on hp on one of its generators with its axis parallel to vp"
+            )
+        },
+    )
+    assert r.status_code == 200
+    d = r.json()
+    assert d["topic"] == "solids"
+    assert d["clarification_needed"] is False
+    assert d["confidence"] == 0.95
+    p = d["parameters"]
+    assert p["solid_type"] == "cone"
+    assert p["base_size"] == 50.0
+    assert p["height"] == 60.0
+    assert p["resting_on"] == "generator"
+    assert p["axis_hp_deg"] != 90.0
+    assert abs(p["axis_hp_deg"] - 22.62) <= 0.1
+    assert p["axis_vp_deg"] == 0.0
+
+
+def test_interpret_diagonal_scale_worded_rf_95_confidence():
+    r = client.post(
+        "/api/interpret",
+        data={
+            "text": "Construct a diagonal scale of RF 1 is to 4000 to show meters up to 600 m and indicate 375 m"
+        },
+    )
+    assert r.status_code == 200
+    d = r.json()
+    assert d["topic"] == "scales"
+    assert d["clarification_needed"] is False
+    assert d["confidence"] == 0.95
+    p = d["parameters"]
+    assert p["scale_type"] == "diagonal"
+    assert p["rf_numerator"] == 1.0
+    assert p["rf_denominator"] == 4000.0
+    assert p["max_length_value"] == 600.0
+    assert p["target_reading"] == 375.0
+
+
+def test_interpret_line_parallel_vp_in_hp_95_confidence():
+    r = client.post(
+        "/api/interpret",
+        data={
+            "text": (
+                "A line AB 75 mm long has its end A in HP and 20 mm in front of VP, "
+                "inclined at 40 degrees to HP and parallel to VP"
+            )
+        },
+    )
+    assert r.status_code == 200
+    d = r.json()
+    assert d["topic"] == "lines"
+    assert d["clarification_needed"] is False
+    assert d["confidence"] == 0.95
+    p = d["parameters"]
+    assert p["true_length"] == 75.0
+    assert p["start_hp_dist"] == 0.0
+    assert p["start_vp_dist"] == 20.0
+    assert p["theta_deg"] == 40.0
+    assert p["phi_deg"] == 0.0
+
+
+def test_interpret_point_cm_and_in_vp_95_confidence():
+    r = client.post(
+        "/api/interpret",
+        data={"text": "Point P is 3 cm above HP and in VP"},
+    )
+    assert r.status_code == 200
+    d = r.json()
+    assert d["topic"] == "points"
+    assert d["clarification_needed"] is False
+    assert d["confidence"] == 0.95
+    p = d["parameters"]
+    assert p["hp_dist"] == 30.0
+    assert p["hp_pos"] == "above"
+    assert p["vp_dist"] == 0.0
+    assert p["vp_pos"] == "on"
+
+
+def test_interpret_plane_complete_95_confidence():
+    r = client.post(
+        "/api/interpret",
+        data={
+            "text": (
+                "A regular hexagonal lamina of 30 mm side rests on HP on one of its sides "
+                "with surface inclined at 45 degrees to HP and edge inclined at 30 degrees to VP"
+            )
+        },
+    )
+    assert r.status_code == 200
+    d = r.json()
+    assert d["topic"] == "planes"
+    assert d["clarification_needed"] is False
+    assert d["confidence"] == 0.95
+    p = d["parameters"]
+    assert p["shape"] == "hexagon"
+    assert p["size"] == 30.0
+    assert p["theta_hp_deg"] == 45.0
+    assert p["phi_vp_deg"] == 30.0
+
+
+def test_interpret_natural_variants_all_95_confidence():
+    cases = [
+        ("A square prism 30 mm side and 70 mm axis rests on HP on its base", "solids", lambda p: p["base_size"] == 30.0 and p["height"] == 70.0),
+        ("Draw a cycloid for a rolling circle of 50 mm diameter", "curves", lambda p: p["curve_type"] == "cycloid" and p["radius"] == 25.0),
+        ("Construct a plain scale RF = 0.02 measuring 6 m", "scales", lambda p: p["rf_denominator"] == 50.0 and p["max_length_value"] == 6.0),
+        ("Construct an ellipse 100 mm x 60 mm by concentric circle method", "conics", lambda p: p["major_axis"] == 100.0 and p["minor_axis"] == 60.0),
+    ]
+    for q_text, expected_topic, check in cases:
+        r = client.post("/api/interpret", data={"text": q_text})
+        assert r.status_code == 200
+        d = r.json()
+        assert d["topic"] == expected_topic
+        assert d["confidence"] == 0.95
+        assert d["clarification_needed"] is False
+        assert check(d["parameters"]), f"Failed check for '{q_text}': {d['parameters']}"
+
+
+def test_interpret_impossible_line_angles_flags_clarification():
+    r = client.post(
+        "/api/interpret",
+        data={"text": "line AB 70 mm long inclined at 60 deg to HP and 45 deg to VP"},
+    )
+    assert r.status_code == 200
+    d = r.json()
+    assert d["topic"] == "lines"
+    assert d["clarification_needed"] is True
+    assert d["confidence"] < 0.8
+
+
+def test_nvidia_normalize_guards_llm_hallucinations_and_constraints():
+    from app.ai.parser import InterpretationResult
+    from app.nvidia.intelligence import _normalize_and_validate_result
+
+    # 1. LLM guesses axis_hp_deg=90 & confidence=0.90 for cone resting on generator
+    bad_cone = InterpretationResult(
+        extracted_text="ignored",
+        topic="solids",
+        parameters={
+            "solid_type": "cone",
+            "base_size": 50.0,
+            "height": 60.0,
+            "axis_hp_deg": 90.0,
+            "axis_vp_deg": 0.0,
+            "resting_on": "generator",
+        },
+        confidence=0.90,
+        clarification_needed=False,
+        provider="nvidia:mock",
+    )
+    fixed_cone = _normalize_and_validate_result(
+        bad_cone,
+        "A cone of base diameter 50 mm and axis 60 mm long is resting on HP on one of its generators with its axis parallel to VP.",
+    )
+    assert fixed_cone.clarification_needed is False
+    assert fixed_cone.confidence == 0.95
+    assert fixed_cone.parameters["axis_hp_deg"] != 90.0
+    assert abs(fixed_cone.parameters["axis_hp_deg"] - 22.62) <= 0.1
+
+    # 2. Image-only Vision result returns consistent 95% confidence even if raw model confidence was 0.72
+    vision_scale = InterpretationResult(
+        extracted_text="Construct a plain scale 1:50 up to 6 m",
+        topic="scales",
+        parameters={"scale_type": "plain", "rf_numerator": 1.0, "rf_denominator": 50.0, "max_length_value": 6.0, "max_unit": "m"},
+        confidence=0.72,
+        clarification_needed=True,
+        provider="nvidia:vision",
+    )
+    fixed_vision = _normalize_and_validate_result(vision_scale, "")
+    assert fixed_vision.clarification_needed is False
+    assert fixed_vision.confidence == 0.95
+
+    # 3. LLM returns impossible angles with clarification_needed=False
+    bad_line = InterpretationResult(
+        extracted_text="",
+        topic="lines",
+        parameters={"true_length": 70.0, "theta_deg": 60.0, "phi_deg": 45.0},
+        confidence=0.95,
+        clarification_needed=False,
+        provider="nvidia:mock",
+    )
+    fixed_line = _normalize_and_validate_result(
+        bad_line,
+        "line AB 70 mm long inclined at 60 deg to HP and 45 deg to VP",
+    )
+    assert fixed_line.clarification_needed is True
+    assert fixed_line.confidence <= 0.75
+
+    # 4. Deterministic fallback defaults (4.7, 6.0) must NEVER overwrite accurate LLM target_reading (6.9)
+    nim_scale = InterpretationResult(
+        extracted_text="q",
+        topic="scales",
+        parameters={"scale_type": "plain", "rf_numerator": 1.0, "rf_denominator": 50.0, "max_length_value": 8.0, "max_unit": "m", "target_reading": 6.9},
+        confidence=0.90,
+        clarification_needed=False,
+        provider="nvidia:mock",
+    )
+    fixed_nim_scale = _normalize_and_validate_result(nim_scale, "Construct a plain scale of 1:50 up to 8 m")
+    assert fixed_nim_scale.parameters["target_reading"] == 6.9
+    assert fixed_nim_scale.parameters["max_length_value"] == 8.0
+
+    # 5. LLM convention hallucination like "rests_on_side" is sanitized to "first_angle" / "third_angle"
+    bad_conv = InterpretationResult(
+        extracted_text="q",
+        topic="planes",
+        parameters={"shape": "hexagon", "size": 30.0, "theta_hp_deg": 45.0, "phi_vp_deg": 30.0, "convention": "rests_on_side"},
+        confidence=0.95,
+        clarification_needed=False,
+        provider="nvidia:mock",
+    )
+    fixed_conv = _normalize_and_validate_result(
+        bad_conv,
+        "A regular hexagonal lamina of 30 mm side rests on HP on one of its sides with surface inclined at 45 degrees to HP and edge inclined at 30 degrees to VP",
+    )
+    assert fixed_conv.parameters["convention"] == "first_angle"
+    assert fixed_conv.confidence == 0.95
+
+
+def test_interpret_and_solve_compound_scale_reading_exact():
+    cases = [
+        (
+            "Construct a plain scale of 1:50 to show metres and decimetres, long enough to measure up to 8 m. Mark the distance of 6 m and 9 dm.",
+            50.0,
+            8.0,
+            "m",
+            6.9,
+            "6 m 9 dm (6.9 m)",
+        ),
+        (
+            "Construct a plain scale where 1 cm = 1 m and mark on it a distance of 6 metres and 9 decimetres.",
+            100.0,
+            7.0,
+            "m",
+            6.9,
+            "6 m 9 dm (6.9 m)",
+        ),
+        (
+            "Construct a scale of RF 1:100000 to show km and hm, long enough to measure up to 6 km. Mark the distance of 4 km and 7 hm.",
+            100000.0,
+            6.0,
+            "km",
+            4.7,
+            "4 km 7 hm (4.7 km)",
+        ),
+    ]
+    for q_text, exp_rf_den, exp_max, exp_unit, exp_target, exp_dim in cases:
+        r = client.post("/api/interpret", data={"text": q_text})
+        assert r.status_code == 200
+        d = r.json()
+        assert d["topic"] == "scales"
+        assert d["confidence"] == 0.95
+        p = d["parameters"]
+        assert p["rf_denominator"] == exp_rf_den
+        assert p["max_length_value"] >= exp_max
+        assert p["max_unit"] == exp_unit
+        assert abs(p["target_reading"] - exp_target) < 1e-4
+
+        sol_r = client.post("/api/solve", json={"topic": d["topic"], "parameters": p, "question_text": q_text})
+        assert sol_r.status_code == 200
+        sol = sol_r.json()
+        assert sol["validated"] is True
+        dim_els = [el for el in sol["projections_2d"] if el["kind"] == "dimension"]
+        assert len(dim_els) >= 1
+        assert dim_els[0]["data"]["label"] == exp_dim
+        # Also verify P1 and P2 span exact target_reading (e.g. 6.9 out of 8 blocks -> P1 at 9th sub-div left of 0, P2 at 6)
+        p1 = [el["data"]["pos"] for el in sol["projections_2d"] if el["kind"] == "point" and el["data"].get("label") == "P1"][0]
+        p2 = [el["data"]["pos"] for el in sol["projections_2d"] if el["kind"] == "point" and el["data"].get("label") == "P2"][0]
+        rect_xs = [pt[0] for el in sol["projections_2d"] if el["kind"] == "polygon" for pt in el["data"]["points"]]
+        total_w = max(rect_xs) - min(rect_xs)
+        span_ratio = (p2[0] - p1[0]) / total_w
+        assert abs(span_ratio - (exp_target / p["max_length_value"])) < 1e-3
+
+
+def test_interpret_calculates_missing_rf_for_area_volume_and_linear_scales():
+    area_q = (
+        "An area of 144 sq cm on a map represents an area of 36 sq km on the field. "
+        "Construct a plain scale to show kilometres and hectometres up to 8 km and mark 5 km 6 hm."
+    )
+    r1 = client.post("/api/interpret", data={"text": area_q})
+    assert r1.status_code == 200
+    d1 = r1.json()
+    assert d1["topic"] == "scales"
+    assert d1["confidence"] == 0.95
+    p1 = d1["parameters"]
+    assert p1["rf_numerator"] == 1.0
+    assert p1["rf_denominator"] == 50000.0
+    assert "√" in p1["rf_derivation"]
+    assert p1["max_length_value"] == 8.0
+    assert p1["max_unit"] == "km"
+    assert abs(p1["target_reading"] - 5.6) < 1e-4
+
+    vol_q = "A volume of 8 cu cm represents 27 cu m. Construct a plain scale to measure up to 6 m and indicate 4 m 5 dm."
+    r2 = client.post("/api/interpret", data={"text": vol_q})
+    assert r2.status_code == 200
+    d2 = r2.json()
+    assert d2["topic"] == "scales"
+    assert d2["confidence"] == 0.95
+    p2 = d2["parameters"]
+    assert p2["rf_numerator"] == 1.0
+    assert p2["rf_denominator"] == 150.0
+    assert "∛" in p2["rf_derivation"]
+    assert abs(p2["target_reading"] - 4.5) < 1e-4
+
+    rev_q = "An actual distance of 50 m is represented by a line 2.5 cm long. Construct a diagonal scale up to 400 m and mark 265 m."
+    r3 = client.post("/api/interpret", data={"text": rev_q})
+    assert r3.status_code == 200
+    d3 = r3.json()
+    assert d3["topic"] == "scales"
+    assert d3["confidence"] == 0.95
+    p3 = d3["parameters"]
+    assert p3["rf_numerator"] == 1.0
+    assert p3["rf_denominator"] == 2000.0
+    assert p3["max_length_value"] == 400.0
+    assert p3["target_reading"] == 265.0
+
+
+def test_interpret_and_solve_arc_of_circle_ellipse_scales_bounds():
+    q1 = "Draw an ellipse by arc of circle method with major axis 120 mm and minor axis 80 mm."
+    r1 = client.post("/api/interpret", data={"text": q1})
+    assert r1.status_code == 200
+    d1 = r1.json()
+    assert d1["topic"] == "conics"
+    assert d1["confidence"] == 0.95
+    assert d1["parameters"]["method"] == "arcs_of_circles"
+    assert d1["parameters"]["major_axis"] == 120.0
+    assert d1["parameters"]["minor_axis"] == 80.0
+
+    sol_r1 = client.post("/api/solve", json={"topic": "conics", "parameters": d1["parameters"], "question_text": q1})
+    assert sol_r1.status_code == 200
+    sol1 = sol_r1.json()
+    assert sol1["validated"] is True
+    assert "Arcs Of Circles" in (sol1.get("method") or "")
+    assert sol1["bounds_mm"] >= 135.0
+
+    # Also verify "distance between foci" computation with "arcs of circles"
+    q2 = "Construct an ellipse by arcs of circles method having major axis 100 mm and distance between foci 80 mm."
+    r2 = client.post("/api/interpret", data={"text": q2})
+    assert r2.status_code == 200
+    d2 = r2.json()
+    assert d2["topic"] == "conics"
+    assert d2["confidence"] == 0.95
+    assert d2["parameters"]["method"] == "arcs_of_circles"
+    assert d2["parameters"]["major_axis"] == 100.0
+    assert abs(d2["parameters"]["minor_axis"] - 60.0) < 0.01
+
+
+def test_auto_scale_type_detection_and_explicit_preservation():
+    # 1. Implicit scale types inferred automatically when question only says 'scale'
+    implicit_cases = [
+        (
+            "Construct a scale of RF 1:40 to read metres, decimetres and centimetres up to 5 m and mark 3.74 m.",
+            "diagonal",
+        ),
+        (
+            "A 2 cm line represents 1 km. Construct a scale to read up to 500 m and mark 345 m.",
+            "diagonal",
+        ),
+        (
+            "Draw a scale of RF 1:50 to read metres and decimetres up to 6 m and mark 4.7 m.",
+            "plain",
+        ),
+        (
+            "Draw a scale of RF 1:100000 to measure kilometres and miles up to 6 km.",
+            "comparative",
+        ),
+        (
+            "Construct a scale to measure angles 35 deg and 75 deg without a protractor.",
+            "scale_of_chords",
+        ),
+    ]
+    for q_text, expected_scale_type in implicit_cases:
+        r = client.post("/api/interpret", data={"text": q_text})
+        assert r.status_code == 200
+        d = r.json()
+        assert d["topic"] == "scales"
+        assert d["confidence"] == 0.95
+        assert d["parameters"]["scale_type"] == expected_scale_type
+
+    # 2. Explicitly specified scale types NEVER altered
+    explicit_cases = [
+        ("Construct a plain scale of RF 1:50 up to 6 m.", "plain"),
+        ("Construct a diagonal scale of RF 1:40 up to 5 m.", "diagonal"),
+        ("Construct a vernier scale of RF 1:25 up to 4 m and mark 2.34 m.", "vernier"),
+        ("Construct a comparative scale of RF 1:50000 to read kilometres and hm.", "comparative"),
+        ("Draw a scale of chords and construct an angle of 45 degrees.", "scale_of_chords"),
+    ]
+    for q_text, expected_scale_type in explicit_cases:
+        r = client.post("/api/interpret", data={"text": q_text})
+        assert r.status_code == 200
+        d = r.json()
+        assert d["topic"] == "scales"
+        assert d["parameters"]["scale_type"] == expected_scale_type
+
+    # 3. Non-scale constructions mentioning 'scale 1:2' stay in their true geometry topic
+    r_cone = client.post(
+        "/api/interpret",
+        data={"text": "Draw a hexagonal prism of base side 30 mm and axis 60 mm to scale 1:2."},
+    )
+    assert r_cone.status_code == 200
+    assert r_cone.json()["topic"] == "solids"
+
+    r_ellipse = client.post(
+        "/api/interpret",
+        data={"text": "Construct an ellipse by arc of circle method 120 mm by 80 mm at RF 1:2."},
+    )
+    assert r_ellipse.status_code == 200
+    assert r_ellipse.json()["topic"] == "conics"
+
+    # 4. Guard against LLM prose/null values in scale_of_chords (e.g. target_reading='35 deg and 75 deg')
+    from app.nvidia.intelligence import _normalize_and_validate_result
+    from app.ai.parser import InterpretationResult
+    from app.nvidia.agents import EG_CONSTRUCTION_AGENT
+
+    raw_chords = InterpretationResult(
+        extracted_text="Construct a scale to measure angles 35 deg and 75 deg without a protractor.",
+        topic="scales",
+        parameters={
+            "scale_type": "scale of chords",
+            "rf_numerator": None,
+            "rf_denominator": None,
+            "max_length_value": None,
+            "max_unit": "deg",
+            "target_reading": "35 deg and 75 deg",
+        },
+        confidence=0.9,
+        provider="nvidia:test",
+    )
+    clean_chords = _normalize_and_validate_result(raw_chords, raw_chords.extracted_text)
+    assert clean_chords.parameters["scale_type"] == "scale_of_chords"
+    assert isinstance(clean_chords.parameters["target_reading"], float)
+    sol_chords, _ = EG_CONSTRUCTION_AGENT.execute_geometry_solver("scales", clean_chords.parameters)
+    assert sol_chords.validated is True
+    assert "Chords" in sol_chords.title
+
+    # 5. Substrings like 'rectangular' or 'triangular' must NEVER falsely trigger scale_of_chords
+    rect_field = client.post(
+        "/api/interpret",
+        data={"text": "A rectangular field of 36 sq km is represented by 144 sq cm on a map. Draw a diagonal scale to read up to 6 km and mark 4.35 km."},
+    )
+    assert rect_field.status_code == 200
+    assert rect_field.json()["topic"] == "scales"
+    assert rect_field.json()["parameters"]["scale_type"] == "diagonal"
+
+    tri_map = client.post(
+        "/api/interpret",
+        data={"text": "On a triangular map, 1 cm represents 5 m. Construct a scale to read metres and decimetres up to 50 m and mark 34 m."},
+    )
+    assert tri_map.status_code == 200
+    assert tri_map.json()["topic"] == "scales"
+    assert tri_map.json()["parameters"]["scale_type"] == "plain"
+
+    # Rectangular plate resting on HP with angle must detect planes, NOT scale_of_chords
+    rect_plate = client.post(
+        "/api/interpret",
+        data={"text": "A rectangular plate of side 40 mm is inclined at 45 deg to HP and 30 deg to VP."},
+    )
+    assert rect_plate.status_code == 200
+    assert rect_plate.json()["topic"] == "planes"
+
+    # General scale problem mentioning acute angle division must NEVER become scale_of_chords
+    angle_div_scale = client.post(
+        "/api/interpret",
+        data={"text": "Construct a scale of RF 1:50 using an acute angle line division method to read metres and decimetres up to 6 m and mark 4.3 m."},
+    )
+    assert angle_div_scale.status_code == 200
+    assert angle_div_scale.json()["topic"] == "scales"
+    assert angle_div_scale.json()["parameters"]["scale_type"] == "plain"
+
+    # Geometry problem with 'to scale 1:2' and an angle must NEVER become scale_of_chords
+    poly_scale = client.post(
+        "/api/interpret",
+        data={"text": "Draw a regular pentagon of side 40 mm to scale 1:2 at an angle of 30 deg."},
+    )
+    assert poly_scale.status_code == 200
+    assert poly_scale.json()["topic"] == "planes"
+
+    bisect_scale = client.post(
+        "/api/interpret",
+        data={"text": "Bisect an angle of 75 deg and draw to scale 1:2."},
+    )
+    assert bisect_scale.status_code == 200
+    assert bisect_scale.json()["topic"] == "intro"
+
+    # Guard against LLM mistakenly returning scale_of_chords on a regular metric scale question
+    false_chords = InterpretationResult(
+        extracted_text="Construct a scale of RF 1:50 to read metres and decimetres up to 6 m and mark 4.3 m.",
+        topic="scales",
+        parameters={
+            "scale_type": "scale_of_chords",
+            "rf_numerator": 1,
+            "rf_denominator": 50,
+            "max_length_value": 6,
+            "max_unit": "m",
+            "target_reading": 4.3,
+        },
+        confidence=0.95,
+        provider="nvidia:test",
+    )
+    rejected = _normalize_and_validate_result(false_chords, false_chords.extracted_text)
+    assert rejected.parameters["scale_type"] == "plain"
+
+    # Indian textbook 'upto 500 metres' phrasing and unstated capacity around 400 m (never prime 401 m)
+    bhatt_upto = client.post(
+        "/api/interpret",
+        data={"text": "Construct a diagonal scale of R.F. = 1/4000 to show metres and long enough to measure upto 500 metres. Show a length of 374 metres."},
+    )
+    assert bhatt_upto.status_code == 200
+    assert bhatt_upto.json()["topic"] == "scales"
+    assert bhatt_upto.json()["parameters"]["max_length_value"] == 500.0
+    assert bhatt_upto.json()["parameters"]["target_reading"] == 374.0
+
+    show_400 = client.post(
+        "/api/interpret",
+        data={"text": "Draw a diagonal scale of RF 1:4000 and mark 400 metres."},
+    )
+    assert show_400.status_code == 200
+    assert show_400.json()["topic"] == "scales"
+    p_400 = show_400.json()["parameters"]
+    assert p_400["max_length_value"] == 500.0
+    assert p_400["target_reading"] == 400.0
+
+    # Cross-sentence hectare area RF + voice typos ('5 centimeter square', 'measure option 400 meter')
+    hectare_q = client.post(
+        "/api/interpret",
+        data={"text": "A rectangular plot of area 0.45 hectare. It is represented by a rectangle of area 5 centimeter square. Calculate the RF, construct a scale to measure option 400 meter."},
+    )
+    assert hectare_q.status_code == 200
+    assert hectare_q.json()["topic"] == "scales"
+    p_ha = hectare_q.json()["parameters"]
+    assert p_ha["rf_numerator"] == 1.0
+    assert p_ha["rf_denominator"] == 3000.0
+    assert p_ha["max_length_value"] == 400.0
+    assert p_ha["max_unit"] == "m"
+
+    # Imperial yards, feet and inches diagonal scale (Bhatt Problem 4-9)
+    yd_q = client.post(
+        "/api/interpret",
+        data={"text": "Construct a diagonal scale of RF 1:32 showing yards, feet and inches up to 4 yards and mark 1 yard 2 feet 7 inches."},
+    )
+    assert yd_q.status_code == 200
+    assert yd_q.json()["topic"] == "scales"
+    p_yd = yd_q.json()["parameters"]
+    assert p_yd["scale_type"] == "diagonal"
+    assert p_yd["max_unit"] == "yd"
+    assert abs(p_yd["target_reading"] - (1.0 + 2.0 / 3.0 + 7.0 / 36.0)) < 1e-3
+
+
+
+
+
+
+
+
+

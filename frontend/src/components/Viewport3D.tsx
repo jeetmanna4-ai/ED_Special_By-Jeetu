@@ -1,0 +1,1152 @@
+"use client";
+
+import React, {
+  useMemo,
+  useRef,
+  useState,
+  useCallback,
+  useEffect,
+  forwardRef,
+  useImperativeHandle,
+} from "react";
+import { Canvas, useFrame, useThree } from "@react-three/fiber";
+import {
+  OrbitControls,
+  Billboard,
+  Text,
+  Line,
+  PerspectiveCamera,
+  OrthographicCamera,
+} from "@react-three/drei";
+import * as THREE from "three";
+import type { OrbitControls as OrbitControlsImpl } from "three-stdlib";
+import { RotateCcw, MousePointer } from "lucide-react";
+import {
+  GeometrySolution,
+  Point3D,
+  ViewportVisibility,
+  GeometryPolygon,
+  GeometrySolid,
+} from "@/types/geometry";
+
+/**
+ * Convert ED coordinates [X, Y(VP), Z(HP)] -> Three.js [X, Z(up), Y(front)]
+ */
+function edToThree(p: Point3D): [number, number, number] {
+  return [p[0], p[2], p[1]];
+}
+
+/**
+ * Exact earcut triangulation of any convex or concave planar 3D face polygon.
+ */
+function appendTriangulatedFace(
+  pts: THREE.Vector3[],
+  positions: number[]
+): void {
+  const n = pts.length;
+  if (n < 3) return;
+  if (n === 3) {
+    positions.push(
+      pts[0].x, pts[0].y, pts[0].z,
+      pts[1].x, pts[1].y, pts[1].z,
+      pts[2].x, pts[2].y, pts[2].z
+    );
+    return;
+  }
+
+  const normal = new THREE.Vector3(0, 0, 0);
+  for (let i = 0; i < n; i++) {
+    const a = pts[i];
+    const b = pts[(i + 1) % n];
+    normal.x += (a.y - b.y) * (a.z + b.z);
+    normal.y += (a.z - b.z) * (a.x + b.x);
+    normal.z += (a.x - b.x) * (a.y + b.y);
+  }
+  if (normal.lengthSq() < 1e-10) return;
+  normal.normalize();
+
+  const refVec =
+    Math.abs(normal.x) < 0.9
+      ? new THREE.Vector3(1, 0, 0)
+      : new THREE.Vector3(0, 1, 0);
+  const uAxis = new THREE.Vector3().crossVectors(refVec, normal).normalize();
+  const vAxis = new THREE.Vector3().crossVectors(normal, uAxis).normalize();
+
+  const origin = pts[0];
+  const contour: THREE.Vector2[] = pts.map((p) => {
+    const d = p.clone().sub(origin);
+    return new THREE.Vector2(d.dot(uAxis), d.dot(vAxis));
+  });
+
+  const tris = THREE.ShapeUtils.triangulateShape(contour, []);
+  const e1 = new THREE.Vector3();
+  const e2 = new THREE.Vector3();
+  const triNormal = new THREE.Vector3();
+
+  for (const [i0, i1, i2] of tris) {
+    const p0 = pts[i0];
+    let p1 = pts[i1];
+    let p2 = pts[i2];
+    e1.subVectors(p1, p0);
+    e2.subVectors(p2, p0);
+    triNormal.crossVectors(e1, e2);
+    if (triNormal.dot(normal) < 0) {
+      const tmp = p1;
+      p1 = p2;
+      p2 = tmp;
+    }
+    positions.push(
+      p0.x, p0.y, p0.z,
+      p1.x, p1.y, p1.z,
+      p2.x, p2.y, p2.z
+    );
+  }
+}
+
+function resolveColorOnWhite(rawColor?: string, fallback = "#1D4ED8"): string {
+  if (!rawColor) return fallback;
+  const low = rawColor.toLowerCase();
+  const map: Record<string, string> = {
+    "#f8fafc": "#0F172A",
+    "#e2e8f0": "#0F172A",
+    "#cbd5e1": "#1E293B",
+    "#94a3b8": "#64748B",
+    "#64748b": "#475569",
+    "#475569": "#334155",
+    "#fbbf24": "#D97706",
+    "#fcd34d": "#B45309",
+    "#fb923c": "#EA580C",
+    "#38bdf8": "#0284C7",
+    "#0ea5e9": "#0284C7",
+    "#f472b6": "#DB2777",
+    "#34d399": "#059669",
+    "#10b981": "#059669",
+    "#a78bfa": "#7C3AED",
+    "#f43f5e": "#E11D48",
+  };
+  return map[low] || rawColor;
+}
+
+function Label3D({
+  position,
+  text,
+  color = "#0F172A",
+  fontSize = 2.9,
+}: {
+  position: [number, number, number];
+  text: string;
+  color?: string;
+  fontSize?: number;
+}) {
+  return (
+    <Billboard position={position} follow>
+      <Text
+        fontSize={fontSize}
+        color={resolveColorOnWhite(color, "#0F172A")}
+        anchorX="center"
+        anchorY="middle"
+      >
+        {text}
+      </Text>
+    </Billboard>
+  );
+}
+
+const PolygonMesh = React.memo(function PolygonMesh({
+  poly,
+  onHover,
+}: {
+  poly: GeometryPolygon;
+  onHover: (info: string | null) => void;
+}) {
+  const [hovered, setHovered] = useState(false);
+
+  const { geom, hasFaces, outlineSegments } = useMemo(() => {
+    const g = new THREE.BufferGeometry();
+    const positions: number[] = [];
+    const segs: [number, number, number][] = [];
+
+    if (poly.vertices.length >= 3) {
+      const pts = poly.vertices.map((v) => new THREE.Vector3(...edToThree(v)));
+      appendTriangulatedFace(pts, positions);
+    }
+    if (positions.length > 0) {
+      g.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+      g.computeVertexNormals();
+    }
+
+    if (poly.vertices.length >= 2) {
+      const mapped = poly.vertices.map((v) => edToThree(v));
+      for (let i = 0; i < mapped.length; i++) {
+        segs.push(mapped[i], mapped[(i + 1) % mapped.length]);
+      }
+    }
+
+    return { geom: g, hasFaces: positions.length > 0, outlineSegments: segs };
+  }, [poly]);
+
+  useEffect(() => {
+    return () => {
+      geom.dispose();
+    };
+  }, [geom]);
+
+  const isCuttingPlane = poly.id === "cutting_plane";
+  const isSectionFace = poly.id === "section_face" || poly.hatched;
+
+  const faceColor = isCuttingPlane
+    ? "#F43F5E"
+    : isSectionFace
+    ? "#F59E0B"
+    : resolveColorOnWhite(poly.color, "#0EA5E9");
+
+  const faceOpacity = isCuttingPlane
+    ? hovered
+      ? 0.28
+      : 0.16
+    : isSectionFace
+    ? hovered
+      ? 0.78
+      : 0.62
+    : Math.min(0.75, Math.max(0.45, poly.opacity + (hovered ? 0.22 : 0.16)));
+
+  return (
+    <group>
+      {hasFaces && !poly.wireframe && (
+        <mesh
+          geometry={geom}
+          renderOrder={1}
+          onPointerOver={(e) => {
+            e.stopPropagation();
+            setHovered(true);
+            onHover(
+              poly.label ||
+                (isSectionFace
+                  ? "Section Cut Face"
+                  : isCuttingPlane
+                  ? "Cutting Plane"
+                  : "Plane Surface")
+            );
+          }}
+          onPointerOut={() => {
+            setHovered(false);
+            onHover(null);
+          }}
+        >
+          <meshStandardMaterial
+            color={faceColor}
+            transparent
+            opacity={faceOpacity}
+            side={THREE.DoubleSide}
+            roughness={0.55}
+            depthWrite={false}
+            polygonOffset
+            polygonOffsetFactor={1}
+            polygonOffsetUnits={1}
+          />
+        </mesh>
+      )}
+      {outlineSegments.length >= 2 && (
+        <Line
+          segments
+          points={outlineSegments}
+          color={isCuttingPlane ? "#E11D48" : isSectionFace ? "#B45309" : faceColor}
+          lineWidth={hovered ? 2.5 : 1.75}
+          dashed={isCuttingPlane}
+          dashSize={4}
+          gapSize={2.5}
+        />
+      )}
+    </group>
+  );
+});
+
+const SolidMesh = React.memo(function SolidMesh({
+  solid,
+  showHiddenEdges,
+  onHover,
+}: {
+  solid: GeometrySolid;
+  showHiddenEdges: boolean;
+  onHover: (info: string | null) => void;
+}) {
+  const [hovered, setHovered] = useState(false);
+
+  const { geom, hasFaces, visibleSegments, hiddenSegments } = useMemo(() => {
+    const g = new THREE.BufferGeometry();
+    const positions: number[] = [];
+
+    for (const face of solid.faces) {
+      if (face.length < 3) continue;
+      const pts = face
+        .map((idx) => solid.vertices[idx])
+        .filter((v): v is Point3D => Boolean(v))
+        .map((v) => new THREE.Vector3(...edToThree(v)));
+      appendTriangulatedFace(pts, positions);
+    }
+
+    if (positions.length > 0) {
+      g.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+      g.computeVertexNormals();
+    }
+
+    const seen = new Set<string>();
+    const vis: [number, number, number][] = [];
+    const hid: [number, number, number][] = [];
+
+    for (const e of solid.edges) {
+      const a = e[0];
+      const b = e[1];
+      const va = solid.vertices[a];
+      const vb = solid.vertices[b];
+      if (!va || !vb) continue;
+      const key = `${Math.min(a, b)}_${Math.max(a, b)}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      vis.push(edToThree(va), edToThree(vb));
+    }
+
+    for (const e of solid.hidden_edges) {
+      const a = e[0];
+      const b = e[1];
+      const va = solid.vertices[a];
+      const vb = solid.vertices[b];
+      if (!va || !vb) continue;
+      const key = `${Math.min(a, b)}_${Math.max(a, b)}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      hid.push(edToThree(va), edToThree(vb));
+    }
+
+    return {
+      geom: g,
+      hasFaces: positions.length > 0,
+      visibleSegments: vis,
+      hiddenSegments: hid,
+    };
+  }, [solid]);
+
+  useEffect(() => {
+    return () => {
+      geom.dispose();
+    };
+  }, [geom]);
+
+  const solidTitle = solid.solid_type.replace(/_/g, " ");
+  const solidColor = hovered ? "#2563EB" : resolveColorOnWhite(solid.color, "#0EA5E9");
+
+  return (
+    <group>
+      {hasFaces && (
+        <mesh
+          geometry={geom}
+          renderOrder={1}
+          onPointerOver={(e) => {
+            e.stopPropagation();
+            setHovered(true);
+            onHover(`Solid: ${solidTitle}`);
+          }}
+          onPointerOut={() => {
+            setHovered(false);
+            onHover(null);
+          }}
+        >
+          <meshStandardMaterial
+            color={solidColor}
+            transparent
+            opacity={Math.min(0.86, Math.max(0.62, solid.opacity + (hovered ? 0.34 : 0.27)))}
+            side={THREE.DoubleSide}
+            depthWrite={false}
+            roughness={0.38}
+            metalness={0.12}
+            polygonOffset
+            polygonOffsetFactor={1}
+            polygonOffsetUnits={1}
+          />
+        </mesh>
+      )}
+      {visibleSegments.length >= 2 && (
+        <Line
+          segments
+          points={visibleSegments}
+          color="#0F172A"
+          lineWidth={hovered ? 2.4 : 1.75}
+        />
+      )}
+      {showHiddenEdges && hiddenSegments.length >= 2 && (
+        <Line
+          segments
+          points={hiddenSegments}
+          color="#64748B"
+          lineWidth={1.15}
+          dashed
+          dashSize={3}
+          gapSize={2}
+        />
+      )}
+    </group>
+  );
+});
+
+const AnimatedStepLine3D = React.memo(function AnimatedStepLine3D({
+  points,
+  color,
+  lineWidth,
+  dashed,
+  dashSize,
+  gapSize,
+  isCurrentStep,
+  playbackSpeed,
+}: {
+  points: [[number, number, number], [number, number, number]];
+  color: string;
+  lineWidth: number;
+  dashed: boolean;
+  dashSize: number;
+  gapSize: number;
+  isCurrentStep: boolean;
+  playbackSpeed: number;
+}) {
+  const [flashRed, setFlashRed] = useState(isCurrentStep);
+
+  useEffect(() => {
+    if (!isCurrentStep) {
+      setFlashRed(false);
+      return;
+    }
+    setFlashRed(true);
+    const ms = Math.round(900 / Math.max(0.25, playbackSpeed));
+    const timer = setTimeout(() => setFlashRed(false), ms);
+    return () => clearTimeout(timer);
+  }, [isCurrentStep, playbackSpeed]);
+
+  return (
+    <Line
+      points={points}
+      color={flashRed ? "#DC2626" : color}
+      lineWidth={lineWidth}
+      dashed={dashed}
+      dashSize={dashSize}
+      gapSize={gapSize}
+    />
+  );
+});
+
+type PresetAngle = "iso" | "front" | "top" | "side";
+
+interface CameraRigProps {
+  center: [number, number, number];
+  fitRadius: number;
+  cameraMode: "perspective" | "orthographic";
+  controlsRef: React.MutableRefObject<OrbitControlsImpl | null>;
+  pointerNorm: React.MutableRefObject<{ x: number; y: number; active: boolean }>;
+  isDraggingRef: React.MutableRefObject<boolean>;
+  cursorTiltEnabled: boolean;
+  fitRequest: { preset: PresetAngle; seq: number };
+  rigRef: React.RefObject<THREE.Group | null>;
+}
+
+/**
+ * Computes exact distance & orthographic zoom from live canvas aspect ratio
+ * so the complete 3D object + planes fit inside the workspace without cropping.
+ */
+function computeFitDistance(fitRadius: number, aspect: number, fovDeg = 40): number {
+  const halfFovRad = THREE.MathUtils.degToRad(fovDeg * 0.5);
+  const tanHalf = Math.tan(halfFovRad);
+  const safeAspect = Math.max(0.45, aspect);
+  const fitFactor = 1.24;
+  const dv = (fitRadius * fitFactor) / tanHalf;
+  const dh = (fitRadius * fitFactor) / (tanHalf * Math.min(1, safeAspect));
+  return Math.max(dv, dh);
+}
+
+function getPresetOffset(preset: PresetAngle, dist: number): THREE.Vector3 {
+  if (preset === "front") return new THREE.Vector3(0, 0, dist);
+  if (preset === "top") return new THREE.Vector3(0, dist, 0.01);
+  if (preset === "side") return new THREE.Vector3(dist, 0, 0);
+  // Balanced isometric diagonal
+  return new THREE.Vector3(dist * 0.62, dist * 0.48, dist * 0.68);
+}
+
+function CameraAndRigController({
+  center,
+  fitRadius,
+  cameraMode,
+  controlsRef,
+  pointerNorm,
+  isDraggingRef,
+  cursorTiltEnabled,
+  fitRequest,
+  rigRef,
+}: CameraRigProps) {
+  const { camera, size } = useThree();
+  const isTransitioningRef = useRef(false);
+  const lastSeqRef = useRef<number>(-1);
+  const targetPosRef = useRef(new THREE.Vector3());
+  const targetLookRef = useRef(new THREE.Vector3(...center));
+  const targetZoomRef = useRef(1);
+
+  const aspect = size.width / Math.max(1, size.height);
+  const fitDist = useMemo(() => computeFitDistance(fitRadius, aspect, 40), [fitRadius, aspect]);
+  const computedOrthoZoom = useMemo(() => {
+    const minDim = Math.max(180, Math.min(size.width, size.height));
+    return Math.max(0.6, Math.min(6, minDim / (2.35 * fitRadius)));
+  }, [size.width, size.height, fitRadius]);
+
+  // Trigger smooth fit whenever fitRequest, cameraMode, or container dimensions reset
+  useEffect(() => {
+    const c = new THREE.Vector3(...center);
+    const offset = getPresetOffset(fitRequest.preset, fitDist);
+    targetPosRef.current.copy(c).add(offset);
+    targetLookRef.current.copy(c);
+    targetZoomRef.current = computedOrthoZoom;
+
+    if (lastSeqRef.current === -1) {
+      // Snap cleanly on initial mount / mode switch so nothing starts oversized
+      lastSeqRef.current = fitRequest.seq;
+      camera.position.copy(targetPosRef.current);
+      if (cameraMode === "orthographic" && "zoom" in camera) {
+        const ortho = camera as THREE.OrthographicCamera;
+        ortho.zoom = computedOrthoZoom;
+        ortho.updateProjectionMatrix();
+      }
+      if (controlsRef.current) {
+        controlsRef.current.target.copy(c);
+        controlsRef.current.update();
+      }
+      isTransitioningRef.current = false;
+    } else if (fitRequest.seq !== lastSeqRef.current) {
+      lastSeqRef.current = fitRequest.seq;
+      isTransitioningRef.current = true;
+    }
+  }, [fitRequest, center, fitDist, computedOrthoZoom, cameraMode, camera, controlsRef]);
+
+  useFrame((_, delta) => {
+    const dt = Math.min(delta, 0.05);
+
+    if (isTransitioningRef.current && controlsRef.current) {
+      camera.position.x = THREE.MathUtils.damp(camera.position.x, targetPosRef.current.x, 7.5, dt);
+      camera.position.y = THREE.MathUtils.damp(camera.position.y, targetPosRef.current.y, 7.5, dt);
+      camera.position.z = THREE.MathUtils.damp(camera.position.z, targetPosRef.current.z, 7.5, dt);
+
+      controlsRef.current.target.x = THREE.MathUtils.damp(controlsRef.current.target.x, targetLookRef.current.x, 7.5, dt);
+      controlsRef.current.target.y = THREE.MathUtils.damp(controlsRef.current.target.y, targetLookRef.current.y, 7.5, dt);
+      controlsRef.current.target.z = THREE.MathUtils.damp(controlsRef.current.target.z, targetLookRef.current.z, 7.5, dt);
+
+      if (cameraMode === "orthographic" && "zoom" in camera) {
+        const ortho = camera as THREE.OrthographicCamera;
+        ortho.zoom = THREE.MathUtils.damp(ortho.zoom, targetZoomRef.current, 7.5, dt);
+        ortho.updateProjectionMatrix();
+      }
+
+      controlsRef.current.update();
+
+      if (
+        camera.position.distanceTo(targetPosRef.current) < 0.2 &&
+        controlsRef.current.target.distanceTo(targetLookRef.current) < 0.2
+      ) {
+        camera.position.copy(targetPosRef.current);
+        controlsRef.current.target.copy(targetLookRef.current);
+        controlsRef.current.update();
+        isTransitioningRef.current = false;
+      }
+    }
+
+    if (rigRef.current) {
+      const wantY =
+        cursorTiltEnabled && !isDraggingRef.current && pointerNorm.current.active
+          ? pointerNorm.current.x * 0.14
+          : 0;
+      const wantX =
+        cursorTiltEnabled && !isDraggingRef.current && pointerNorm.current.active
+          ? -pointerNorm.current.y * 0.08
+          : 0;
+      rigRef.current.rotation.y = THREE.MathUtils.damp(rigRef.current.rotation.y, wantY, 6.5, dt);
+      rigRef.current.rotation.x = THREE.MathUtils.damp(rigRef.current.rotation.x, wantX, 6.5, dt);
+    }
+  });
+
+  return (
+    <OrbitControls
+      ref={controlsRef}
+      makeDefault
+      target={center}
+      enableDamping
+      dampingFactor={0.07}
+      rotateSpeed={0.75}
+      panSpeed={0.85}
+      zoomSpeed={0.9}
+      screenSpacePanning
+      minDistance={fitDist * 0.22}
+      maxDistance={fitDist * 4.5}
+      touches={{
+        ONE: THREE.TOUCH.ROTATE,
+        TWO: THREE.TOUCH.DOLLY_PAN,
+      }}
+      onStart={() => {
+        isDraggingRef.current = true;
+        isTransitioningRef.current = false;
+      }}
+      onEnd={() => {
+        isDraggingRef.current = false;
+      }}
+    />
+  );
+}
+
+export interface Viewport3DHandle {
+  resetCamera: () => void;
+  capturePng: () => string | null;
+}
+
+interface Viewport3DProps {
+  solution: GeometrySolution | null;
+  currentStep: number;
+  isPlaying?: boolean;
+  playbackSpeed?: number;
+  visibility: ViewportVisibility;
+  cameraMode: "perspective" | "orthographic";
+  fitTrigger?: string;
+}
+
+export const Viewport3D = React.memo(
+  forwardRef<Viewport3DHandle, Viewport3DProps>(function Viewport3D(
+    {
+      solution,
+      currentStep,
+      isPlaying = false,
+      playbackSpeed = 1,
+      visibility,
+      cameraMode,
+      fitTrigger,
+    },
+    ref
+  ) {
+    const containerRef = useRef<HTMLDivElement | null>(null);
+    const controlsRef = useRef<OrbitControlsImpl | null>(null);
+    const glRef = useRef<THREE.WebGLRenderer | null>(null);
+    const rigRef = useRef<THREE.Group | null>(null);
+    const pointerNorm = useRef({ x: 0, y: 0, active: false });
+    const isDraggingRef = useRef(false);
+
+    const [cursorTiltEnabled, setCursorTiltEnabled] = useState(true);
+    const [hoverInfo, setHoverInfo] = useState<string | null>(null);
+    const [hoveredPointId, setHoveredPointId] = useState<string | null>(null);
+    const [fitRequest, setFitRequest] = useState<{ preset: PresetAngle; seq: number }>({
+      preset: "iso",
+      seq: 0,
+    });
+
+    const bounds = solution?.bounds_mm ?? 110;
+
+    // Compute exact bounding sphere & center over solution geometry + proportional HP/VP planes
+    const { center, fitRadius, planeSize } = useMemo(() => {
+      const box = new THREE.Box3();
+      let hasGeom = false;
+      const expandPt = (p: Point3D) => {
+        const [x, y, z] = edToThree(p);
+        box.expandByPoint(new THREE.Vector3(x, y, z));
+        hasGeom = true;
+      };
+
+      if (solution) {
+        solution.solids.forEach((s) => s.vertices.forEach(expandPt));
+        solution.polygons.forEach((poly) => poly.vertices.forEach(expandPt));
+        solution.lines.forEach((l) => {
+          expandPt(l.start);
+          expandPt(l.end);
+        });
+        solution.points.forEach((pt) => expandPt(pt.position));
+      }
+
+      const cVec = new THREE.Vector3(0, 0, 0);
+      let geomRadius = bounds * 0.55;
+      if (hasGeom && !box.isEmpty()) {
+        box.getCenter(cVec);
+        const sphere = new THREE.Sphere();
+        box.getBoundingSphere(sphere);
+        geomRadius = Math.max(bounds * 0.42, sphere.radius);
+      }
+
+      const pSize = Math.max(bounds * 1.45, geomRadius * 2.15);
+      const effectiveFitRadius = Math.max(geomRadius * 1.12, pSize * 0.58);
+
+      return {
+        center: [cVec.x, cVec.y, cVec.z] as [number, number, number],
+        fitRadius: effectiveFitRadius,
+        planeSize: pSize,
+      };
+    }, [solution, bounds]);
+
+    // Auto re-fit when mode/solution/camera changes
+    useEffect(() => {
+      setFitRequest((prev) => ({ preset: "iso", seq: prev.seq + 1 }));
+    }, [solution, cameraMode, fitTrigger]);
+
+    // Native non-passive wheel listener: keep wheel zoom strictly inside 3D workspace
+    useEffect(() => {
+      const el = containerRef.current;
+      if (!el) return;
+      const onNativeWheel = (e: WheelEvent) => {
+        e.preventDefault();
+        e.stopPropagation();
+      };
+      el.addEventListener("wheel", onNativeWheel, { passive: false });
+      return () => {
+        el.removeEventListener("wheel", onNativeWheel);
+      };
+    }, []);
+
+    const triggerCameraView = useCallback((preset: PresetAngle) => {
+      setFitRequest((prev) => ({ preset, seq: prev.seq + 1 }));
+    }, []);
+
+    useImperativeHandle(
+      ref,
+      () => ({
+        resetCamera: () => triggerCameraView("iso"),
+        capturePng: () => {
+          if (!glRef.current) return null;
+          return glRef.current.domElement.toDataURL("image/png");
+        },
+      }),
+      [triggerCameraView]
+    );
+
+    const handlePointerMove = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+      const rect = e.currentTarget.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      const nx = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+      const ny = ((e.clientY - rect.top) / rect.height) * 2 - 1;
+      pointerNorm.current = {
+        x: Math.max(-1, Math.min(1, nx)),
+        y: Math.max(-1, Math.min(1, ny)),
+        active: true,
+      };
+    }, []);
+
+    const handlePointerLeave = useCallback(() => {
+      pointerNorm.current.active = false;
+      setHoverInfo(null);
+    }, []);
+
+    const vpBorderSegments = useMemo<[number, number, number][]>(() => {
+      const h = planeSize * 0.5;
+      return [
+        [-h, -h, 0], [h, -h, 0],
+        [h, -h, 0], [h, h, 0],
+        [h, h, 0], [-h, h, 0],
+        [-h, h, 0], [-h, -h, 0],
+      ];
+    }, [planeSize]);
+
+    const labelScale = Math.max(2.4, Math.min(3.6, bounds * 0.026));
+    const initialDist = computeFitDistance(fitRadius, 1.2, 40);
+    const initialOffset = getPresetOffset("iso", initialDist);
+    const initialCamPos: [number, number, number] = [
+      center[0] + initialOffset.x,
+      center[1] + initialOffset.y,
+      center[2] + initialOffset.z,
+    ];
+
+    return (
+      <div
+        ref={containerRef}
+        className={`relative w-full h-full bg-white touch-none select-none ${
+          hoverInfo ? "cursor-pointer" : "cursor-grab active:cursor-grabbing"
+        }`}
+        onPointerMove={handlePointerMove}
+        onPointerLeave={handlePointerLeave}
+        onDoubleClick={() => triggerCameraView("iso")}
+      >
+        <Canvas
+          shadows
+          dpr={[1, 1.75]}
+          gl={{
+            preserveDrawingBuffer: true,
+            antialias: true,
+            powerPreference: "high-performance",
+          }}
+          onCreated={({ gl }) => {
+            glRef.current = gl;
+          }}
+        >
+          <color attach="background" args={["#ffffff"]} />
+          <ambientLight intensity={0.78} />
+          <hemisphereLight args={["#ffffff", "#e2e8f0", 0.62]} />
+          <directionalLight
+            position={[bounds * 1.4, bounds * 2.1, bounds * 1.4]}
+            intensity={1.15}
+            castShadow
+            shadow-mapSize={[1024, 1024]}
+            shadow-bias={-0.0004}
+          />
+          <directionalLight
+            position={[-bounds * 1.2, bounds * 0.5, -bounds * 1.0]}
+            intensity={0.42}
+          />
+          <directionalLight
+            position={[0, -bounds * 1.6, bounds * 0.35]}
+            intensity={0.58}
+          />
+
+          {cameraMode === "perspective" ? (
+            <PerspectiveCamera
+              makeDefault
+              position={initialCamPos}
+              fov={40}
+              near={0.5}
+              far={6000}
+            />
+          ) : (
+            <OrthographicCamera
+              makeDefault
+              position={initialCamPos}
+              zoom={1.8}
+              near={-2000}
+              far={6000}
+            />
+          )}
+
+          <CameraAndRigController
+            center={center}
+            fitRadius={fitRadius}
+            cameraMode={cameraMode}
+            controlsRef={controlsRef}
+            pointerNorm={pointerNorm}
+            isDraggingRef={isDraggingRef}
+            cursorTiltEnabled={cursorTiltEnabled}
+            fitRequest={fitRequest}
+            rigRef={rigRef}
+          />
+
+          <group position={center}>
+            <group ref={rigRef}>
+              <group position={[-center[0], -center[1], -center[2]]}>
+                <mesh
+                  rotation={[-Math.PI / 2, 0, 0]}
+                  position={[0, -0.18, 0]}
+                  renderOrder={-3}
+                  receiveShadow
+                >
+                  <planeGeometry args={[planeSize * 1.1, planeSize * 1.1]} />
+                  <shadowMaterial transparent opacity={0.07} depthWrite={false} />
+                </mesh>
+
+                {/* Step 2+: Horizontal Plane (HP) */}
+                {visibility.hp && currentStep >= 2 && (
+                  <group>
+                    <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.15, 0]} renderOrder={-2}>
+                      <planeGeometry args={[planeSize, planeSize]} />
+                      <meshStandardMaterial
+                        color="#10B981"
+                        transparent
+                        opacity={0.1}
+                        side={THREE.DoubleSide}
+                        depthWrite={false}
+                      />
+                    </mesh>
+                    <gridHelper
+                      args={[planeSize, Math.min(32, Math.max(16, Math.round(planeSize / 16) * 2)), "#34D399", "#E2E8F0"]}
+                      position={[0, -0.12, 0]}
+                    />
+                    {visibility.labels && (
+                      <Label3D
+                        position={[planeSize * 0.44, 2.5, planeSize * 0.44]}
+                        text="HP"
+                        color="#047857"
+                        fontSize={labelScale * 1.15}
+                      />
+                    )}
+                  </group>
+                )}
+
+                {/* Step 2+: Vertical Plane (VP) */}
+                {visibility.vp && currentStep >= 2 && (
+                  <group>
+                    <mesh position={[0, 0, -0.15]} renderOrder={-2}>
+                      <planeGeometry args={[planeSize, planeSize]} />
+                      <meshStandardMaterial
+                        color="#F43F5E"
+                        transparent
+                        opacity={0.07}
+                        side={THREE.DoubleSide}
+                        depthWrite={false}
+                      />
+                    </mesh>
+                    <Line
+                      segments
+                      points={vpBorderSegments}
+                      color="#FDA4AF"
+                      lineWidth={1.0}
+                    />
+                    {visibility.labels && (
+                      <Label3D
+                        position={[planeSize * 0.44, planeSize * 0.44, 1.5]}
+                        text="VP"
+                        color="#BE185D"
+                        fontSize={labelScale * 1.15}
+                      />
+                    )}
+                  </group>
+                )}
+
+                {/* Step 1+: XY Reference Line */}
+                {visibility.xy && currentStep >= 1 && (
+                  <group>
+                    <Line
+                      points={[
+                        [-planeSize * 0.5, 0, 0],
+                        [planeSize * 0.5, 0, 0],
+                      ]}
+                      color="#0F172A"
+                      lineWidth={2.0}
+                    />
+                    {visibility.labels && (
+                      <>
+                        <Label3D position={[-planeSize * 0.48, 3.2, 0]} text="X" color="#0F172A" fontSize={labelScale * 1.1} />
+                        <Label3D position={[planeSize * 0.48, 3.2, 0]} text="Y" color="#0F172A" fontSize={labelScale * 1.1} />
+                      </>
+                    )}
+                  </group>
+                )}
+
+                {/* Coordinate Axes */}
+                {visibility.axes && (
+                  <group>
+                    <Line points={[[0, 0, 0], [35, 0, 0]]} color="#EF4444" lineWidth={1.8} />
+                    <Line points={[[0, 0, 0], [0, 35, 0]]} color="#10B981" lineWidth={1.8} />
+                    <Line points={[[0, 0, 0], [0, 0, 35]]} color="#2563EB" lineWidth={1.8} />
+                  </group>
+                )}
+
+                {/* Solution Geometry Elements */}
+                {solution && (
+                  <group>
+                    {solution.solids
+                      .filter((s) => s.step <= currentStep)
+                      .map((s) => (
+                        <SolidMesh
+                          key={s.id}
+                          solid={s}
+                          showHiddenEdges={visibility.hiddenEdges}
+                          onHover={setHoverInfo}
+                        />
+                      ))}
+
+                    {solution.polygons
+                      .filter((p) => p.step <= currentStep)
+                      .map((p) => (
+                        <PolygonMesh
+                          key={p.id}
+                          poly={p}
+                          onHover={setHoverInfo}
+                        />
+                      ))}
+
+                    {solution.lines
+                      .filter((l) => {
+                        if (l.step > currentStep) return false;
+                        if (l.line_type === "projector" && !visibility.projectors) return false;
+                        return true;
+                      })
+                      .map((l) => {
+                        const isDashed =
+                          l.line_type === "dashed" ||
+                          l.line_type === "projector" ||
+                          l.line_type === "dash_dot";
+                        const col = resolveColorOnWhite(l.color, "#0F172A");
+                        const lw =
+                          l.line_type === "projector" || l.line_type === "construction"
+                            ? 1.05
+                            : Math.max(1.5, l.thickness * 0.85);
+                        const total3DSteps = solution.steps?.length || 1;
+                        const animateThisLine =
+                          (isPlaying || currentStep < total3DSteps) && l.step === currentStep;
+                        return (
+                          <AnimatedStepLine3D
+                            key={l.id}
+                            points={[edToThree(l.start), edToThree(l.end)]}
+                            color={col}
+                            lineWidth={lw}
+                            dashed={isDashed}
+                            dashSize={l.line_type === "projector" ? 2.5 : 4}
+                            gapSize={l.line_type === "projector" ? 2 : 2.5}
+                            isCurrentStep={animateThisLine}
+                            playbackSpeed={playbackSpeed}
+                          />
+                        );
+                      })}
+
+                    {solution.points
+                      .filter((pt) => pt.step <= currentStep)
+                      .map((pt) => {
+                        const pos = edToThree(pt.position);
+                        const isPtHovered = hoveredPointId === pt.id;
+                        const ptColor = resolveColorOnWhite(pt.color, "#2563EB");
+                        return (
+                          <group key={pt.id} position={pos}>
+                            <mesh
+                              onPointerOver={(e) => {
+                                e.stopPropagation();
+                                setHoveredPointId(pt.id);
+                                setHoverInfo(
+                                  `Point ${pt.label} (${pt.position[0].toFixed(1)}, ${pt.position[1].toFixed(1)}, ${pt.position[2].toFixed(1)} mm)`
+                                );
+                              }}
+                              onPointerOut={() => {
+                                setHoveredPointId(null);
+                                setHoverInfo(null);
+                              }}
+                            >
+                              <sphereGeometry
+                                args={[
+                                  isPtHovered ? pt.radius * 1.35 : pt.radius * 0.9,
+                                  20,
+                                  20,
+                                ]}
+                              />
+                              <meshStandardMaterial
+                                color={ptColor}
+                                roughness={0.3}
+                              />
+                            </mesh>
+                            {visibility.labels && (
+                              <Label3D
+                                position={[2.4, 2.8, 0]}
+                                text={pt.label}
+                                color={ptColor}
+                                fontSize={labelScale}
+                              />
+                            )}
+                          </group>
+                        );
+                      })}
+
+                    {visibility.dimensions &&
+                      solution.dimensions
+                        .filter((d) => d.step <= currentStep)
+                        .map((d) => {
+                          const p1 = edToThree(d.start);
+                          const p2 = edToThree(d.end);
+                          const off = edToThree(d.offset_dir);
+                          const sOff: [number, number, number] = [
+                            p1[0] + off[0] * d.offset_dist,
+                            p1[1] + off[1] * d.offset_dist,
+                            p1[2] + off[2] * d.offset_dist,
+                          ];
+                          const eOff: [number, number, number] = [
+                            p2[0] + off[0] * d.offset_dist,
+                            p2[1] + off[1] * d.offset_dist,
+                            p2[2] + off[2] * d.offset_dist,
+                          ];
+                          const mid: [number, number, number] = [
+                            (sOff[0] + eOff[0]) / 2,
+                            (sOff[1] + eOff[1]) / 2,
+                            (sOff[2] + eOff[2]) / 2,
+                          ];
+                          return (
+                            <group key={d.id}>
+                              <Line
+                                points={[p1, sOff]}
+                                color="#D97706"
+                                lineWidth={0.95}
+                                dashed
+                                dashSize={2}
+                                gapSize={2}
+                              />
+                              <Line
+                                points={[p2, eOff]}
+                                color="#D97706"
+                                lineWidth={0.95}
+                                dashed
+                                dashSize={2}
+                                gapSize={2}
+                              />
+                              <Line points={[sOff, eOff]} color="#B45309" lineWidth={1.4} />
+                              <Label3D position={mid} text={d.label} color="#B45309" fontSize={labelScale * 0.95} />
+                            </group>
+                          );
+                        })}
+
+                    {visibility.labels &&
+                      solution.labels
+                        .filter((lbl) => lbl.step <= currentStep)
+                        .map((lbl) => (
+                          <Label3D
+                            key={lbl.id}
+                            position={edToThree(lbl.position)}
+                            text={lbl.text}
+                            color={lbl.color}
+                            fontSize={labelScale * 0.9}
+                          />
+                        ))}
+                  </group>
+                )}
+              </group>
+            </group>
+          </group>
+        </Canvas>
+
+        {/* Top-Left Hover Inspection HUD */}
+        {hoverInfo && (
+          <div className="absolute top-2.5 left-2.5 px-2.5 py-1 rounded-md bg-[#EFF6FF] border border-[#93C5FD] text-[11px] font-mono text-[#1D4ED8] shadow-sm pointer-events-none">
+            {hoverInfo}
+          </div>
+        )}
+
+        {/* Top-Right Cursor Tilt Toggle & Reset */}
+        <div
+          className="absolute top-2.5 right-2.5 flex items-center gap-1"
+          onPointerDown={(e) => e.stopPropagation()}
+        >
+          <button
+            type="button"
+            onClick={() => setCursorTiltEnabled((v) => !v)}
+            className={`px-2 py-1 rounded-md border text-[10px] font-mono flex items-center gap-1 transition-colors shadow-2xs ${
+              cursorTiltEnabled
+                ? "bg-[#2563EB] text-white border-[#2563EB]"
+                : "bg-white/95 text-[#475569] border-[#E2E8F0] hover:text-[#1D4ED8]"
+            }`}
+            title="Toggle Smooth Mouse-Cursor Angle Response"
+          >
+            <MousePointer className="w-3 h-3" />
+            <span className="hidden sm:inline">Cursor Tilt</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => triggerCameraView("iso")}
+            className="p-1.5 rounded-md bg-white/95 hover:bg-[#EFF6FF] border border-[#E2E8F0] hover:border-[#93C5FD] text-[#0F172A] hover:text-[#2563EB] shadow-2xs transition-colors"
+            title="Reset Camera View (Or Double-Click)"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+          </button>
+        </div>
+
+        {/* Bottom-Left Camera Angle Presets */}
+        <div
+          className="absolute bottom-2.5 left-2.5 flex items-center gap-0.5 bg-white/95 border border-[#E2E8F0] rounded-md p-1 text-[10px] font-mono text-[#0F172A] shadow-sm"
+          onPointerDown={(e) => e.stopPropagation()}
+        >
+          {(
+            [
+              ["iso", "Iso"],
+              ["front", "Front"],
+              ["top", "Top"],
+              ["side", "Side"],
+            ] as [PresetAngle, string][]
+          ).map(([preset, lbl]) => (
+            <button
+              key={preset}
+              type="button"
+              onClick={() => triggerCameraView(preset)}
+              className="px-2 py-1 rounded hover:bg-[#EFF6FF] hover:text-[#1D4ED8] transition-colors"
+            >
+              {lbl}
+            </button>
+          ))}
+        </div>
+      </div>
+    );
+  })
+);
