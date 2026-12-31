@@ -5,13 +5,45 @@ import { useSearchParams } from "next/navigation";
 import { StudioWorkspace } from "@/components/StudioWorkspace";
 import { EDTopic } from "@/types/geometry";
 
+const VALID_TOPICS = new Set<EDTopic>([
+  "intro",
+  "scales",
+  "conics",
+  "curves",
+  "points",
+  "lines",
+  "planes",
+  "solids",
+  "sections",
+  "development",
+  "isometric_orthographic",
+  "oblique_auxiliary",
+  "intersections",
+  "mechanisms_gears",
+]);
+
+function sanitizePlainParams(raw: unknown): Record<string, unknown> | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return undefined;
+  }
+  const clean: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (k === "__proto__" || k === "constructor" || k === "prototype") continue;
+    clean[k] = v;
+  }
+  return clean;
+}
+
 export function StudioClient() {
   const sp = useSearchParams();
   const topicParam = sp.get("topic");
-  const topic = (topicParam as EDTopic) || "points";
+  const topic: EDTopic =
+    topicParam && VALID_TOPICS.has(topicParam as EDTopic)
+      ? (topicParam as EDTopic)
+      : "points";
   const rawParams = sp.get("params");
-  const q = sp.get("q") || "";
-  const memoryId = sp.get("memoryId") || undefined;
+  const q = (sp.get("q") || "").slice(0, 4000);
+  const memoryId = (sp.get("memoryId") || "").slice(0, 128) || undefined;
   const rawView = sp.get("view");
   const initialViewMode: "2d" | "3d" | "split" =
     rawView === "3d" ? "3d" : rawView === "split" ? "split" : "2d";
@@ -19,9 +51,9 @@ export function StudioClient() {
   const hasExplicitParams = Boolean(topicParam || rawParams || q);
 
   let parsedParams: Record<string, unknown> | undefined = undefined;
-  if (rawParams) {
+  if (rawParams && rawParams.length <= 16000) {
     try {
-      parsedParams = JSON.parse(rawParams);
+      parsedParams = sanitizePlainParams(JSON.parse(rawParams));
     } catch {
       parsedParams = undefined;
     }

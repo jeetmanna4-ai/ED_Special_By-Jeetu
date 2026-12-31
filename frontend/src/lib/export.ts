@@ -1,19 +1,29 @@
 import { jsPDF } from "jspdf";
 import { GeometrySolution } from "@/types/geometry";
 
+function sanitizeDownloadName(filename: string, ext: string): string {
+  const cleaned = filename
+    .replace(/[/\\?%*:|"<>]/g, "_")
+    .replace(/\.+/g, ".")
+    .replace(/^\.+/, "")
+    .trim();
+  const base = cleaned || "drawing";
+  return base.toLowerCase().endsWith(ext) ? base : `${base}${ext}`;
+}
+
 export function exportSvgElement(svgEl: SVGSVGElement | null, filename: string) {
   if (!svgEl) return;
   const serializer = new XMLSerializer();
   const source = serializer.serializeToString(svgEl);
   const blob = new Blob([source], { type: "image/svg+xml;charset=utf-8" });
   const url = URL.createObjectURL(blob);
-  triggerDownload(url, filename.endsWith(".svg") ? filename : `${filename}.svg`);
+  triggerDownload(url, sanitizeDownloadName(filename, ".svg"));
   URL.revokeObjectURL(url);
 }
 
 export function exportPngDataUrl(dataUrl: string | null, filename: string) {
   if (!dataUrl) return;
-  triggerDownload(dataUrl, filename.endsWith(".png") ? filename : `${filename}.png`);
+  triggerDownload(dataUrl, sanitizeDownloadName(filename, ".png"));
 }
 
 export async function exportSvgAsPng(svgEl: SVGSVGElement | null, filename: string) {
@@ -35,7 +45,7 @@ export async function exportSvgAsPng(svgEl: SVGSVGElement | null, filename: stri
         ctx.fillRect(0, 0, canvas.width, canvas.height);
         ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
         const pngUrl = canvas.toDataURL("image/png");
-        triggerDownload(pngUrl, filename.endsWith(".png") ? filename : `${filename}.png`);
+        triggerDownload(pngUrl, sanitizeDownloadName(filename, ".png"));
       }
       URL.revokeObjectURL(url);
       resolve();
@@ -159,7 +169,7 @@ export async function exportSolutionPdf(
     y += lines.length * 4.2 + 1.5;
   }
 
-  doc.save(`${solution.title.replace(/\s+/g, "_").toLowerCase()}.pdf`);
+  doc.save(sanitizeDownloadName(solution.title.replace(/\s+/g, "_").toLowerCase(), ".pdf"));
 }
 
 export function exportSolutionDxf(solution: GeometrySolution) {
@@ -199,7 +209,7 @@ export function exportSolutionDxf(solution: GeometrySolution) {
   lines.push("0", "ENDSEC", "0", "EOF");
   const blob = new Blob([lines.join("\n")], { type: "application/dxf" });
   const url = URL.createObjectURL(blob);
-  triggerDownload(url, `${solution.title.replace(/\s+/g, "_").toLowerCase()}.dxf`);
+  triggerDownload(url, sanitizeDownloadName(solution.title.replace(/\s+/g, "_").toLowerCase(), ".dxf"));
   URL.revokeObjectURL(url);
 }
 

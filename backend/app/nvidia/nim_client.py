@@ -2,7 +2,7 @@
 Dedicated NVIDIA NIM API Client.
 Handles:
 - Secure backend-only Bearer token authentication
-- Configurable base URL and model selection (text, vision, reasoning)
+- SSRF-guarded configurable base URL and model selection
 - Timeout management & exponential backoff retries
 - API health monitoring & sanitized usage logging (never logs secrets)
 """
@@ -12,12 +12,24 @@ import time
 from collections import deque
 from datetime import datetime, timezone
 from typing import Any, Deque, Dict, List, Optional
+from urllib.parse import urlparse
 import httpx
 from ..config import settings
+from ..security import scrub_sensitive_text
 
 
 class NvidiaNimError(Exception):
     pass
+
+
+def _validated_nim_base_url() -> str:
+    raw = (settings.NVIDIA_BASE_URL or "https://integrate.api.nvidia.com/v1").strip().rstrip("/")
+    parsed = urlparse(raw)
+    if parsed.scheme == "https" and parsed.netloc:
+        return raw
+    if parsed.scheme == "http" and (parsed.hostname or "") in ("localhost", "127.0.0.1"):
+        return raw
+    raise NvidiaNimError("NVIDIA_BASE_URL must use HTTPS in non-local environments.")
 
 
 class NvidiaNimClient:
@@ -44,7 +56,7 @@ class NvidiaNimClient:
             "endpoint": endpoint,
             "latency_ms": round(latency_ms, 1),
             "status": status,
-            "error": error[:120] if error else None,
+            "error": scrub_sensitive_text(error, max_len=120) if error else None,
         })
 
     def get_usage_logs(self) -> List[Dict[str, Any]]:
@@ -58,7 +70,8 @@ class NvidiaNimClient:
         max_tokens: int = 1200,
     ) -> str:
         target_model = model or settings.NVIDIA_MODEL
-        url = f"{settings.NVIDIA_BASE_URL.rstrip('/')}/chat/completions"
+        base_url = _validated_nim_base_url()
+        url = f"{base_url}/chat/completions"
         payload = {
             "model": target_model,
             "messages": messages,
@@ -71,7 +84,7 @@ class NvidiaNimClient:
         for attempt in range(settings.NVIDIA_MAX_RETRIES + 1):
             t0 = time.perf_counter()
             try:
-                async with httpx.AsyncClient(timeout=settings.NVIDIA_TIMEOUT_SEC) as client:
+                async with httpx.AsyncClient(timeout=settings.NVIDIA_TIMEOUT_SEC, follow_redirects=False) as client:
                     resp = await client.post(url, headers=self._headers(), json=payload)
                     latency = (time.perf_counter() - t0) * 1000.0
                     if resp.status_code in (429, 500, 502, 503, 504) and attempt < settings.NVIDIA_MAX_RETRIES:
@@ -88,33 +101,33 @@ class NvidiaNimClient:
                     return content
             except Exception as exc:
                 latency = (time.perf_counter() - t0) * 1000.0
+                safe_err = scrub_sensitive_text(str(exc), max_len=160)
                 last_err = exc
-                self._log_usage(target_model, "/chat/completions", latency, "error", str(exc))
+                self._log_usage(target_model, "/chat/completions", latency, "error", safe_err)
                 if attempt < settings.NVIDIA_MAX_RETRIES:
                     await asyncio.sleep(0.75 * (attempt + 1))
                     continue
-                raise NvidiaNimError(f"NVIDIA NIM request failed: {exc}") from exc
+                raise NvidiaNimError(f"NVIDIA NIM request failed: {safe_err}") from exc
 
-        raise NvidiaNimError(f"NVIDIA NIM request failed: {last_err}")
+        raise NvidiaNimError(f"NVIDIA NIM request failed: {scrub_sensitive_text(str(last_err), max_len=160)}")
 
     async def check_health(self) -> Dict[str, Any]:
         if not self.is_configured:
             return {
                 "configured": False,
                 "reachable": False,
-                "base_url": settings.NVIDIA_BASE_URL,
                 "models": {
                     "default": settings.NVIDIA_MODEL,
                     "vision": settings.NVIDIA_VISION_MODEL,
                     "reasoning": settings.NVIDIA_REASONING_MODEL,
                 },
-                "message": "NVIDIA_API_KEY not set in backend/.env",
+                "message": "NVIDIA_API_KEY not configured",
             }
 
-        url = f"{settings.NVIDIA_BASE_URL.rstrip('/')}/models"
+        url = f"{_validated_nim_base_url()}/models"
         t0 = time.perf_counter()
         try:
-            async with httpx.AsyncClient(timeout=8.0) as client:
+            async with httpx.AsyncClient(timeout=8.0, follow_redirects=False) as client:
                 resp = await client.get(url, headers=self._headers())
                 latency = (time.perf_counter() - t0) * 1000.0
                 ok = resp.status_code == 200
@@ -123,7 +136,6 @@ class NvidiaNimClient:
                     "configured": True,
                     "reachable": ok,
                     "latency_ms": round(latency, 1),
-                    "base_url": settings.NVIDIA_BASE_URL,
                     "models": {
                         "default": settings.NVIDIA_MODEL,
                         "vision": settings.NVIDIA_VISION_MODEL,
@@ -134,8 +146,7 @@ class NvidiaNimClient:
             return {
                 "configured": True,
                 "reachable": False,
-                "base_url": settings.NVIDIA_BASE_URL,
-                "error": str(exc)[:120],
+                "error": scrub_sensitive_text(str(exc), max_len=120),
             }
 
 

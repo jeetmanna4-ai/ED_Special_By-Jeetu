@@ -1,82 +1,255 @@
 """
-FastAPI Application for ED 3D Lab — AI Engineering Drawing Visualizer.
+FastAPI Application for Jeetu Drafting Studio — Hardened Backend API.
 """
 
-from typing import Any, Dict, List, Optional
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile, Depends
-from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel, Field
-from sqlalchemy.orm import Session
+import json
+import logging
+from contextlib import asynccontextmanager
+from typing import Any, Dict, Optional
 
-from .config import settings
-from .db.session import Base, engine, get_db
-from .db.models import SavedSolution
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Path, Request, Response, UploadFile
+from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field, field_validator
+from sqlalchemy import or_
+from sqlalchemy.orm import Session
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+
 from .ai.parser import InterpretationResult
-from .nvidia import nim_client, NVIDIA_ENGINEERING_INTELLIGENCE, EG_CONSTRUCTION_AGENT
-from .nvidia.agents import AgentPipelineResult
-from .nvidia.intelligence import ChatResponse
+from .config import settings
+from .db.models import SavedSolution
+from .db.session import ensure_schema_migrations, get_db
 from .geometry import (
     GeometrySolution,
-    solve_intro_construction,
-    solve_scale_construction,
-    solve_conic_section,
-    solve_engineering_curve,
-    solve_point_projection,
-    solve_line_projection,
-    solve_plane_projection,
-    solve_solid_projection,
-    solve_section_of_solid,
-    solve_development,
-    solve_isometric_orthographic,
-    solve_oblique_projection,
     solve_auxiliary_projection,
+    solve_conic_section,
+    solve_development,
+    solve_engineering_curve,
     solve_intersection_of_solids,
+    solve_intro_construction,
+    solve_isometric_orthographic,
+    solve_line_projection,
     solve_mechanism_cam_gear,
+    solve_oblique_projection,
+    solve_plane_projection,
+    solve_point_projection,
+    solve_scale_construction,
+    solve_section_of_solid,
+    solve_solid_projection,
+)
+from .nvidia import EG_CONSTRUCTION_AGENT, NVIDIA_ENGINEERING_INTELLIGENCE, nim_client
+from .nvidia.agents import AgentPipelineResult
+from .nvidia.intelligence import ChatResponse
+from .security import (
+    ALLOWED_TOPICS,
+    SECURITY_MONITOR,
+    SESSION_COOKIE_NAME,
+    SecurityMiddleware,
+    create_session_cookie_value,
+    get_client_ip,
+    hash_owner_token,
+    require_admin_access,
+    scrub_sensitive_text,
+    validate_uploaded_file,
+    verify_session_cookie_value,
 )
 
-Base.metadata.create_all(bind=engine)
+ensure_schema_migrations()
+_app_logger = logging.getLogger("security.startup")
 
-app = FastAPI(title=settings.APP_NAME, version="1.0.0")
 
-origins = [o.strip() for o in settings.CORS_ORIGINS.split(",") if o.strip()]
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    for warn in settings.validate_security_config():
+        _app_logger.warning("Security configuration notice: %s", warn)
+    yield
+
+
+app = FastAPI(
+    title=settings.APP_NAME,
+    version="1.1.0",
+    docs_url=None if settings.is_production else "/docs",
+    redoc_url=None if settings.is_production else "/redoc",
+    openapi_url=None if settings.is_production else "/openapi.json",
+    lifespan=lifespan,
+)
+
+# Register middlewares (outermost runs first -> CORSMiddleware is added last so error responses carry CORS headers)
+app.add_middleware(SecurityMiddleware)
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=settings.trusted_hosts_list)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=origins or ["*"],
+    allow_origins=settings.cors_origins_list,
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
+    allow_headers=["Content-Type", "Authorization", "X-Admin-Key", "X-Requested-With"],
 )
+
+
+@app.exception_handler(Exception)
+async def safe_global_exception_handler(request: Request, exc: Exception):
+    SECURITY_MONITOR.record(
+        "unhandled_server_error",
+        "high",
+        get_client_ip(request),
+        request.url.path,
+        scrub_sensitive_text(str(exc), max_len=160),
+        count_violation=False,
+    )
+    return JSONResponse(status_code=500, content={"detail": "An internal error occurred while processing the request."})
+
+
+@app.exception_handler(RequestValidationError)
+async def safe_validation_exception_handler(request: Request, exc: RequestValidationError):
+    SECURITY_MONITOR.record(
+        "request_validation_failed",
+        "low",
+        get_client_ip(request),
+        request.url.path,
+        scrub_sensitive_text(str(exc.errors()[:3]), max_len=160),
+        count_violation=False,
+    )
+    safe_errors = [
+        {"loc": err.get("loc"), "msg": scrub_sensitive_text(str(err.get("msg")), 120), "type": err.get("type")}
+        for err in exc.errors()[:8]
+    ]
+    return JSONResponse(status_code=422, content={"detail": safe_errors})
 
 
 class SolveRequest(BaseModel):
-    topic: str
+    topic: str = Field(..., min_length=1, max_length=64)
     parameters: Dict[str, Any] = Field(default_factory=dict)
-    question_text: Optional[str] = None
+    question_text: Optional[str] = Field(default=None, max_length=4000)
+
+    @field_validator("topic")
+    @classmethod
+    def check_topic(cls, v: str) -> str:
+        t = v.strip().lower()
+        if t not in ALLOWED_TOPICS:
+            raise ValueError(f"Unsupported topic: {v[:40]}")
+        return t
+
+    @field_validator("parameters")
+    @classmethod
+    def check_parameters_bounds(cls, v: Dict[str, Any]) -> Dict[str, Any]:
+        if len(v) > 48:
+            raise ValueError("Too many parameter keys supplied.")
+        if len(json.dumps(v, default=str)) > 16_000:
+            raise ValueError("Parameters payload exceeds maximum allowed size.")
+        return v
 
 
 class SaveSolutionRequest(BaseModel):
-    title: str
-    topic: str
-    question_text: Optional[str] = None
+    title: str = Field(..., min_length=1, max_length=200)
+    topic: str = Field(..., min_length=1, max_length=64)
+    question_text: Optional[str] = Field(default=None, max_length=4000)
     parameters: Dict[str, Any]
     solution_data: Dict[str, Any]
+
+    @field_validator("topic")
+    @classmethod
+    def check_topic(cls, v: str) -> str:
+        t = v.strip().lower()
+        if t not in ALLOWED_TOPICS:
+            raise ValueError(f"Unsupported topic: {v[:40]}")
+        return t
+
+    @field_validator("parameters")
+    @classmethod
+    def check_params(cls, v: Dict[str, Any]) -> Dict[str, Any]:
+        if len(v) > 48 or len(json.dumps(v, default=str)) > 16_000:
+            raise ValueError("Invalid parameters payload size.")
+        return v
+
+    @field_validator("solution_data")
+    @classmethod
+    def check_solution_size(cls, v: Dict[str, Any]) -> Dict[str, Any]:
+        if len(json.dumps(v, default=str)) > 450_000:
+            raise ValueError("Solution data exceeds storage limit.")
+        return v
+
+
+class ChatRequest(BaseModel):
+    message: str = Field(..., min_length=1, max_length=4000)
+    topic: str = Field(..., min_length=1, max_length=64)
+    parameters: Dict[str, Any] = Field(default_factory=dict)
+    current_step: int = Field(default=1, ge=1, le=50)
+    solution_summary: Dict[str, Any] = Field(default_factory=dict)
+
+    @field_validator("topic")
+    @classmethod
+    def check_topic(cls, v: str) -> str:
+        t = v.strip().lower()
+        if t not in ALLOWED_TOPICS:
+            raise ValueError(f"Unsupported topic: {v[:40]}")
+        return t
+
+    @field_validator("solution_summary")
+    @classmethod
+    def check_summary_size(cls, v: Dict[str, Any]) -> Dict[str, Any]:
+        if len(json.dumps(v, default=str)) > 350_000:
+            raise ValueError("Solution summary exceeds maximum allowed size.")
+        return v
+
+
+async def _read_validated_upload(request: Request, file: Optional[UploadFile]) -> tuple[Optional[bytes], Optional[str], Optional[str]]:
+    if not file:
+        return None, None, None
+    raw = await file.read(settings.MAX_UPLOAD_BYTES + 1)
+    try:
+        return validate_uploaded_file(raw, file.content_type, file.filename)
+    except HTTPException as exc:
+        SECURITY_MONITOR.record(
+            "upload_rejected",
+            "high",
+            get_client_ip(request),
+            request.url.path,
+            f"Rejected upload '{file.filename}': {exc.detail}",
+            count_violation=True,
+        )
+        raise
+
+
+def _set_session_cookie(response: Response, cookie_value: str) -> None:
+    response.set_cookie(
+        key=SESSION_COOKIE_NAME,
+        value=cookie_value,
+        httponly=True,
+        secure=settings.is_production,
+        samesite="lax",
+        max_age=60 * 60 * 24 * 30,
+        path="/",
+    )
 
 
 @app.get("/api/health")
 def health():
-    return {
+    payload: Dict[str, Any] = {
         "status": "ok",
         "service": settings.APP_NAME,
         "nvidia_configured": nim_client.is_configured,
         "gemini_configured": bool(settings.GEMINI_API_KEY),
-        "database_backend": engine.url.drivername,
+    }
+    if not settings.is_production:
+        payload["environment"] = settings.ENVIRONMENT
+    return payload
+
+
+@app.get("/api/security/events")
+def security_events(request: Request, limit: int = 50):
+    require_admin_access(request)
+    return {
+        "summary": SECURITY_MONITOR.get_summary(),
+        "config_warnings": settings.validate_security_config(),
+        "events": SECURITY_MONITOR.get_events(limit=limit),
     }
 
 
 @app.post("/api/solve", response_model=GeometrySolution)
 def solve_geometry(req: SolveRequest):
     p = req.parameters
-    t = req.topic.lower()
+    t = req.topic
     try:
         if t == "intro":
             return solve_intro_construction(
@@ -259,26 +432,17 @@ def solve_geometry(req: SolveRequest):
         else:
             raise HTTPException(status_code=400, detail=f"Unsupported topic: {req.topic}")
     except ValueError as ve:
-        raise HTTPException(status_code=422, detail=str(ve))
-
-
-class ChatRequest(BaseModel):
-    message: str
-    topic: str
-    parameters: Dict[str, Any] = Field(default_factory=dict)
-    current_step: int = 1
-    solution_summary: Dict[str, Any] = Field(default_factory=dict)
+        raise HTTPException(status_code=422, detail=scrub_sensitive_text(str(ve), max_len=160))
 
 
 @app.post("/api/interpret", response_model=InterpretationResult)
 async def interpret_question(
-    text: Optional[str] = Form(default=None),
+    request: Request,
+    text: Optional[str] = Form(default=None, max_length=6000),
     file: Optional[UploadFile] = File(default=None),
-    teacher_method: Optional[str] = Form(default=None),
+    teacher_method: Optional[str] = Form(default=None, max_length=500),
 ):
-    file_bytes = await file.read() if file else None
-    mime_type = file.content_type if file else None
-    filename = file.filename if file else None
+    file_bytes, mime_type, filename = await _read_validated_upload(request, file)
     return await NVIDIA_ENGINEERING_INTELLIGENCE.analyze_question(
         text=text,
         file_bytes=file_bytes,
@@ -289,7 +453,9 @@ async def interpret_question(
 
 
 @app.get("/api/nvidia/status")
-async def nvidia_status():
+async def nvidia_status(request: Request):
+    if settings.is_production or (settings.ADMIN_API_KEY or "").strip():
+        require_admin_access(request)
     health_info = await nim_client.check_health()
     return {
         "nvidia_nim": health_info,
@@ -299,12 +465,11 @@ async def nvidia_status():
 
 @app.post("/api/nvidia/construct", response_model=AgentPipelineResult)
 async def nvidia_construct(
-    text: Optional[str] = Form(default=None),
+    request: Request,
+    text: Optional[str] = Form(default=None, max_length=6000),
     file: Optional[UploadFile] = File(default=None),
 ):
-    file_bytes = await file.read() if file else None
-    mime_type = file.content_type if file else None
-    filename = file.filename if file else None
+    file_bytes, mime_type, filename = await _read_validated_upload(request, file)
     return await EG_CONSTRUCTION_AGENT.run_pipeline(
         text=text,
         file_bytes=file_bytes,
@@ -403,13 +568,19 @@ def get_practice_questions(topic: Optional[str] = None, difficulty: Optional[str
 
 
 @app.post("/api/solutions")
-def save_solution(req: SaveSolutionRequest, db: Session = Depends(get_db)):
+def save_solution(req: SaveSolutionRequest, request: Request, response: Response, db: Session = Depends(get_db)):
+    sid = verify_session_cookie_value(request.cookies.get(SESSION_COOKIE_NAME))
+    if not sid:
+        sid, cookie_val = create_session_cookie_value()
+        _set_session_cookie(response, cookie_val)
+    owner_hash = hash_owner_token(sid)
     row = SavedSolution(
         title=req.title,
         topic=req.topic,
         question_text=req.question_text,
         parameters=req.parameters,
         solution_data=req.solution_data,
+        owner_token_hash=owner_hash,
     )
     db.add(row)
     db.commit()
@@ -418,8 +589,22 @@ def save_solution(req: SaveSolutionRequest, db: Session = Depends(get_db)):
 
 
 @app.get("/api/solutions")
-def list_solutions(db: Session = Depends(get_db)):
-    rows = db.query(SavedSolution).order_by(SavedSolution.created_at.desc()).limit(50).all()
+def list_solutions(request: Request, response: Response, db: Session = Depends(get_db)):
+    sid = verify_session_cookie_value(request.cookies.get(SESSION_COOKIE_NAME))
+    q = db.query(SavedSolution)
+    if sid:
+        owner_hash = hash_owner_token(sid)
+        if settings.is_production:
+            q = q.filter(SavedSolution.owner_token_hash == owner_hash)
+        else:
+            q = q.filter(or_(SavedSolution.owner_token_hash == owner_hash, SavedSolution.owner_token_hash.is_(None)))
+    else:
+        _, cookie_val = create_session_cookie_value()
+        _set_session_cookie(response, cookie_val)
+        if settings.is_production:
+            return {"solutions": []}
+        q = q.filter(SavedSolution.owner_token_hash.is_(None))
+    rows = q.order_by(SavedSolution.created_at.desc()).limit(50).all()
     return {
         "solutions": [
             {
@@ -437,10 +622,26 @@ def list_solutions(db: Session = Depends(get_db)):
 
 
 @app.delete("/api/solutions/{solution_id}")
-def delete_solution(solution_id: int, db: Session = Depends(get_db)):
+def delete_solution(
+    request: Request,
+    solution_id: int = Path(..., ge=1, le=2_147_483_647),
+    db: Session = Depends(get_db),
+):
     row = db.query(SavedSolution).filter(SavedSolution.id == solution_id).first()
     if not row:
         raise HTTPException(status_code=404, detail="Solution not found")
+    if row.owner_token_hash:
+        sid = verify_session_cookie_value(request.cookies.get(SESSION_COOKIE_NAME))
+        if not sid or hash_owner_token(sid) != row.owner_token_hash:
+            SECURITY_MONITOR.record(
+                "idor_delete_blocked",
+                "high",
+                get_client_ip(request),
+                request.url.path,
+                f"Blocked unauthorized delete attempt on solution id={solution_id}",
+                count_violation=True,
+            )
+            raise HTTPException(status_code=403, detail="Forbidden: cannot delete another session's saved drawing.")
     db.delete(row)
     db.commit()
     return {"deleted": True, "id": solution_id}

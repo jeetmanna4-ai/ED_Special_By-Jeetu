@@ -410,14 +410,16 @@ const AnimatedStepLine3D = React.memo(function AnimatedStepLine3D({
   const [flashRed, setFlashRed] = useState(isCurrentStep);
 
   useEffect(() => {
+    const startTimer = setTimeout(() => setFlashRed(isCurrentStep), 0);
     if (!isCurrentStep) {
-      setFlashRed(false);
-      return;
+      return () => clearTimeout(startTimer);
     }
-    setFlashRed(true);
     const ms = Math.round(900 / Math.max(0.25, playbackSpeed));
-    const timer = setTimeout(() => setFlashRed(false), ms);
-    return () => clearTimeout(timer);
+    const endTimer = setTimeout(() => setFlashRed(false), ms);
+    return () => {
+      clearTimeout(startTimer);
+      clearTimeout(endTimer);
+    };
   }, [isCurrentStep, playbackSpeed]);
 
   return (
@@ -479,8 +481,9 @@ function CameraAndRigController({
   fitRequest,
   rigRef,
 }: CameraRigProps) {
-  const { camera, size } = useThree();
+  const { size } = useThree();
   const isTransitioningRef = useRef(false);
+  const pendingSnapRef = useRef(false);
   const lastSeqRef = useRef<number>(-1);
   const targetPosRef = useRef(new THREE.Vector3());
   const targetLookRef = useRef(new THREE.Vector3(...center));
@@ -502,39 +505,46 @@ function CameraAndRigController({
     targetZoomRef.current = computedOrthoZoom;
 
     if (lastSeqRef.current === -1) {
-      // Snap cleanly on initial mount / mode switch so nothing starts oversized
+      // Snap cleanly on initial mount / mode switch inside useFrame so nothing starts oversized
       lastSeqRef.current = fitRequest.seq;
-      camera.position.copy(targetPosRef.current);
-      if (cameraMode === "orthographic" && "zoom" in camera) {
-        const ortho = camera as THREE.OrthographicCamera;
-        ortho.zoom = computedOrthoZoom;
-        ortho.updateProjectionMatrix();
-      }
-      if (controlsRef.current) {
-        controlsRef.current.target.copy(c);
-        controlsRef.current.update();
-      }
+      pendingSnapRef.current = true;
       isTransitioningRef.current = false;
     } else if (fitRequest.seq !== lastSeqRef.current) {
       lastSeqRef.current = fitRequest.seq;
+      pendingSnapRef.current = false;
       isTransitioningRef.current = true;
     }
-  }, [fitRequest, center, fitDist, computedOrthoZoom, cameraMode, camera, controlsRef]);
+  }, [fitRequest, center, fitDist, computedOrthoZoom]);
 
-  useFrame((_, delta) => {
+  useFrame((state, delta) => {
     const dt = Math.min(delta, 0.05);
+    const cam = state.camera;
+
+    if (pendingSnapRef.current) {
+      cam.position.copy(targetPosRef.current);
+      if (cameraMode === "orthographic" && "zoom" in cam) {
+        const ortho = cam as THREE.OrthographicCamera;
+        ortho.zoom = targetZoomRef.current;
+        ortho.updateProjectionMatrix();
+      }
+      if (controlsRef.current) {
+        controlsRef.current.target.copy(targetLookRef.current);
+        controlsRef.current.update();
+      }
+      pendingSnapRef.current = false;
+    }
 
     if (isTransitioningRef.current && controlsRef.current) {
-      camera.position.x = THREE.MathUtils.damp(camera.position.x, targetPosRef.current.x, 7.5, dt);
-      camera.position.y = THREE.MathUtils.damp(camera.position.y, targetPosRef.current.y, 7.5, dt);
-      camera.position.z = THREE.MathUtils.damp(camera.position.z, targetPosRef.current.z, 7.5, dt);
+      cam.position.x = THREE.MathUtils.damp(cam.position.x, targetPosRef.current.x, 7.5, dt);
+      cam.position.y = THREE.MathUtils.damp(cam.position.y, targetPosRef.current.y, 7.5, dt);
+      cam.position.z = THREE.MathUtils.damp(cam.position.z, targetPosRef.current.z, 7.5, dt);
 
       controlsRef.current.target.x = THREE.MathUtils.damp(controlsRef.current.target.x, targetLookRef.current.x, 7.5, dt);
       controlsRef.current.target.y = THREE.MathUtils.damp(controlsRef.current.target.y, targetLookRef.current.y, 7.5, dt);
       controlsRef.current.target.z = THREE.MathUtils.damp(controlsRef.current.target.z, targetLookRef.current.z, 7.5, dt);
 
-      if (cameraMode === "orthographic" && "zoom" in camera) {
-        const ortho = camera as THREE.OrthographicCamera;
+      if (cameraMode === "orthographic" && "zoom" in cam) {
+        const ortho = cam as THREE.OrthographicCamera;
         ortho.zoom = THREE.MathUtils.damp(ortho.zoom, targetZoomRef.current, 7.5, dt);
         ortho.updateProjectionMatrix();
       }
@@ -542,10 +552,10 @@ function CameraAndRigController({
       controlsRef.current.update();
 
       if (
-        camera.position.distanceTo(targetPosRef.current) < 0.2 &&
+        cam.position.distanceTo(targetPosRef.current) < 0.2 &&
         controlsRef.current.target.distanceTo(targetLookRef.current) < 0.2
       ) {
-        camera.position.copy(targetPosRef.current);
+        cam.position.copy(targetPosRef.current);
         controlsRef.current.target.copy(targetLookRef.current);
         controlsRef.current.update();
         isTransitioningRef.current = false;
@@ -680,7 +690,9 @@ export const Viewport3D = React.memo(
 
     // Auto re-fit when mode/solution/camera changes
     useEffect(() => {
-      setFitRequest((prev) => ({ preset: "iso", seq: prev.seq + 1 }));
+      queueMicrotask(() => {
+        setFitRequest((prev) => ({ preset: "iso", seq: prev.seq + 1 }));
+      });
     }, [solution, cameraMode, fitTrigger]);
 
     // Native non-passive wheel listener: keep wheel zoom strictly inside 3D workspace

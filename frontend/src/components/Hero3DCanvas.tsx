@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useMemo, useRef, useState, useCallback, useEffect } from "react";
-import { Canvas, useFrame, useThree } from "@react-three/fiber";
+import { Canvas, useFrame } from "@react-three/fiber";
 import { OrbitControls, Line, Billboard, Text } from "@react-three/drei";
 import * as THREE from "three";
 import type { OrbitControls as OrbitControlsImpl } from "three-stdlib";
@@ -81,15 +81,16 @@ function HeroScene({
 }: HeroSceneProps) {
   const rigRef = useRef<THREE.Group>(null);
   const controlsRef = useRef<OrbitControlsImpl | null>(null);
-  const { camera } = useThree();
   const [hoveredPart, setHoveredPart] = useState<string | null>(null);
   const isResettingRef = useRef(false);
   const lastResetSignalRef = useRef(resetSignal);
 
-  if (lastResetSignalRef.current !== resetSignal) {
-    lastResetSignalRef.current = resetSignal;
-    isResettingRef.current = true;
-  }
+  useEffect(() => {
+    if (lastResetSignalRef.current !== resetSignal) {
+      lastResetSignalRef.current = resetSignal;
+      isResettingRef.current = true;
+    }
+  }, [resetSignal]);
 
   const { fillGeometry, edgeSegments } = useMemo(
     () => createHexPrismGeometry(0.84, 2.05),
@@ -116,13 +117,14 @@ function HeroScene({
     []
   );
 
-  useFrame((_, delta) => {
+  useFrame((state, delta) => {
     const dt = Math.min(delta, 0.05);
+    const cam = state.camera;
 
     if (isResettingRef.current && controlsRef.current) {
-      camera.position.x = THREE.MathUtils.damp(camera.position.x, DEFAULT_CAM_POS.x, 7, dt);
-      camera.position.y = THREE.MathUtils.damp(camera.position.y, DEFAULT_CAM_POS.y, 7, dt);
-      camera.position.z = THREE.MathUtils.damp(camera.position.z, DEFAULT_CAM_POS.z, 7, dt);
+      cam.position.x = THREE.MathUtils.damp(cam.position.x, DEFAULT_CAM_POS.x, 7, dt);
+      cam.position.y = THREE.MathUtils.damp(cam.position.y, DEFAULT_CAM_POS.y, 7, dt);
+      cam.position.z = THREE.MathUtils.damp(cam.position.z, DEFAULT_CAM_POS.z, 7, dt);
 
       controlsRef.current.target.x = THREE.MathUtils.damp(controlsRef.current.target.x, DEFAULT_TARGET.x, 7, dt);
       controlsRef.current.target.y = THREE.MathUtils.damp(controlsRef.current.target.y, DEFAULT_TARGET.y, 7, dt);
@@ -130,10 +132,10 @@ function HeroScene({
       controlsRef.current.update();
 
       if (
-        camera.position.distanceTo(DEFAULT_CAM_POS) < 0.02 &&
+        cam.position.distanceTo(DEFAULT_CAM_POS) < 0.02 &&
         controlsRef.current.target.distanceTo(DEFAULT_TARGET) < 0.02
       ) {
-        camera.position.copy(DEFAULT_CAM_POS);
+        cam.position.copy(DEFAULT_CAM_POS);
         controlsRef.current.target.copy(DEFAULT_TARGET);
         controlsRef.current.update();
         isResettingRef.current = false;

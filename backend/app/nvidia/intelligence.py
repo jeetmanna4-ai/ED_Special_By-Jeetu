@@ -13,6 +13,7 @@ from typing import Any, Dict, List, Optional
 from pydantic import BaseModel, Field
 from ..config import settings
 from ..geometry.scales import select_clean_max_capacity
+from ..security import SECURITY_MONITOR, sanitize_filename, scrub_sensitive_text
 from ..ai.parser import (
     InterpretationResult,
     extract_text_from_pdf,
@@ -335,14 +336,15 @@ class NvidiaEngineeringIntelligence:
                 if extracted:
                     return await self._analyze_text_with_nim(extracted)
             except (NvidiaNimError, ValueError, TypeError, KeyError, json.JSONDecodeError) as exc:
+                safe_err = scrub_sensitive_text(str(exc), max_len=60)
                 if extracted:
                     res = parse_ed_text_deterministic(extracted)
-                    res.provider = f"deterministic_fallback (nvidia_err: {str(exc)[:60]})"
+                    res.provider = f"deterministic_fallback (nvidia_err: {safe_err})"
                     return res
                 return InterpretationResult(
                     extracted_text="",
                     clarification_needed=True,
-                    clarification_question=f"NVIDIA NIM API error: {exc}. Please retry or type the question text.",
+                    clarification_question="External AI analysis encountered an error. Please retry or type the question text.",
                     missing_fields=["nvidia_api"],
                     provider="nvidia_error",
                 )
@@ -352,19 +354,27 @@ class NvidiaEngineeringIntelligence:
             try:
                 g_res = await _call_gemini_multimodal(extracted, file_bytes, mime_type)
                 return _normalize_and_validate_result(g_res, extracted)
-            except Exception:
-                pass
+            except Exception as exc:
+                SECURITY_MONITOR.record(
+                    "gemini_fallback_failed",
+                    "low",
+                    "backend",
+                    "/api/interpret",
+                    scrub_sensitive_text(str(exc), max_len=120),
+                    count_violation=False,
+                )
 
         # 3. Image uploaded without Vision API key
         if file_bytes and mime_type and mime_type.startswith("image/"):
+            safe_name = sanitize_filename(filename)
             return InterpretationResult(
                 extracted_text=extracted,
                 clarification_needed=True,
                 clarification_question=(
-                    f"Image '{filename or 'upload'}' received, but multimodal vision analysis requires "
-                    "NVIDIA_API_KEY (or GEMINI_API_KEY) in backend/.env. Please configure NVIDIA_API_KEY or type the question."
+                    f"Image '{safe_name}' received, but multimodal vision analysis is not currently configured "
+                    "on the server. Please type or paste the question text directly."
                 ),
-                missing_fields=["NVIDIA_API_KEY"],
+                missing_fields=["vision_api_key"],
                 provider="no_vision_key_configured",
             )
 
@@ -483,10 +493,10 @@ class NvidiaEngineeringIntelligence:
             )
             context = (
                 f"Active Module / Topic: {topic}\n"
-                f"Exact Input Parameters: {json.dumps(parameters)}\n"
+                f"Exact Input Parameters: {json.dumps(parameters)[:2000]}\n"
                 f"Current Construction Step Focused by Student: {current_step}\n"
                 f"Validated Geometry Solution Data: {json.dumps(solution_summary)[:6000]}\n\n"
-                + f"Student's Question: {user_message}"
+                + f"Student's Question: {user_message[:4000]}"
             )
             try:
                 reply = await nim_client.chat_completion(
@@ -509,14 +519,14 @@ class NvidiaEngineeringIntelligence:
                     reply=self._offline_grounded_reply(user_message, topic, parameters, current_step, solution_summary),
                     provider="deterministic_fallback",
                     model="local_geometry_tutor",
-                    warnings=[f"NVIDIA NIM unavailable ({str(exc)[:80]}). Using grounded geometry tutor."],
+                    warnings=[f"NVIDIA NIM unavailable ({scrub_sensitive_text(str(exc), max_len=80)}). Using grounded geometry tutor."],
                 )
 
         return ChatResponse(
             reply=self._offline_grounded_reply(user_message, topic, parameters, current_step, solution_summary),
             provider="deterministic_fallback",
             model="local_geometry_tutor",
-            warnings=["NVIDIA_API_KEY is not configured in backend/.env. Responses are grounded directly in the deterministic geometry engine."],
+            warnings=["Responses are grounded directly in the deterministic geometry engine."],
         )
 
     def _offline_grounded_reply(

@@ -19,6 +19,7 @@ class SavedSolution(Base):
     question_text = Column(Text, nullable=True)
     parameters = Column(JSON, nullable=False)
     solution_data = Column(JSON, nullable=False)
+    owner_token_hash = Column(String(64), nullable=True, index=True)
     created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
 
 

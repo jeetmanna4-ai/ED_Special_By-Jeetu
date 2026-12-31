@@ -48,6 +48,16 @@ function hasStorage(): boolean {
   return typeof window !== "undefined" && typeof window.localStorage !== "undefined";
 }
 
+function stripUnsafeKeys(obj: unknown): Record<string, unknown> {
+  if (!obj || typeof obj !== "object" || Array.isArray(obj)) return {};
+  const clean: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(obj as Record<string, unknown>)) {
+    if (k === "__proto__" || k === "constructor" || k === "prototype") continue;
+    clean[k] = v;
+  }
+  return clean;
+}
+
 export function listMemoryEntries(): MemoryWorkEntry[] {
   if (!hasStorage()) return [];
   try {
@@ -55,9 +65,12 @@ export function listMemoryEntries(): MemoryWorkEntry[] {
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
-    return (parsed as MemoryWorkEntry[]).sort(
-      (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
-    );
+    return (parsed as MemoryWorkEntry[])
+      .map((entry) => ({
+        ...entry,
+        parameters: stripUnsafeKeys(entry?.parameters),
+      }))
+      .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
   } catch {
     return [];
   }
@@ -120,6 +133,7 @@ export function upsertMemoryEntry(
   const createdAt = existingIdx >= 0 ? entries[existingIdx].createdAt : now;
   const next: MemoryWorkEntry = {
     ...input,
+    parameters: stripUnsafeKeys(input.parameters),
     createdAt,
     updatedAt: now,
   };

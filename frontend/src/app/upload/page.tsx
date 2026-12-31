@@ -32,16 +32,18 @@ function UploadContent() {
 
   useEffect(() => {
     const initialQ = sp.get("q");
-    if (initialQ !== null) {
-      setText(initialQ);
-    } else if (!draftHydratedRef.current) {
-      const savedDraft = loadUploadDraft();
-      if (savedDraft) {
-        if (savedDraft.text) setText(savedDraft.text);
-        if (savedDraft.teacherMethod) setTeacherMethod(savedDraft.teacherMethod);
+    queueMicrotask(() => {
+      if (initialQ !== null) {
+        setText(initialQ);
+      } else if (!draftHydratedRef.current) {
+        const savedDraft = loadUploadDraft();
+        if (savedDraft) {
+          if (savedDraft.text) setText(savedDraft.text);
+          if (savedDraft.teacherMethod) setTeacherMethod(savedDraft.teacherMethod);
+        }
       }
-    }
-    draftHydratedRef.current = true;
+      draftHydratedRef.current = true;
+    });
   }, [sp]);
 
   useEffect(() => {

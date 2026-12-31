@@ -1,6 +1,17 @@
 import { EDTopic, GeometrySolution, InterpretationResult } from "@/types/geometry";
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+const API_BASE = (() => {
+  const raw = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000").trim();
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+      return parsed.origin;
+    }
+  } catch {
+    // Fallback to default local backend URL
+  }
+  return "http://localhost:8000";
+})();
 
 async function fetchWithTimeout(
   url: string,
@@ -29,7 +40,10 @@ async function fetchWithTimeout(
 async function parseErrorDetail(res: Response, fallback: string): Promise<string> {
   try {
     const data = await res.json();
-    return data.detail || fallback;
+    if (typeof data?.detail === "string" && data.detail.trim()) {
+      return data.detail;
+    }
+    return fallback;
   } catch {
     return `${fallback} (HTTP ${res.status})`;
   }
@@ -87,6 +101,7 @@ export async function saveSolution(payload: {
     `${API_BASE}/api/solutions`,
     {
       method: "POST",
+      credentials: "include",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     },
@@ -97,15 +112,19 @@ export async function saveSolution(payload: {
 }
 
 export async function listSavedSolutions() {
-  const res = await fetchWithTimeout(`${API_BASE}/api/solutions`, {}, 10000);
+  const res = await fetchWithTimeout(
+    `${API_BASE}/api/solutions`,
+    { credentials: "include" },
+    10000
+  );
   if (!res.ok) throw new Error(await parseErrorDetail(res, "Failed to list saved solutions"));
   return res.json();
 }
 
 export async function deleteSavedSolution(id: number) {
   const res = await fetchWithTimeout(
-    `${API_BASE}/api/solutions/${id}`,
-    { method: "DELETE" },
+    `${API_BASE}/api/solutions/${encodeURIComponent(String(id))}`,
+    { method: "DELETE", credentials: "include" },
     10000
   );
   if (!res.ok) throw new Error(await parseErrorDetail(res, "Failed to delete solution"));

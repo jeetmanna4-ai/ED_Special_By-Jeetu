@@ -19,16 +19,20 @@ export default function ProfilePage() {
   };
 
   useEffect(() => {
-    const raw = localStorage.getItem("ed3d_profile");
-    if (raw) {
-      try {
-        const parsed = JSON.parse(raw);
-        if (parsed.name) setName(parsed.name);
-        if (parsed.convention) setConvention(parsed.convention);
-      } catch {
-        // Ignore malformed local storage
+    queueMicrotask(() => {
+      const raw = localStorage.getItem("ed3d_profile");
+      if (raw) {
+        try {
+          const parsed = JSON.parse(raw);
+          if (typeof parsed?.name === "string") setName(parsed.name.slice(0, 80));
+          if (parsed?.convention === "first_angle" || parsed?.convention === "third_angle") {
+            setConvention(parsed.convention);
+          }
+        } catch {
+          // Ignore malformed local storage
+        }
       }
-    }
+    });
   }, []);
 
   const handleSave = (e: React.FormEvent) => {

@@ -36,3 +36,4 @@ yarn-error.log*
 Thumbs.db
 tmp/
 *.tmp
+frontend/AGENTS.md

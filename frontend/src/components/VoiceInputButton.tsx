@@ -88,10 +88,12 @@ export function VoiceInputButton({
   const onAutoSubmitRef = useRef(onAutoSubmit);
   const onErrorRef = useRef(onError);
 
-  currentTextRef.current = currentText;
-  onTranscriptRef.current = onTranscript;
-  onAutoSubmitRef.current = onAutoSubmit;
-  onErrorRef.current = onError;
+  useEffect(() => {
+    currentTextRef.current = currentText;
+    onTranscriptRef.current = onTranscript;
+    onAutoSubmitRef.current = onAutoSubmit;
+    onErrorRef.current = onError;
+  }, [currentText, onTranscript, onAutoSubmit, onError]);
 
   const clearSilenceTimer = () => {
     if (silenceTimerRef.current !== null) {

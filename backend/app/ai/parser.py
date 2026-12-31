@@ -13,10 +13,12 @@ import math
 import re
 from typing import Any, Dict, List, Optional
 import httpx
+from fastapi import HTTPException
 from pypdf import PdfReader
 from pydantic import BaseModel, Field
 from ..config import settings
 from ..geometry.scales import select_clean_max_capacity
+from ..security import scrub_sensitive_text
 
 
 class InterpretationResult(BaseModel):
@@ -31,13 +33,29 @@ class InterpretationResult(BaseModel):
 
 
 def extract_text_from_pdf(file_bytes: bytes) -> str:
-    reader = PdfReader(io.BytesIO(file_bytes))
-    chunks = []
-    for page in reader.pages:
-        txt = page.extract_text() or ""
-        if txt.strip():
-            chunks.append(txt.strip())
-    return "\n".join(chunks).strip()
+    try:
+        reader = PdfReader(io.BytesIO(file_bytes), strict=False)
+        if getattr(reader, "is_encrypted", False):
+            raise HTTPException(status_code=400, detail="Encrypted PDFs are not supported. Please unlock or paste the question text.")
+        if len(reader.pages) > settings.MAX_PDF_PAGES:
+            raise HTTPException(
+                status_code=400,
+                detail=f"PDF exceeds the {settings.MAX_PDF_PAGES}-page limit for question analysis.",
+            )
+        chunks = []
+        total_chars = 0
+        for page in reader.pages:
+            txt = (page.extract_text() or "").strip()
+            if txt:
+                chunks.append(txt)
+                total_chars += len(txt)
+                if total_chars >= 25_000:
+                    break
+        return "\n".join(chunks)[:25_000].strip()
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(status_code=400, detail="Could not safely parse PDF file. Ensure it is a valid non-corrupt PDF.")
 
 
 def normalize_ed_text(text: str) -> str:
@@ -1338,7 +1356,7 @@ async def interpret_with_ai_or_fallback(
         except Exception as exc:
             if extracted:
                 res = parse_ed_text_deterministic(extracted)
-                res.provider = f"deterministic_fallback (gemini_err: {str(exc)[:60]})"
+                res.provider = f"deterministic_fallback ({scrub_sensitive_text(str(exc), 60)})"
                 return res
             raise
 
@@ -1379,13 +1397,17 @@ async def _call_gemini_multimodal(
             }
         })
 
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={settings.GEMINI_API_KEY}"
+    url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent"
+    headers = {
+        "x-goog-api-key": settings.GEMINI_API_KEY.strip(),
+        "Content-Type": "application/json",
+    }
     payload = {
         "contents": [{"parts": parts}],
         "generationConfig": {"response_mime_type": "application/json", "temperature": 0.1},
     }
-    async with httpx.AsyncClient(timeout=30.0) as client:
-        resp = await client.post(url, json=payload)
+    async with httpx.AsyncClient(timeout=30.0, follow_redirects=False) as client:
+        resp = await client.post(url, headers=headers, json=payload)
         resp.raise_for_status()
         data = resp.json()
         raw_json = data["candidates"][0]["content"]["parts"][0]["text"]

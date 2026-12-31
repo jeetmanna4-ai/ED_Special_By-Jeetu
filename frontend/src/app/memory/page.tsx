@@ -97,8 +97,8 @@ export default function MemoryPage() {
   };
 
   useEffect(() => {
-    reloadMemory();
     const onFocus = () => reloadMemory();
+    queueMicrotask(reloadMemory);
     window.addEventListener("focus", onFocus);
     return () => window.removeEventListener("focus", onFocus);
   }, []);

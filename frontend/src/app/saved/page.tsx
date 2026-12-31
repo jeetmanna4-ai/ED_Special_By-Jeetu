@@ -34,7 +34,23 @@ export default function SavedSolutionsPage() {
   };
 
   useEffect(() => {
-    load();
+    let active = true;
+    listSavedSolutions()
+      .then((d) => {
+        if (active) setItems(d.solutions || []);
+      })
+      .catch((err: unknown) => {
+        if (active) {
+          setItems([]);
+          setError(err instanceof Error ? err.message : "Failed to load saved solutions");
+        }
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
   const handleBack = () => {
@@ -135,7 +151,7 @@ export default function SavedSolutionsPage() {
                 </div>
 
                 <Link
-                  href={`/studio?topic=${item.topic}&params=${encodeURIComponent(
+                  href={`/studio?topic=${encodeURIComponent(item.topic)}&params=${encodeURIComponent(
                     JSON.stringify(item.parameters)
                   )}`}
                   className="px-3.5 py-2 rounded-md bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-medium flex items-center justify-center gap-1.5 transition-colors"
