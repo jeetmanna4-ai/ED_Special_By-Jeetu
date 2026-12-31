@@ -1,10 +1,20 @@
 import logging
+import os
+from pathlib import Path
 from urllib.parse import urlparse
 from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.orm import sessionmaker, declarative_base
 from ..config import settings
 
 _db_logger = logging.getLogger("security.db")
+
+
+def _sqlite_fallback_url() -> str:
+    if os.environ.get("VERCEL"):
+        return "sqlite:////tmp/ed3dlab.db"
+    backend_dir = Path(__file__).resolve().parent.parent.parent
+    db_path = (backend_dir / "ed3dlab.db").as_posix()
+    return f"sqlite:///{db_path}"
 
 
 def _build_engine():
@@ -28,7 +38,11 @@ def _build_engine():
             return pg_engine
         except Exception:
             _db_logger.warning("Primary database connection unavailable; falling back to local SQLite.")
-            url = "sqlite:///./ed3dlab.db"
+            url = _sqlite_fallback_url()
+    elif os.environ.get("VERCEL") and url.startswith("sqlite:///./"):
+        url = _sqlite_fallback_url()
+    elif url == "sqlite:///./ed3dlab.db":
+        url = _sqlite_fallback_url()
     return create_engine(url, connect_args={"check_same_thread": False})
 
 
@@ -38,8 +52,8 @@ Base = declarative_base()
 
 
 def ensure_schema_migrations() -> None:
-    Base.metadata.create_all(bind=engine)
     try:
+        Base.metadata.create_all(bind=engine)
         insp = inspect(engine)
         if "saved_solutions" in insp.get_table_names():
             cols = {c["name"] for c in insp.get_columns("saved_solutions")}
@@ -47,7 +61,7 @@ def ensure_schema_migrations() -> None:
                 with engine.begin() as conn:
                     conn.execute(text("ALTER TABLE saved_solutions ADD COLUMN owner_token_hash VARCHAR(64)"))
     except Exception:
-        _db_logger.warning("Could not verify optional saved_solutions migration column.")
+        _db_logger.warning("Could not verify or migrate database tables cleanly.")
 
 
 def get_db():

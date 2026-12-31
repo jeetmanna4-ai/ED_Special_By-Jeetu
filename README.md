@@ -1,32 +1,47 @@
 # Jeetu Drafting Studio — Engineering Drawing Platform
 
-A full-stack 2D & 3D Engineering Drawing (Engineering Graphics) application built with **Next.js 15, TypeScript, Tailwind CSS, Three.js / React Three Fiber, FastAPI, NumPy, SymPy, and SQLAlchemy**.
+A full-stack 2D & 3D Engineering Drawing (Engineering Graphics) application built with **Next.js 16, React 19, TypeScript, Tailwind CSS, Three.js / React Three Fiber, FastAPI, NumPy, SymPy, and SQLAlchemy**, structured as a **single unified Vercel-ready project** (Next.js frontend at root + Python FastAPI serverless entrypoint at `api/index.py`).
 
-## Architecture
-- `backend/`: Python 3.12 + FastAPI + NumPy + SymPy + Pydantic + SQLAlchemy
-  - `app/geometry/`: Computational 2D & 3D geometry modules for Engineering Scales (Plain, Diagonal, Vernier, Comparative, Scale of Chords), Points, Lines, Planes, Solids, Sections of Solids, Development of Surfaces, Isometric/Orthographic Projections, Conics, and Engineering Curves.
-  - `app/ai/parser.py`: Deterministic Engineering Drawing NLP parser with ambiguity detection and optional vision/reasoning support (`NVIDIA_API_KEY` / `GEMINI_API_KEY`).
-  - `app/db/`: SQLAlchemy models supporting PostgreSQL (`DATABASE_URL`) or local SQLite fallback.
-- `frontend/`: Next.js 15 + React + TypeScript + Tailwind CSS + Three.js (`@react-three/fiber`, `@react-three/drei`) + `jsPDF`.
+## Unified Architecture
+- **Root (`src/`, `public/`, `package.json`, `next.config.ts`)**: Next.js 16 App Router frontend + React Three Fiber 3D CAD viewer + 2D SVG CAD plotter + CSP & browser security headers.
+- **`api/index.py` + `requirements.txt` + `vercel.json`**: Unified Vercel Python ASGI entrypoint exposing `backend/app/main.py` at `/api/*` under the same domain as the frontend.
+- **`backend/app/`**:
+  - `geometry/`: Exact 2D & 3D computational geometry modules (Scales, Points, Lines, Planes, Solids, Sections, Developments, Isometric/Orthographic, Conics, Curves).
+  - `ai/parser.py` & `nvidia/`: Deterministic Engineering Drawing NLP parser, ambiguity detection, and optional NVIDIA NIM / Gemini multimodal integration.
+  - `security.py`: Secret scrubbing, tiered rate limiting, exploit probe blocking, upload magic-byte verification, CSRF origin checks, signed HttpOnly workspace sessions, and security audit telemetry.
+  - `db/`: SQLAlchemy models supporting PostgreSQL (`DATABASE_URL`) or SQLite fallback (`/tmp/ed3dlab.db` on Vercel serverless).
 
-## Setup & Running Locally
+## Deploy Together on Vercel (Single Project)
+1. Import `https://github.com/jeetmanna4-ai/ED_Special_By-Jeetu.git` in **Vercel → Add New Project**.
+2. Keep **Root Directory** set to `.` (default repository root) — **Framework Preset: Next.js** and `api/index.py` are detected together automatically.
+3. Add environment variables in Vercel Project Settings:
+   - `ENVIRONMENT=production`
+   - `APP_SECRET_KEY=<32+ char random secret>`
+   - `ADMIN_API_KEY=<strong admin key>`
+   - Optional: `NVIDIA_API_KEY`, `GEMINI_API_KEY`, `DATABASE_URL` (recommended persistent PostgreSQL URL for `/api/solutions`).
+4. Click **Deploy**. Both frontend pages and `/api/*` FastAPI endpoints deploy on the same URL.
+
+## Running Locally
 
 ### 1. Backend
 ```powershell
-cd backend
-cp .env.example .env  # Add NVIDIA_API_KEY / optional GEMINI_API_KEY / DATABASE_URL
-.\.venv\Scripts\python -m uvicorn app.main:app --reload --port 8000
+backend\.venv\Scripts\python -m pip install -r backend\requirements-dev.txt
+copy backend\.env.example backend\.env  # Configure NVIDIA_API_KEY / optional keys
+backend\.venv\Scripts\python -m uvicorn api.index:app --reload --port 8000
 ```
 
 ### 2. Frontend
 ```powershell
-cd frontend
+npm install
 npm run dev
 ```
 Open `http://localhost:3000`.
 
-### 3. Run Automated Tests
+### 3. Run Security Scans, Tests & Build
 ```powershell
-cd backend
-.\.venv\Scripts\python -m pytest -v
+backend\.venv\Scripts\python -m pytest backend\tests -v
+backend\.venv\Scripts\python -m bandit -r backend\app -q
+npx tsc --noEmit
+npm run lint
+npm run build
 ```

@@ -1,16 +1,26 @@
 import { EDTopic, GeometrySolution, InterpretationResult } from "@/types/geometry";
 
 const API_BASE = (() => {
-  const raw = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000").trim();
-  try {
-    const parsed = new URL(raw);
-    if (parsed.protocol === "http:" || parsed.protocol === "https:") {
-      return parsed.origin;
+  const raw = (process.env.NEXT_PUBLIC_API_URL || "").trim();
+  if (raw) {
+    try {
+      const parsed = new URL(raw);
+      if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+        return parsed.origin;
+      }
+    } catch {
+      // Ignore malformed custom URL
     }
-  } catch {
-    // Fallback to default local backend URL
   }
-  return "http://localhost:8000";
+  if (typeof window !== "undefined") {
+    const host = window.location.hostname;
+    if (host === "localhost" || host === "127.0.0.1") {
+      return "http://localhost:8000";
+    }
+    // On Vercel or any unified production host, use same-origin `/api/...` routes
+    return "";
+  }
+  return "http://127.0.0.1:8000";
 })();
 
 async function fetchWithTimeout(

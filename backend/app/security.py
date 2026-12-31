@@ -115,7 +115,7 @@ def scrub_sensitive_text(text: Optional[str], max_len: int = 240) -> str:
 
 
 def get_client_ip(request: Request) -> str:
-    if settings.TRUST_PROXY_HEADERS:
+    if settings.use_proxy_headers:
         xff = request.headers.get("x-forwarded-for", "")
         if xff:
             candidate = xff.split(",")[0].strip()
@@ -417,8 +417,14 @@ def validate_csrf_origin(request: Request) -> None:
     if not origin:
         return
     allowed = set(settings.cors_origins_list)
-    self_origin = f"{request.url.scheme}://{request.url.netloc}".rstrip("/")
-    allowed.add(self_origin)
+    proto = (request.headers.get("x-forwarded-proto") or request.url.scheme or "http").split(",")[0].strip()
+    req_host = (request.headers.get("host") or request.url.netloc or "").strip()
+    if req_host:
+        allowed.add(f"{proto}://{req_host}".rstrip("/"))
+        allowed.add(f"https://{req_host}".rstrip("/"))
+    allowed.add(f"{request.url.scheme}://{request.url.netloc}".rstrip("/"))
+    if settings.is_vercel and req_host.endswith(".vercel.app") and origin == f"https://{req_host}":
+        return
     if origin not in allowed:
         raise HTTPException(status_code=403, detail="Cross-site request origin rejected.")
 

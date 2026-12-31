@@ -19,13 +19,15 @@ def test_security_headers_present_on_api_responses():
 
 
 def test_secret_scrubbing_redacts_tokens_and_urls():
+    fake_google = "AIzaSy" + "DummySecret1234567890"
+    fake_nv = "nvapi-" + "SecretTokenValue12345"
     raw = (
-        "HTTP Error 401 at https://generativelanguage.googleapis.com/v1?key=AIzaSyDummySecret1234567890 "
-        "Authorization: Bearer nvapi-SecretTokenValue12345 postgresql://admin:SuperSecretPass@db.local:5432/app"
+        f"HTTP Error 401 at https://generativelanguage.googleapis.com/v1?key={fake_google} "
+        f"Authorization: Bearer {fake_nv} postgresql://admin:SuperSecretPass@db.local:5432/app"
     )
     cleaned = scrub_sensitive_text(raw, max_len=500)
-    assert "AIzaSyDummySecret" not in cleaned
-    assert "nvapi-SecretTokenValue" not in cleaned
+    assert "DummySecret" not in cleaned
+    assert "SecretTokenValue" not in cleaned
     assert "SuperSecretPass" not in cleaned
     assert "[REDACTED]" in cleaned
 
@@ -178,3 +180,27 @@ def test_rate_limiter_enforces_quota_and_recovers(monkeypatch):
     assert "retry-after" in {k.lower(): v for k, v in r_limited.headers.items()}
     RATE_LIMITER.reset()
     SECURITY_MONITOR.unblock_all()
+
+
+def test_vercel_entrypoint_and_runtime_settings(monkeypatch):
+    import importlib.util
+    from pathlib import Path
+    from app.config import Settings
+
+    root_api = Path(__file__).resolve().parents[2] / "api" / "index.py"
+    assert root_api.exists()
+    spec = importlib.util.spec_from_file_location("vercel_api_index", str(root_api))
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    assert mod.app is app
+
+    monkeypatch.setenv("VERCEL", "1")
+    monkeypatch.setenv("VERCEL_ENV", "production")
+    monkeypatch.setenv("VERCEL_URL", "ed-special-by-jeetu.vercel.app")
+    v_settings = Settings()
+    assert v_settings.is_vercel is True
+    assert v_settings.is_production is True
+    assert "*.vercel.app" in v_settings.trusted_hosts_list
+    assert "https://ed-special-by-jeetu.vercel.app" in v_settings.cors_origins_list
+

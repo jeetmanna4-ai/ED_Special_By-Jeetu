@@ -1,3 +1,4 @@
+import os
 import secrets
 from functools import cached_property
 from typing import List, Literal, Optional
@@ -11,7 +12,7 @@ class Settings(BaseSettings):
     DATABASE_URL: str = "sqlite:///./ed3dlab.db"
     DB_SSL_MODE: Optional[str] = None
 
-    # Authentication / Session / Admin Secrets (Keep strictly in backend/.env)
+    # Authentication / Session / Admin Secrets (Keep strictly in server env)
     APP_SECRET_KEY: Optional[str] = None
     ADMIN_API_KEY: Optional[str] = None
 
@@ -40,11 +41,19 @@ class Settings(BaseSettings):
     MAX_UPLOAD_IMAGE_PIXELS: int = 20_000_000
     MAX_PDF_PAGES: int = 25
 
-    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+    model_config = SettingsConfigDict(env_file=(".env", "backend/.env"), env_file_encoding="utf-8", extra="ignore")
+
+    @property
+    def is_vercel(self) -> bool:
+        return bool(os.environ.get("VERCEL"))
 
     @property
     def is_production(self) -> bool:
-        return self.ENVIRONMENT == "production"
+        return self.ENVIRONMENT == "production" or os.environ.get("VERCEL_ENV") == "production"
+
+    @property
+    def use_proxy_headers(self) -> bool:
+        return self.TRUST_PROXY_HEADERS or self.is_vercel
 
     @property
     def cors_origins_list(self) -> List[str]:
@@ -53,11 +62,24 @@ class Settings(BaseSettings):
             for o in self.CORS_ORIGINS.split(",")
             if o.strip() and o.strip() != "*"
         ]
+        for env_key in ("VERCEL_URL", "VERCEL_BRANCH_URL", "VERCEL_PROJECT_PRODUCTION_URL"):
+            host = (os.environ.get(env_key) or "").strip()
+            if host:
+                url = f"https://{host}".rstrip("/")
+                if url not in origins:
+                    origins.append(url)
         return origins or ["http://localhost:3000"]
 
     @property
     def trusted_hosts_list(self) -> List[str]:
         hosts = [h.strip() for h in self.TRUSTED_HOSTS.split(",") if h.strip()]
+        if self.is_vercel:
+            if "*.vercel.app" not in hosts:
+                hosts.append("*.vercel.app")
+            for env_key in ("VERCEL_URL", "VERCEL_BRANCH_URL", "VERCEL_PROJECT_PRODUCTION_URL"):
+                val = (os.environ.get(env_key) or "").strip()
+                if val and val not in hosts:
+                    hosts.append(val)
         return hosts or ["localhost", "127.0.0.1", "testserver"]
 
     @cached_property
