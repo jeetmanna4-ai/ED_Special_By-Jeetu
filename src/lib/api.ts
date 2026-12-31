@@ -13,11 +13,9 @@ const API_BASE = (() => {
     }
   }
   if (typeof window !== "undefined") {
-    const host = window.location.hostname;
-    if (host === "localhost" || host === "127.0.0.1") {
-      return "http://localhost:8000";
-    }
-    // On Vercel or any unified production host, use same-origin `/api/...` routes
+    // Use same-origin `/api/...` routes in the browser:
+    // - Next.js dev rewrites proxy `/api/*` -> `http://127.0.0.1:8000/api/*` (works on localhost AND LAN mobile IPs)
+    // - Vercel production routes `/api/*` directly to the unified serverless FastAPI app.
     return "";
   }
   return "http://127.0.0.1:8000";
@@ -39,8 +37,9 @@ async function fetchWithTimeout(
     if (typeof navigator !== "undefined" && !navigator.onLine) {
       throw new Error("Your device appears to be offline. Please check your network connection.");
     }
+    const target = API_BASE || (typeof window !== "undefined" ? `${window.location.origin}/api` : "/api");
     throw new Error(
-      `Cannot connect to the Jeetu Drafting Studio backend (${API_BASE}). Please ensure the backend server is running.`
+      `Cannot connect to the Jeetu Drafting Studio backend (${target}). Please ensure the backend server is running.`
     );
   } finally {
     clearTimeout(timer);

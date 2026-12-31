@@ -410,11 +410,18 @@ def validate_uploaded_file(
         raise HTTPException(status_code=400, detail="Corrupt, oversized, or unsafe image file rejected.")
 
 
+_DEV_LAN_ORIGIN_RE = re.compile(
+    r"^https?://(?:localhost|127\.0\.0\.1|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})(?::\d+)?$"
+)
+
+
 def validate_csrf_origin(request: Request) -> None:
     if request.method.upper() not in ("POST", "PUT", "PATCH", "DELETE"):
         return
     origin = (request.headers.get("origin") or "").strip().rstrip("/")
     if not origin:
+        return
+    if not settings.is_production and _DEV_LAN_ORIGIN_RE.match(origin):
         return
     allowed = set(settings.cors_origins_list)
     proto = (request.headers.get("x-forwarded-proto") or request.url.scheme or "http").split(",")[0].strip()

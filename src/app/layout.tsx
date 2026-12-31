@@ -1,7 +1,13 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import "./globals.css";
 import { Navbar } from "@/components/Navbar";
 import { Footer } from "@/components/Footer";
+
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  maximumScale: 5,
+};
 
 export const metadata: Metadata = {
   title: "Jeetu Drafting Studio — Precision 2D & 3D Engineering Drafting Platform",
@@ -17,7 +23,7 @@ export default function RootLayout({
   return (
     <html lang="en">
       <body
-        className="antialiased min-h-screen flex flex-col bg-white text-[#111111]"
+        className="antialiased min-h-screen flex flex-col bg-white text-[#111111] overflow-x-hidden"
         style={
           {
             "--font-sans": "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif",

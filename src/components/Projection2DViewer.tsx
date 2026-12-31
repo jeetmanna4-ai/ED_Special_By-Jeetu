@@ -1436,7 +1436,7 @@ export const Projection2DViewer = React.memo(
 
         {/* Zoom / Pan / Fit Controls */}
         <div
-          className="absolute bottom-2.5 right-2.5 flex items-center gap-0.5 bg-white/95 border border-[#E2E8F0] rounded-md p-1 text-[11px] font-mono text-[#0F172A] shadow-sm"
+          className="absolute bottom-2 right-2 flex items-center gap-0.5 bg-white/95 border border-[#E2E8F0] rounded-md p-0.5 sm:p-1 text-[10px] sm:text-[11px] font-mono text-[#0F172A] shadow-sm max-w-[calc(100%-1rem)]"
           onPointerDown={(e) => e.stopPropagation()}
         >
           <button
@@ -1455,7 +1455,7 @@ export const Projection2DViewer = React.memo(
           >
             <ZoomOut className="w-3.5 h-3.5" />
           </button>
-          <span className="px-1.5 text-[10px] font-mono text-[#64748B] select-none border-r border-[#E2E8F0]">
+          <span className="hidden sm:inline px-1.5 text-[10px] font-mono text-[#64748B] select-none border-r border-[#E2E8F0]">
             {Math.round(sheetFrame.w)}×{Math.round(sheetFrame.h)}mm
           </span>
           <span className="px-1.5 text-[10px] font-mono text-[#64748B] select-none">

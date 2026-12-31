@@ -2,10 +2,11 @@
 
 import React, { useMemo, useRef, useState, useCallback, useEffect } from "react";
 import { Canvas, useFrame } from "@react-three/fiber";
-import { OrbitControls, Line, Billboard, Text } from "@react-three/drei";
+import { OrbitControls, Line } from "@react-three/drei";
 import * as THREE from "three";
 import type { OrbitControls as OrbitControlsImpl } from "three-stdlib";
 import { RotateCcw } from "lucide-react";
+import { CanvasErrorBoundary, SpriteLabel3D } from "./Canvas3DSafe";
 
 const DEFAULT_CAM_POS = new THREE.Vector3(4.9, 3.5, 5.8);
 const DEFAULT_TARGET = new THREE.Vector3(0, 0, 0);
@@ -338,32 +339,12 @@ function HeroScene({
           gapSize={0.09}
         />
 
-        {/* Reference Labels */}
-        <Billboard position={[2.1, -1.0, 2.1]} follow>
-          <Text fontSize={0.18} color="#047857">
-            HP
-          </Text>
-        </Billboard>
-        <Billboard position={[2.1, 2.45, -1.62]} follow>
-          <Text fontSize={0.18} color="#BE185D">
-            VP
-          </Text>
-        </Billboard>
-        <Billboard position={[-2.35, -1.0, -1.62]} follow>
-          <Text fontSize={0.16} color="#0F172A">
-            X
-          </Text>
-        </Billboard>
-        <Billboard position={[2.35, -1.0, -1.62]} follow>
-          <Text fontSize={0.16} color="#0F172A">
-            Y
-          </Text>
-        </Billboard>
-        <Billboard position={[0, 1.85, 0.18]} follow>
-          <Text fontSize={0.17} color="#1D4ED8">
-            Axis θ = 45°
-          </Text>
-        </Billboard>
+        {/* Reference Labels (Zero-Suspense Transparent Sprites) */}
+        <SpriteLabel3D position={[2.1, -1.0, 2.1]} text="HP" color="#047857" fontSize={0.22} />
+        <SpriteLabel3D position={[2.1, 2.45, -1.62]} text="VP" color="#BE185D" fontSize={0.22} />
+        <SpriteLabel3D position={[-2.35, -1.0, -1.62]} text="X" color="#0F172A" fontSize={0.2} />
+        <SpriteLabel3D position={[2.35, -1.0, -1.62]} text="Y" color="#0F172A" fontSize={0.2} />
+        <SpriteLabel3D position={[0, 1.85, 0.18]} text="Axis θ = 45°" color="#1D4ED8" fontSize={0.21} />
       </group>
     </>
   );
@@ -421,32 +402,36 @@ export function Hero3DCanvas() {
       onPointerLeave={handlePointerLeave}
       onDoubleClick={handleReset}
     >
-      <Canvas
-        shadows
-        dpr={[1, 1.75]}
-        camera={{ position: [4.9, 3.5, 5.8], fov: 40, near: 0.1, far: 100 }}
-        gl={{ antialias: true, powerPreference: "high-performance" }}
-      >
-        <color attach="background" args={["#ffffff"]} />
-        <ambientLight intensity={0.78} />
-        <hemisphereLight args={["#ffffff", "#e2e8f0", 0.6]} />
-        <directionalLight
-          position={[6, 9, 6]}
-          intensity={1.1}
-          castShadow
-          shadow-mapSize={[1024, 1024]}
-          shadow-bias={-0.0005}
-        />
-        <directionalLight position={[-5, 3, -4]} intensity={0.38} />
-        <directionalLight position={[0, -6, 1]} intensity={0.5} />
+      <CanvasErrorBoundary>
+        <React.Suspense fallback={null}>
+          <Canvas
+            shadows
+            dpr={[1, 1.5]}
+            camera={{ position: [4.9, 3.5, 5.8], fov: 40, near: 0.1, far: 100 }}
+            gl={{ antialias: true, powerPreference: "default" }}
+          >
+            <color attach="background" args={["#ffffff"]} />
+            <ambientLight intensity={0.78} />
+            <hemisphereLight args={["#ffffff", "#e2e8f0", 0.6]} />
+            <directionalLight
+              position={[6, 9, 6]}
+              intensity={1.1}
+              castShadow
+              shadow-mapSize={[1024, 1024]}
+              shadow-bias={-0.0005}
+            />
+            <directionalLight position={[-5, 3, -4]} intensity={0.38} />
+            <directionalLight position={[0, -6, 1]} intensity={0.5} />
 
-        <HeroScene
-          pointerNorm={pointerNorm}
-          isDraggingRef={isDraggingRef}
-          resetSignal={resetSignal}
-          onHoverChange={setHoverLabel}
-        />
-      </Canvas>
+            <HeroScene
+              pointerNorm={pointerNorm}
+              isDraggingRef={isDraggingRef}
+              resetSignal={resetSignal}
+              onHoverChange={setHoverLabel}
+            />
+          </Canvas>
+        </React.Suspense>
+      </CanvasErrorBoundary>
 
       {/* Top HUD Controls */}
       <div className="absolute top-3 left-3 right-3 flex items-center justify-between pointer-events-none">

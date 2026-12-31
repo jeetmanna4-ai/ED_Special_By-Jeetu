@@ -34,6 +34,17 @@ const nextConfig: NextConfig = {
   },
   poweredByHeader: false,
   productionBrowserSourceMaps: false,
+  async rewrites() {
+    if (!isProd && !process.env.VERCEL) {
+      return [
+        {
+          source: "/api/:path*",
+          destination: "http://127.0.0.1:8000/api/:path*",
+        },
+      ];
+    }
+    return [];
+  },
   async headers() {
     const baseHeaders = [
       { key: "Content-Security-Policy", value: cspDirectives },

@@ -12,8 +12,6 @@ import React, {
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import {
   OrbitControls,
-  Billboard,
-  Text,
   Line,
   PerspectiveCamera,
   OrthographicCamera,
@@ -21,6 +19,7 @@ import {
 import * as THREE from "three";
 import type { OrbitControls as OrbitControlsImpl } from "three-stdlib";
 import { RotateCcw, MousePointer } from "lucide-react";
+import { CanvasErrorBoundary, SpriteLabel3D } from "./Canvas3DSafe";
 import {
   GeometrySolution,
   Point3D,
@@ -139,16 +138,12 @@ function Label3D({
   fontSize?: number;
 }) {
   return (
-    <Billboard position={position} follow>
-      <Text
-        fontSize={fontSize}
-        color={resolveColorOnWhite(color, "#0F172A")}
-        anchorX="center"
-        anchorY="middle"
-      >
-        {text}
-      </Text>
-    </Billboard>
+    <SpriteLabel3D
+      position={position}
+      text={text}
+      color={resolveColorOnWhite(color, "#0F172A")}
+      fontSize={fontSize}
+    />
   );
 }
 
@@ -771,18 +766,20 @@ export const Viewport3D = React.memo(
         onPointerLeave={handlePointerLeave}
         onDoubleClick={() => triggerCameraView("iso")}
       >
-        <Canvas
-          shadows
-          dpr={[1, 1.75]}
-          gl={{
-            preserveDrawingBuffer: true,
-            antialias: true,
-            powerPreference: "high-performance",
-          }}
-          onCreated={({ gl }) => {
-            glRef.current = gl;
-          }}
-        >
+        <CanvasErrorBoundary>
+          <React.Suspense fallback={null}>
+            <Canvas
+              shadows
+              dpr={[1, 1.5]}
+              gl={{
+                preserveDrawingBuffer: true,
+                antialias: true,
+                powerPreference: "default",
+              }}
+              onCreated={({ gl }) => {
+                glRef.current = gl;
+              }}
+            >
           <color attach="background" args={["#ffffff"]} />
           <ambientLight intensity={0.78} />
           <hemisphereLight args={["#ffffff", "#e2e8f0", 0.62]} />
@@ -1099,6 +1096,8 @@ export const Viewport3D = React.memo(
             </group>
           </group>
         </Canvas>
+          </React.Suspense>
+        </CanvasErrorBoundary>
 
         {/* Top-Left Hover Inspection HUD */}
         {hoverInfo && (

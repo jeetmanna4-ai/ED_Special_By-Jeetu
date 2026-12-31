@@ -776,6 +776,54 @@ def test_auto_scale_type_detection_and_explicit_preservation():
     assert abs(p_yd["target_reading"] - (1.0 + 2.0 / 3.0 + 7.0 / 36.0)) < 1e-3
 
 
+def test_interpret_handles_misspelled_engineering_terms():
+    cases = [
+        (
+            "Constuct a daigonal scle of RF 1 is to 4000 to show metrs upto 500 m and mark 374 m",
+            "scales",
+            lambda p: (
+                p["scale_type"] == "diagonal"
+                and p["rf_denominator"] == 4000.0
+                and p["max_length_value"] == 500.0
+                and p["target_reading"] == 374.0
+            ),
+        ),
+        (
+            "A hexgnal prsim base 25 mm and hight 60 mm incilned at 45 deg to hp",
+            "solids",
+            lambda p: (
+                p["solid_type"] == "hexagonal_prism"
+                and p["base_size"] == 25.0
+                and p["height"] == 60.0
+                and p["axis_hp_deg"] == 45.0
+            ),
+        ),
+        (
+            "Draw an elipse by concentrick cirlce methed major axis 100 mm minor axis 60 mm",
+            "conics",
+            lambda p: (
+                p["conic_type"] == "ellipse"
+                and p["method"] == "concentric_circle"
+                and p["major_axis"] == 100.0
+                and p["minor_axis"] == 60.0
+            ),
+        ),
+        (
+            "A line AB 70 mm long has end A in HP and 20 mm in front of VP incilned at 30 deg to HP and paralel to VP",
+            "lines",
+            lambda p: p["true_length"] == 70.0 and p["theta_deg"] == 30.0 and p["phi_deg"] == 0.0,
+        ),
+    ]
+    for q_text, expected_topic, check in cases:
+        r = client.post("/api/interpret", data={"text": q_text})
+        assert r.status_code == 200
+        d = r.json()
+        assert d["topic"] == expected_topic, f"Wrong topic for '{q_text}': {d}"
+        assert d["clarification_needed"] is False
+        assert check(d["parameters"]), f"Wrong parameters for '{q_text}': {d['parameters']}"
+
+
+
 
 
 

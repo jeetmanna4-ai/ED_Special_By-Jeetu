@@ -455,7 +455,6 @@ export function StudioWorkspace({
     savedToLibraryRef.current = false;
     questionEditedRef.current = false;
     setInterpretNotice(null);
-    setSolution(null);
     setChatMessages([]);
     setPlaying(false);
     setTopic(newTopic);
@@ -503,7 +502,6 @@ export function StudioWorkspace({
       typeof overrideQuestion === "string" ? overrideQuestion : originalQuestion;
     const reqId = ++requestSeqRef.current;
     savedToLibraryRef.current = false;
-    setSolution(null);
     setChatMessages([]);
     setPlaying(false);
     setError(null);
@@ -1558,7 +1556,7 @@ export function StudioWorkspace({
                 </div>
                 <div
                   className={`flex-1 ${
-                    needsExpandedGraph ? "min-h-[360px] sm:min-h-[400px]" : "min-h-[260px]"
+                    needsExpandedGraph ? "min-h-[360px] sm:min-h-[420px]" : "min-h-[300px] sm:min-h-[340px]"
                   } bg-white`}
                 >
                   {solution && !solution.validated ? (
