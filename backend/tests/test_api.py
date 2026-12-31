@@ -823,6 +823,55 @@ def test_interpret_handles_misspelled_engineering_terms():
         assert check(d["parameters"]), f"Wrong parameters for '{q_text}': {d['parameters']}"
 
 
+def test_interpret_and_explain_parabola_tangent_method():
+    cases = [
+        ("Construct a parabola by tangent method with base 100 mm and height 60 mm", 100.0, 60.0),
+        ("Draw parabola using tangnt methed span 80 mm axis 50 mm", 80.0, 50.0),
+    ]
+    for prompt, exp_bw, exp_h in cases:
+        r = client.post("/api/interpret", data={"text": prompt})
+        assert r.status_code == 200
+        d = r.json()
+        assert d["topic"] == "conics"
+        assert d["clarification_needed"] is False
+        assert d["confidence"] == 0.95
+        assert d["parameters"]["conic_type"] == "parabola"
+        assert d["parameters"]["method"] == "tangent_method"
+        assert d["parameters"]["base_width"] == exp_bw
+        assert d["parameters"]["height"] == exp_h
+
+    sol_r = client.post(
+        "/api/solve",
+        json={
+            "topic": "conics",
+            "parameters": {
+                "conic_type": "parabola",
+                "method": "tangent_method",
+                "base_width": 100.0,
+                "height": 60.0,
+            },
+        },
+    )
+    assert sol_r.status_code == 200
+    sol = sol_r.json()
+    assert sol["title"] == "Parabola (Tangent Method)"
+    assert any("VC = OV" in s["title"] or "VC = OV" in s["description"] for s in sol["steps"])
+
+    from app.nvidia.intelligence import NVIDIA_ENGINEERING_INTELLIGENCE
+
+    reply = NVIDIA_ENGINEERING_INTELLIGENCE._offline_grounded_reply(
+        "How to construct parabola by tangent method?",
+        "conics",
+        {"conic_type": "parabola", "method": "tangent_method", "base_width": 100.0, "height": 60.0},
+        1,
+        sol,
+    )
+    assert "Tangent Method" in reply
+    assert "VC = OV" in reply
+    assert "1-1'" in reply
+
+
+
 
 
 

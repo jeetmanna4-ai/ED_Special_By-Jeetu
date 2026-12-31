@@ -262,11 +262,22 @@ def _normalize_and_validate_result(res: InterpretationResult, source_text: str) 
             "oblong": "rectangle",
             "focus_directrix": "focus_directrix",
             "eccentricity": "focus_directrix",
+            "tangent_method": "tangent_method",
+            "tangent": "tangent_method",
+            "tangent_construction": "tangent_method",
+            "tangent_envelope": "tangent_method",
             "rectangular_hyperbola": "rectangular_hyperbola",
             "asymptotes": "rectangular_hyperbola",
         }
         norm_method = conic_method_aliases.get(m_raw, m_raw)
-        if norm_method not in ("concentric_circle", "rectangle", "focus_directrix", "arcs_of_circles", "rectangular_hyperbola"):
+        if norm_method not in (
+            "concentric_circle",
+            "rectangle",
+            "focus_directrix",
+            "arcs_of_circles",
+            "tangent_method",
+            "rectangular_hyperbola",
+        ):
             norm_method = (det.parameters.get("method") if det and det.topic == "conics" else None) or "concentric_circle"
         p["method"] = norm_method
     if res.topic == "points":
@@ -393,7 +404,7 @@ class NvidiaEngineeringIntelligence:
             "Use these exact parameter keys by topic: "
             "intro={construction_type, length, sides}; "
             "scales={scale_type(plain|diagonal|vernier|comparative|scale_of_chords), rf_numerator, rf_denominator, rf_derivation, max_length_value, max_unit, target_reading}; "
-            "conics={conic_type(ellipse|parabola|hyperbola), method(concentric_circle|rectangle|focus_directrix|arcs_of_circles), major_axis, minor_axis, base_width, height, eccentricity}; "
+            "conics={conic_type(ellipse|parabola|hyperbola), method(concentric_circle|rectangle|focus_directrix|arcs_of_circles|tangent_method|rectangular_hyperbola), major_axis, minor_axis, base_width, height, eccentricity}; "
             "curves={curve_type, radius, directing_radius, pitch}; "
             "points={label, hp_dist, hp_pos(above|below|on), vp_dist, vp_pos(in_front|behind|on)}; "
             "lines={true_length, theta_deg, phi_deg, start_hp_dist, start_vp_dist, convention}; "
@@ -582,6 +593,49 @@ class NvidiaEngineeringIntelligence:
                 "Practical Tip:\n"
                 f"Your current drawing ({title}) is set to {convention.replace('_', '-').title()} Projection. "
                 "Always trace perpendicular projectors across XY with a thin 2H pencil so corresponding corners align vertically."
+            )
+
+        # 1B. Parabola / Conic Tangent Method explanation
+        if any(k in low for k in ("tangent method", "tangent-method", "tangent construction", "tangent envelope")):
+            bw = float(parameters.get("base_width") or 80.0)
+            ht = float(parameters.get("height") or 60.0)
+            return (
+                "Parabola Construction by Tangent Method (Triangle Envelope Method — N.D. Bhatt)\n\n"
+                "Given:\n"
+                f"- Base / Double Ordinate (AB) = {bw:.1f} mm\n"
+                f"- Axis / Height (OV) = {ht:.1f} mm (midpoint O of AB, vertex V vertically above O)\n"
+                "- Tools: Drawing Board & Mini-Drafter/T-Square, Dividers/Scale, French Curve, 2H (construction) & HB (curve) Pencils.\n\n"
+                "Required:\n"
+                "Construct the complete parabola passing through A, vertex V, and B as a smooth envelope of straight tangent lines.\n\n"
+                "Concept:\n"
+                "A parabola inscribed inside isosceles triangle ACB (with apex extension VC = OV = h, so total height OC = 2h) has legs AC and CB as exact tangents at base endpoints A and B. "
+                "When AC is divided into N equal parts numbered 1, 2, ..., (N-1) upward from A toward C, and CB is divided into N equal parts numbered 1', 2', ..., (N-1)' downward from C toward B, "
+                "every connecting line 1-1', 2-2', ... is an exact geometric tangent to the parabola—eliminating the need to locate Focus or Directrix.\n\n"
+                "Construction Procedure:\n"
+                f"1. Draw Horizontal Base AB = {bw:.1f} mm (thin 2H line) and mark its midpoint O.\n"
+                f"2. Erect Vertical Axis OV = {ht:.1f} mm perpendicular to AB at O (thin dash-dot centerline) to mark vertex V.\n"
+                f"3. Extend Axis OV upwards to C such that VC = OV = {ht:.1f} mm (total OC = {2.0 * ht:.1f} mm). Join AC and BC to form triangle ACB.\n"
+                "4. Divide left tangent leg AC into 8 equal parts using dividers or parallel-line division, numbering them 1, 2, 3, 4, 5, 6, 7 from A toward C.\n"
+                "5. Divide right tangent leg CB into the same 8 equal parts, numbering them 1', 2', 3', 4', 5', 6', 7' from C downward toward B.\n"
+                "6. Join corresponding pairs 1-1', 2-2', 3-3', 4-4', 5-5', 6-6', and 7-7' with thin 2H straight lines. Notice middle line 4-4' passes horizontally right across vertex V.\n"
+                "7. Using a bold HB pencil and French curve, draw a smooth symmetrical curve starting tangent to AC at A, grazing each line 1-1'..7-7' at V, and ending tangent to CB at B.\n\n"
+                "```text\n"
+                "            C  (OC = 2h)\n"
+                "           / \\\n"
+                "         7/   \\1'\n"
+                "        6/  V  \\2'\n"
+                "       ...----4-4'...\n"
+                "      1/         \\7'\n"
+                "     A------O------B  (Base AB = "
+                + f"{bw:.0f} mm)\n"
+                + "```\n\n"
+                "Calculations:\n"
+                f"- Half-Base (AO = OB): {bw / 2.0:.2f} mm\n"
+                f"- Axis Extension (VC = OV): {ht:.2f} mm\n"
+                f"- Total Triangle Height (OC = 2h): {2.0 * ht:.2f} mm\n"
+                "- Recommended Equal Divisions per Leg: 8 parts (giving tangent lines 1-1' through 7-7')\n\n"
+                "Final Result:\n"
+                "The finished HB curve is an exact parabola tangent to AC, 1-1'..7-7', and CB, symmetric about axis OV with vertex V at exact height OV."
             )
 
         # 2. Step-focused question ("Why this step?", "Explain step X")

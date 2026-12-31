@@ -6,7 +6,7 @@ A full-stack 2D & 3D Engineering Drawing (Engineering Graphics) application buil
 - **Root (`src/`, `public/`, `package.json`, `next.config.ts`)**: Next.js 16 App Router frontend + React Three Fiber 3D CAD viewer + 2D SVG CAD plotter + CSP & browser security headers.
 - **`api/index.py` + `requirements.txt` + `vercel.json`**: Unified Vercel Python ASGI entrypoint exposing `backend/app/main.py` at `/api/*` under the same domain as the frontend.
 - **`backend/app/`**:
-  - `geometry/`: Exact 2D & 3D computational geometry modules (Scales, Points, Lines, Planes, Solids, Sections, Developments, Isometric/Orthographic, Conics, Curves).
+  - `geometry/`: Exact 2D & 3D computational geometry modules (Scales, Points, Lines, Planes, Solids, Sections, Developments, Isometric/Orthographic, Conics — Concentric Circle, Rectangle, Focus-Directrix, Arcs of Circles & Parabola Tangent Method — and Curves).
   - `ai/parser.py` & `nvidia/`: Deterministic Engineering Drawing NLP parser, ambiguity detection, and optional NVIDIA NIM / Gemini multimodal integration.
   - `security.py`: Secret scrubbing, tiered rate limiting, exploit probe blocking, upload magic-byte verification, CSRF origin checks, signed HttpOnly workspace sessions, and security audit telemetry.
   - `db/`: SQLAlchemy models supporting PostgreSQL (`DATABASE_URL`) or SQLite fallback (`/tmp/ed3dlab.db` on Vercel serverless).

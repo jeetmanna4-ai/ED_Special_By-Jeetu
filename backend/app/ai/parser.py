@@ -266,6 +266,12 @@ _ED_TYPO_MAP: Dict[str, str] = {
     "restng": "resting",
     "frustm": "frustum",
     "frustrum": "frustum",
+    "tangnt": "tangent",
+    "tangents": "tangents",
+    "tangntial": "tangential",
+    "envelpe": "envelope",
+    "asymptot": "asymptote",
+    "asymtote": "asymptote",
 }
 
 _ED_CANONICAL_VOCAB: tuple[str, ...] = (
@@ -357,6 +363,13 @@ _ED_CANONICAL_VOCAB: tuple[str, ...] = (
     "front",
     "resting",
     "corner",
+    "tangent",
+    "tangents",
+    "tangential",
+    "tangency",
+    "envelope",
+    "asymptote",
+    "asymptotes",
 )
 
 _ED_SAFE_KNOWN_WORDS: frozenset[str] = frozenset(
@@ -1180,9 +1193,24 @@ def parse_ed_text_with_explicit(text: str) -> tuple[InterpretationResult, set[st
             "arcs of circles",
             "intersecting arc",
             "oblong method",
+            "tangent method",
+            "tangent-method",
+            "tangent construction",
+            "tangent envelope",
         ]
     ):
-        conic_type = "parabola" if "parabola" in low else ("hyperbola" if "hyperbola" in low else "ellipse")
+        conic_type = (
+            "parabola"
+            if (
+                "parabola" in low
+                or (
+                    any(k in low for k in ("tangent method", "tangent-method", "tangent construction", "tangent envelope"))
+                    and "ellipse" not in low
+                    and "hyperbola" not in low
+                )
+            )
+            else ("hyperbola" if "hyperbola" in low else "ellipse")
+        )
         method = "concentric_circle"
         if any(
             k in low
@@ -1195,6 +1223,8 @@ def parse_ed_text_with_explicit(text: str) -> tuple[InterpretationResult, set[st
             )
         ):
             method = "arcs_of_circles"
+        elif any(k in low for k in ("tangent method", "tangent-method", "tangent construction", "tangent envelope")):
+            method = "tangent_method"
         elif "rectangular hyperbola" in low or (conic_type == "hyperbola" and "asymptote" in low):
             conic_type = "hyperbola"
             method = "rectangular_hyperbola"
@@ -1212,8 +1242,8 @@ def parse_ed_text_with_explicit(text: str) -> tuple[InterpretationResult, set[st
                 r"foci\s*(?:are\s*)?(\d+(?:\.\d+)?)\s*(mm|cm)?\s*apart",
             ],
         )
-        base_w = _extract_dimension_mm(low, [r"(?:base|width)\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?"])
-        h_val = _extract_dimension_mm(low, [r"(?:height|altitude)\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?"])
+        base_w = _extract_dimension_mm(low, [r"(?:base|width|span|double\s*ordinate)\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?"])
+        h_val = _extract_dimension_mm(low, [r"(?<!major\s)(?<!minor\s)\b(?:height|altitude|axis|rise)\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?"])
         fd_val = _extract_dimension_mm(low, [r"(?:focus.*?from.*?directrix|directrix\s*distance|focus-directrix)\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?"])
         if maj is None and min_ax is None:
             axes_pair = re.search(r"(\d+(?:\.\d+)?)\s*(mm|cm)?\s*(?:x|by|and)\s*(\d+(?:\.\d+)?)\s*(mm|cm)?", low)

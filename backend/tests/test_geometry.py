@@ -301,6 +301,29 @@ def test_conic_parabola_hyperbola(conic):
     assert len(sol.projections_2d) > 0
 
 
+def test_conic_parabola_tangent_method():
+    sol = solve_conic_section(
+        conic_type="parabola",
+        method="tangent_method",
+        base_width=100.0,
+        height=60.0,
+    )
+    assert sol.validated is True
+    assert sol.title == "Parabola (Tangent Method)"
+    assert "Tangent Method" in (sol.method or "")
+    assert len(sol.steps) == 5
+    pts = {p.data.get("label"): p.data.get("pos") for p in sol.projections_2d if p.kind == "point"}
+    for lbl in ("A", "B", "O", "V", "C", "1", "4", "7", "1'", "4'", "7'"):
+        assert lbl in pts
+    # Verify C extends equal height VC = OV above V (O at -30, V at +30, C at +90)
+    assert math.isclose(pts["O"][1], -30.0, rel_tol=1e-3)
+    assert math.isclose(pts["V"][1], 30.0, rel_tol=1e-3)
+    assert math.isclose(pts["C"][1], 90.0, rel_tol=1e-3)
+    # Middle tangent line 4-4' must pass horizontally at V's y = 30.0
+    assert math.isclose(pts["4"][1], 30.0, rel_tol=1e-3)
+    assert math.isclose(pts["4'"][1], 30.0, rel_tol=1e-3)
+
+
 @pytest.mark.parametrize(
     "curve",
     ["cycloid", "epicycloid", "hypocycloid", "involute_circle", "involute_polygon", "archimedean_spiral", "logarithmic_spiral", "helix", "conical_helix"],

@@ -1134,8 +1134,39 @@ export function StudioWorkspace({
 
               {topic === "conics" && (
                 <>
-                  <ParamSelect label="Conic" value={String(params.conic_type ?? "ellipse")} options={["ellipse", "parabola", "hyperbola"]} onChange={(v) => updateParam("conic_type", v)} />
-                  <ParamSelect label="Method" value={String(params.method ?? "concentric_circle")} options={["concentric_circle", "rectangle", "focus_directrix", "arcs_of_circles"]} onChange={(v) => updateParam("method", v)} />
+                  <ParamSelect
+                    label="Conic"
+                    value={String(params.conic_type ?? "ellipse")}
+                    options={["ellipse", "parabola", "hyperbola"]}
+                    onChange={(v) => {
+                      const validByConic: Record<string, string[]> = {
+                        ellipse: ["concentric_circle", "rectangle", "focus_directrix", "arcs_of_circles", "tangent_method"],
+                        parabola: ["rectangle", "tangent_method", "focus_directrix"],
+                        hyperbola: ["focus_directrix", "rectangular_hyperbola", "tangent_method"],
+                      };
+                      const allowed = validByConic[v] || validByConic.ellipse;
+                      const curMethod = String(params.method ?? "concentric_circle");
+                      savedToLibraryRef.current = false;
+                      questionEditedRef.current = false;
+                      setParams((prev) => ({
+                        ...prev,
+                        conic_type: v,
+                        method: allowed.includes(curMethod) ? curMethod : allowed[0],
+                      }));
+                    }}
+                  />
+                  <ParamSelect
+                    label="Method"
+                    value={String(params.method ?? "concentric_circle")}
+                    options={
+                      String(params.conic_type ?? "ellipse") === "parabola"
+                        ? ["rectangle", "tangent_method", "focus_directrix"]
+                        : String(params.conic_type ?? "ellipse") === "hyperbola"
+                        ? ["focus_directrix", "rectangular_hyperbola", "tangent_method"]
+                        : ["concentric_circle", "rectangle", "focus_directrix", "arcs_of_circles", "tangent_method"]
+                    }
+                    onChange={(v) => updateParam("method", v)}
+                  />
                   {String(params.conic_type ?? "ellipse") === "ellipse" ? (
                     <>
                       <ParamNumber label="Major Axis (mm)" value={Number(params.major_axis ?? 100)} onChange={(v) => updateParam("major_axis", v)} />
@@ -1347,6 +1378,7 @@ export function StudioWorkspace({
                 "Explain Simply",
                 "1st Vs 3rd Angle?",
                 "Full Construction Guide",
+                ...(topic === "conics" ? ["How To Draw Tangent Method?"] : []),
               ].map((q) => (
                 <button
                   key={q}
