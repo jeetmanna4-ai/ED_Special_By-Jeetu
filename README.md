@@ -25,7 +25,7 @@ A full-stack 2D & 3D Engineering Drawing (Engineering Graphics) application buil
 
 ### 1. Backend
 ```powershell
-backend\.venv\Scripts\python -m pip install -r backend\requirements-dev.txt
+backend\.venv\Scripts\python -m pip install -r requirements.txt
 copy backend\.env.example backend\.env  # Configure NVIDIA_API_KEY / optional keys
 backend\.venv\Scripts\python -m uvicorn api.index:app --reload --port 8000
 ```

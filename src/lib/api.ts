@@ -141,12 +141,6 @@ export async function deleteSavedSolution(id: number) {
   return res.json();
 }
 
-export async function fetchNvidiaStatus() {
-  const res = await fetchWithTimeout(`${API_BASE}/api/nvidia/status`, {}, 12000);
-  if (!res.ok) throw new Error(await parseErrorDetail(res, "Failed to fetch NVIDIA NIM status"));
-  return res.json();
-}
-
 export async function chatWithEngineeringModel(payload: {
   message: string;
   topic: string;

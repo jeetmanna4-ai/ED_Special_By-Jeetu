@@ -16,4 +16,6 @@ backend/__pycache__
 *.sqlite3
 .git
 .github
+AGENTS.md
+next-env.d.ts
 *.tsbuildinfo

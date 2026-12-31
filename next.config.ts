@@ -27,6 +27,11 @@ const cspDirectives = [
 ].join("; ");
 
 const nextConfig: NextConfig = {
+  devIndicators: false,
+  agentRules: false,
+  experimental: {
+    agentUpgrade: false,
+  },
   poweredByHeader: false,
   productionBrowserSourceMaps: false,
   async headers() {
