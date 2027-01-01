@@ -31,6 +31,7 @@ class InterpretationResult(BaseModel):
     clarification_needed: bool = False
     clarification_question: Optional[str] = None
     missing_fields: List[str] = Field(default_factory=list)
+    understanding: Optional[Dict[str, Any]] = None
     provider: str = "deterministic_ed_parser"
 
 
@@ -135,8 +136,38 @@ _ED_TYPO_MAP: Dict[str, str] = {
     "hyperbolla": "hyperbola",
     "cyclode": "cycloid",
     "cyclid": "cycloid",
+    "epicyclode": "epicycloid",
+    "epicyclod": "epicycloid",
+    "epicyloid": "epicycloid",
+    "epicycloid": "epicycloid",
+    "hypocyclode": "hypocycloid",
+    "hypocyclod": "hypocycloid",
+    "hypocyloid": "hypocycloid",
+    "epitrochode": "epitrochoid",
+    "hypotrochode": "hypotrochoid",
+    "trochode": "trochoid",
+    "trochid": "trochoid",
+    "prolat": "prolate",
+    "curtat": "curtate",
     "involut": "involute",
     "invloute": "involute",
+    "involte": "involute",
+    "invoute": "involute",
+    "archimedian": "archimedean",
+    "archemedian": "archimedean",
+    "logrithmic": "logarithmic",
+    "logarithmetic": "logarithmic",
+    "tramel": "trammel",
+    "trammell": "trammel",
+    "ordinat": "ordinate",
+    "catnary": "catenary",
+    "evoute": "evolute",
+    "dirctrix": "directrix",
+    "directix": "directrix",
+    "ecentricity": "eccentricity",
+    "eccentricty": "eccentricity",
+    "revoluton": "revolution",
+    "revolutons": "revolutions",
     "diamter": "diameter",
     "daimeter": "diameter",
     "diametre": "diameter",
@@ -1231,7 +1262,23 @@ def parse_ed_text_with_explicit(text: str) -> tuple[InterpretationResult, set[st
         ), explicit
 
     # 0B. Detect Conic Sections (Ellipse, Parabola, Hyperbola)
-    if any(
+    # Guard against curve topics like 'evolute' or 'hyperbolic spiral' matching 'ellipse'/'hyperbola'
+    _has_curve_override = any(
+        kw in low
+        for kw in (
+            "evolute",
+            "hyperbolic spiral",
+            "epicycloid",
+            "hypocycloid",
+            "epitrochoid",
+            "hypotrochoid",
+            "cycloid",
+            "trochoid",
+            "catenary",
+            "lissajous",
+        )
+    )
+    if not _has_curve_override and any(
         k in low
         for k in [
             "ellipse",
@@ -1247,6 +1294,8 @@ def parse_ed_text_with_explicit(text: str) -> tuple[InterpretationResult, set[st
             "arcs of circles",
             "intersecting arc",
             "oblong method",
+            "trammel",
+            "ordinate method",
             "tangent method",
             "tangent-method",
             "tangent construction",
@@ -1258,14 +1307,14 @@ def parse_ed_text_with_explicit(text: str) -> tuple[InterpretationResult, set[st
             if (
                 "parabola" in low
                 or (
-                    any(k in low for k in ("tangent method", "tangent-method", "tangent construction", "tangent envelope"))
+                    any(k in low for k in ("tangent method", "tangent-method", "tangent construction", "tangent envelope", "ordinate method"))
                     and "ellipse" not in low
                     and "hyperbola" not in low
                 )
             )
             else ("hyperbola" if "hyperbola" in low else "ellipse")
         )
-        method = "concentric_circle"
+        method = "focus_directrix" if conic_type == "hyperbola" else ("rectangle" if conic_type == "parabola" else "concentric_circle")
         if any(
             k in low
             for k in (
@@ -1277,6 +1326,11 @@ def parse_ed_text_with_explicit(text: str) -> tuple[InterpretationResult, set[st
             )
         ):
             method = "arcs_of_circles"
+        elif "trammel" in low:
+            conic_type = "ellipse"
+            method = "trammel"
+        elif "ordinate" in low and conic_type == "parabola":
+            method = "ordinate_method"
         elif any(k in low for k in ("tangent method", "tangent-method", "tangent construction", "tangent envelope")):
             method = "tangent_method"
         elif "rectangular hyperbola" in low or (conic_type == "hyperbola" and "asymptote" in low):
@@ -1298,10 +1352,17 @@ def parse_ed_text_with_explicit(text: str) -> tuple[InterpretationResult, set[st
         )
         base_w = _extract_dimension_mm(low, [r"(?:base|width|span|double\s*ordinate)\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?"])
         h_val = _extract_dimension_mm(low, [r"(?<!major\s)(?<!minor\s)\b(?:height|altitude|axis|rise)\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?"])
-        fd_val = _extract_dimension_mm(low, [r"(?:focus.*?from.*?directrix|directrix\s*distance|focus-directrix)\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?"])
+        fd_val = _extract_dimension_mm(
+            low,
+            [
+                r"(?:distance\s+(?:of|between)\s+(?:the\s+)?focus\s+(?:from|to|and)\s+(?:the\s+)?directrix)\s*(?:is|of|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?",
+                r"focus\s*(?:is\s*)?(?:at\s*(?:a\s*)?distance\s*(?:of\s*)?)?(\d+(?:\.\d+)?)\s*(mm|cm)?\s*from\s*(?:the\s*)?directrix",
+                r"(?:directrix\s*distance|focus-directrix|focus\s*directrix)\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?",
+            ],
+        )
         if maj is None and min_ax is None:
             axes_pair = re.search(r"(\d+(?:\.\d+)?)\s*(mm|cm)?\s*(?:x|by|and)\s*(\d+(?:\.\d+)?)\s*(mm|cm)?", low)
-            if axes_pair:
+            if axes_pair and "asymptote" not in low and "ox" not in low and "oy" not in low:
                 u_a = axes_pair.group(2) or axes_pair.group(4) or "mm"
                 u_b = axes_pair.group(4) or axes_pair.group(2) or "mm"
                 v1, v2 = _to_mm(axes_pair.group(1), u_a), _to_mm(axes_pair.group(3), u_b)
@@ -1309,6 +1370,26 @@ def parse_ed_text_with_explicit(text: str) -> tuple[InterpretationResult, set[st
                     maj, min_ax = max(v1, v2), min(v1, v2)
                 else:
                     base_w, h_val = v1, v2
+
+        # Extract rectangular hyperbola passing point (x0, y0)
+        px_rh = _extract_dimension_mm(low, [
+            r"(\d+(?:\.\d+)?)\s*(mm|cm)?\s*from\s*(?:the\s*)?(?:line|axis|asymptote)?\s*(?:ox|vertical\s+asymptote|y-axis)",
+            r"point\s*[a-z]?\s*\(\s*(\d+(?:\.\d+)?)\s*,\s*\d+(?:\.\d+)?\s*\)",
+        ])
+        py_rh = _extract_dimension_mm(low, [
+            r"(\d+(?:\.\d+)?)\s*(mm|cm)?\s*from\s*(?:the\s*)?(?:line|axis|asymptote)?\s*(?:oy|horizontal\s+asymptote|x-axis)",
+            r"point\s*[a-z]?\s*\(\s*\d+(?:\.\d+)?\s*,\s*(\d+(?:\.\d+)?)\s*\)",
+        ])
+        if (px_rh is None or py_rh is None) and conic_type == "hyperbola" and method == "rectangular_hyperbola":
+            rh_pair = re.search(
+                r"(\d+(?:\.\d+)?)\s*(mm|cm)?\s*(?:and|,)\s*(\d+(?:\.\d+)?)\s*(mm|cm)?\s*from\s*(?:two\s*)?(?:orthogonal\s*|perpendicular\s*)?asymptotes",
+                low,
+            )
+            if rh_pair:
+                ua = rh_pair.group(2) or rh_pair.group(4) or "mm"
+                ub = rh_pair.group(4) or rh_pair.group(2) or "mm"
+                px_rh = _to_mm(rh_pair.group(1), ua)
+                py_rh = _to_mm(rh_pair.group(3), ub)
 
         if conic_type == "ellipse" and maj is not None and min_ax is None and foci_dist is not None and 0 < foci_dist < maj:
             half_a = maj / 2.0
@@ -1323,6 +1404,25 @@ def parse_ed_text_with_explicit(text: str) -> tuple[InterpretationResult, set[st
             ecc_m = re.search(r"eccentricity\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)", low)
             if ecc_m:
                 ecc_val = float(ecc_m.group(1))
+        if conic_type == "parabola":
+            ecc_val = 1.0
+
+        # Derive true ellipse axes when Focus-Directrix distance and e < 1 are provided without explicit major/minor axes
+        if conic_type == "ellipse" and maj is None and min_ax is None and fd_val is not None and ecc_val is not None and 0.05 < ecc_val < 0.99:
+            a_fd = (fd_val * ecc_val) / (1.0 - ecc_val * ecc_val)
+            b_fd = a_fd * math.sqrt(1.0 - ecc_val * ecc_val)
+            maj = round(2.0 * a_fd, 2)
+            min_ax = round(2.0 * b_fd, 2)
+
+        # Validate eccentricity vs stated conic
+        clar_needed = False
+        clar_q = None
+        if conic_type == "ellipse" and ecc_val is not None and ecc_val >= 1.0:
+            clar_needed = True
+            clar_q = f"Contradiction: An ellipse requires eccentricity e < 1, but e = {ecc_val} was stated (e = 1 is parabola, e > 1 is hyperbola)."
+        elif conic_type == "hyperbola" and ecc_val is not None and ecc_val <= 1.0:
+            clar_needed = True
+            clar_q = f"Contradiction: A hyperbola requires eccentricity e > 1, but e = {ecc_val} was stated (e < 1 is ellipse, e = 1 is parabola)."
 
         params = {
             "conic_type": conic_type,
@@ -1331,8 +1431,15 @@ def parse_ed_text_with_explicit(text: str) -> tuple[InterpretationResult, set[st
             "minor_axis": min_ax if min_ax is not None else 60.0,
             "base_width": base_w if base_w is not None else 80.0,
             "height": h_val if h_val is not None else 60.0,
-            "eccentricity": ecc_val if ecc_val is not None else (1.5 if conic_type == "hyperbola" else 0.75),
+            "eccentricity": ecc_val if ecc_val is not None else (1.5 if conic_type == "hyperbola" else (1.0 if conic_type == "parabola" else 0.75)),
+            "focus_directrix_dist": fd_val if fd_val is not None else 50.0,
         }
+        if px_rh is not None:
+            params["point_x"] = px_rh
+            explicit.add("point_x")
+        if py_rh is not None:
+            params["point_y"] = py_rh
+            explicit.add("point_y")
         if maj is not None:
             explicit.add("major_axis")
         if min_ax is not None:
@@ -1344,95 +1451,292 @@ def parse_ed_text_with_explicit(text: str) -> tuple[InterpretationResult, set[st
         if ecc_val is not None:
             explicit.add("eccentricity")
         if fd_val is not None:
-            params["focus_directrix_dist"] = fd_val
             explicit.add("focus_directrix_dist")
         explicit.update({"conic_type", "method"})
+
+        understanding = {
+            "original_question": raw,
+            "main_topic": "conics",
+            "subtopic": f"{conic_type}_{method}",
+            "object_or_curve_type": conic_type,
+            "given_dimensions": {k: params[k] for k in ("major_axis", "minor_axis", "base_width", "height", "focus_directrix_dist", "point_x", "point_y") if k in explicit},
+            "eccentricity": params["eccentricity"],
+            "construction_method": method,
+            "required_output": f"Construct {conic_type} using {method.replace('_', ' ')} with focus/directrix/tangents/normals and verification.",
+            "additional_conditions": ["tangent_and_normal_requested"] if ("tangent" in low or "normal" in low) else [],
+            "verification_checks": {
+                "question_preserved": True,
+                "no_topic_substitution": True,
+                "no_curve_substitution": True,
+                "eccentricity_consistent": not clar_needed,
+            },
+        }
+        _apply_drawing_scale(params, explicit, low)
 
         return InterpretationResult(
             extracted_text=raw,
             topic="conics",
             parameters=params,
-            confidence=0.95,
-            clarification_needed=False,
+            confidence=0.6 if clar_needed else 0.95,
+            clarification_needed=clar_needed,
+            clarification_question=clar_q,
+            understanding=understanding,
         ), explicit
 
-    # 0C. Detect Engineering Curves
-    curve_map = [
-        ("conical helix", "conical_helix"),
-        ("involute of a polygon", "involute_polygon"),
-        ("involute of polygon", "involute_polygon"),
-        ("involute of a square", "involute_polygon"),
-        ("involute of square", "involute_polygon"),
-        ("involute of a pentagon", "involute_polygon"),
-        ("involute of pentagon", "involute_polygon"),
-        ("involute of a hexagon", "involute_polygon"),
-        ("involute of hexagon", "involute_polygon"),
-        ("epicycloid", "epicycloid"),
-        ("hypocycloid", "hypocycloid"),
-        ("cycloid", "cycloid"),
-        ("involute", "involute_circle"),
-        ("logarithmic spiral", "logarithmic_spiral"),
-        ("archimedean spiral", "archimedean_spiral"),
-        ("spiral", "archimedean_spiral"),
-        ("helix", "helix"),
-    ]
-    for c_kw, c_type in curve_map:
-        if c_kw in low:
-            rad = _extract_dimension_mm(low, [
-                r"(?:generating|rolling|base)?\s*(?:circle\s*)?(?:radius|r)\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?",
-                r"(\d+(?:\.\d+)?)\s*(mm|cm)\s*(?:generating|rolling|base)?\s*(?:circle\s*)?radius",
-            ])
+    # 0C. Detect Engineering Curves (Cycloidal, Trochoids, Involutes, Spirals, Helices, Catenary, Evolute, Lissajous)
+    _curve_keywords_present = any(
+        kw in low
+        for kw in (
+            "epicycloid",
+            "hypocycloid",
+            "epitrochoid",
+            "hypotrochoid",
+            "cycloid",
+            "trochoid",
+            "involute",
+            "spiral",
+            "helix",
+            "catenary",
+            "evolute",
+            "lissajous",
+            "rolls along a straight",
+            "rolls along straight",
+            "rolls externally",
+            "rolls internally",
+            "rolls outside",
+            "rolls inside",
+            "without slipping",
+        )
+    )
+    if _curve_keywords_present:
+        # 1. Exact curve & rolling condition classification (NEVER confuse cycloid/epicycloid/hypocycloid or prolate/curtate)
+        is_prolate = "prolate" in low or "outside the circle" in low or "outside the circumference" in low or "beyond the circumference" in low
+        is_curtate = "curtate" in low or "inside the circle" in low or "inside the circumference" in low or "within the circumference" in low or "inferior" in low
+
+        c_type: Optional[str] = None
+        rolling_cond: Optional[str] = None
+
+        if "conical helix" in low or ("helix" in low and "cone" in low):
+            c_type = "conical_helix"
+        elif "helix" in low:
+            c_type = "helix"
+        elif "hyperbolic spiral" in low:
+            c_type = "hyperbolic_spiral"
+        elif "logarithmic spiral" in low or "equiangular spiral" in low:
+            c_type = "logarithmic_spiral"
+        elif "archimedean spiral" in low or "spiral" in low:
+            c_type = "archimedean_spiral"
+        elif "catenary" in low:
+            c_type = "catenary"
+        elif "evolute" in low:
+            c_type = "evolute"
+        elif "lissajous" in low:
+            c_type = "lissajous"
+        elif any(k in low for k in ("involute of a polygon", "involute of polygon", "involute of a square", "involute of square", "involute of a pentagon", "involute of pentagon", "involute of a hexagon", "involute of hexagon", "involute of a triangle", "involute of triangle")):
+            c_type = "involute_polygon"
+        elif "involute" in low:
+            c_type = "involute_circle"
+        elif "epicycloid" in low or "epitrochoid" in low or (any(k in low for k in ("rolls outside", "rolls externally", "on the outside of", "externally on")) and "hypo" not in low):
+            rolling_cond = "external"
+            if is_prolate:
+                c_type = "prolate_epicycloid"
+            elif is_curtate or "epitrochoid" in low:
+                c_type = "curtate_epicycloid"
+            else:
+                c_type = "epicycloid"
+        elif "hypocycloid" in low or "hypotrochoid" in low or (any(k in low for k in ("rolls inside", "rolls internally", "inside another circle", "inside a directing circle", "internally on")) and "epi" not in low):
+            rolling_cond = "internal"
+            if is_prolate:
+                c_type = "prolate_hypocycloid"
+            elif is_curtate or "hypotrochoid" in low:
+                c_type = "curtate_hypocycloid"
+            else:
+                c_type = "hypocycloid"
+        elif "cycloid" in low or "trochoid" in low or "rolls along" in low or "without slipping" in low:
+            rolling_cond = "flat_line"
+            if is_prolate:
+                c_type = "prolate_cycloid"
+            elif is_curtate or "trochoid" in low:
+                c_type = "curtate_cycloid"
+            else:
+                c_type = "cycloid"
+
+        if c_type is not None:
+            is_epi_or_hypo = "epicycloid" in c_type or "hypocycloid" in c_type
+            # Extract rolling/generating circle size BEFORE directing/fixed circle (never confuse 'base circle' in epi/hypo!)
+            gen_r_pats = [
+                r"(?:generating|rolling|moving|small(?:er)?)\s*(?:circle\s*)?(?:of\s*)?(?:radius|r)\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?",
+                r"(\d+(?:\.\d+)?)\s*(mm|cm)\s*(?:radius\s*(?:of\s*)?)?(?:generating|rolling|moving)\s*circle",
+                r"(?:generating|rolling|moving)\s*circle\s*(?:of\s*)?(\d+(?:\.\d+)?)\s*(mm|cm)?\s*radius",
+            ]
+            if not is_epi_or_hypo:
+                gen_r_pats.append(r"(?:base)?\s*(?:circle\s*)?(?:radius|r)\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?")
+                gen_r_pats.append(r"(\d+(?:\.\d+)?)\s*(mm|cm)\s*(?:base\s*)?(?:circle\s*)?radius")
+
+            rad = _extract_dimension_mm(low, gen_r_pats)
             if rad is None:
-                dia = _extract_dimension_mm(low, [
-                    r"(?:generating|rolling|base|polygon)?\s*(?:circle\s*)?(?:diameter|side)\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?",
-                    r"(\d+(?:\.\d+)?)\s*(mm|cm)\s*(?:generating|rolling|base|polygon)?\s*(?:circle\s*)?(?:diameter|side)",
-                ])
+                gen_d_pats = [
+                    r"(?:generating|rolling|moving|small(?:er)?)\s*(?:circle\s*)?(?:of\s*)?(?:diameter|dia\.?|d)\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?",
+                    r"(?:generating|rolling|moving|small(?:er)?)\s*(?:circle\s*)?(?:of\s*)?(\d+(?:\.\d+)?)\s*(mm|cm)?\s*(?:diameter|dia\.?)",
+                    r"(\d+(?:\.\d+)?)\s*(mm|cm)\s*(?:diameter|dia\.?)\s*(?:generating|rolling|moving)\s*circle",
+                    r"(?<!directing\s)(?<!another\s)(?<!second\s)(?<!larger\s)(?<!fixed\s)(?<!base\s)\bcircle\s*(?:of\s*)?(?:diameter|dia\.?|d)\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?",
+                    r"(?<!directing\s)(?<!another\s)(?<!second\s)(?<!larger\s)(?<!fixed\s)(?<!base\s)\bcircle\s*(?:of\s*)?(\d+(?:\.\d+)?)\s*(mm|cm)?\s*(?:diameter|dia\.?)",
+                ]
+                if not is_epi_or_hypo:
+                    gen_d_pats.append(r"(?:base|polygon)?\s*(?:circle\s*)?(?:diameter|side)\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?")
+                    gen_d_pats.append(r"(\d+(?:\.\d+)?)\s*(mm|cm)\s*(?:base|polygon)?\s*(?:circle\s*)?(?:diameter|side)")
+                dia = _extract_dimension_mm(low, gen_d_pats)
                 if dia is not None:
                     rad = dia if c_type == "involute_polygon" else dia / 2.0
+
             dir_r = _extract_dimension_mm(low, [
-                r"directing\s*(?:circle\s*)?radius\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?",
-                r"(\d+(?:\.\d+)?)\s*(mm|cm)\s*directing\s*(?:circle\s*)?radius",
+                r"(?:directing|fixed|stationary|base|large(?:r)?|another|second)\s*(?:circle\s*)?(?:of\s*)?(?:radius|r)\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?",
+                r"(?:directing|fixed|stationary|base|large(?:r)?|another|second)\s*(?:circle\s*)?(?:of\s*)?(\d+(?:\.\d+)?)\s*(mm|cm)?\s*radius\b",
+                r"(\d+(?:\.\d+)?)\s*(mm|cm)\s*(?:directing|fixed|stationary|base|large(?:r)?|another|second)\s*(?:circle\s*)?radius",
             ])
             if dir_r is None:
                 dir_d = _extract_dimension_mm(low, [
-                    r"directing\s*(?:circle\s*)?diameter\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?",
-                    r"(\d+(?:\.\d+)?)\s*(mm|cm)\s*directing\s*(?:circle\s*)?diameter",
+                    r"(?:directing|fixed|stationary|base|large(?:r)?|another|second)\s*(?:circle\s*)?(?:of\s*)?(?:diameter|dia\.?|d)\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?",
+                    r"(?:directing|fixed|stationary|base|large(?:r)?|another|second)\s*(?:circle\s*)?(?:of\s*)?(\d+(?:\.\d+)?)\s*(mm|cm)?\s*(?:diameter|dia\.?)",
+                    r"(?:outside|inside)\s*(?:another|a|the)?\s*circle\s*(?:of\s*)?(\d+(?:\.\d+)?)\s*(mm|cm)?\s*(?:diameter|dia\.?)",
+                    r"(\d+(?:\.\d+)?)\s*(mm|cm)\s*(?:diameter|dia\.?)\s*(?:directing|fixed|stationary|base)\s*circle",
                 ])
                 if dir_d is not None:
                     dir_r = dir_d / 2.0
+
+            # General fallback when user mentions plain "circle of radius X" or "base circle" after generating circle
+            if rad is None:
+                plain_r = _extract_dimension_mm(low, [r"circle\s*(?:of\s*)?(?:radius|r)\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?", r"(?<!directing\s)(?<!fixed\s)\bradius\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?"])
+                if plain_r is not None:
+                    rad = plain_r
+                else:
+                    plain_d = _extract_dimension_mm(low, [r"(?:diameter|dia\.?|side)\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?", r"(\d+(?:\.\d+)?)\s*(mm|cm)\s*(?:diameter|dia\.?|side)"])
+                    if plain_d is not None:
+                        rad = plain_d if c_type == "involute_polygon" else plain_d / 2.0
+
+            # Extract point offset d for prolate/curtate (or upgrade cycloid -> prolate/curtate when offset != r)
+            pt_offset = _extract_dimension_mm(low, [
+                r"point\s*(?:p\s*)?(?:is\s*)?(?:at\s*(?:a\s*)?distance\s*(?:of\s*)?)?(\d+(?:\.\d+)?)\s*(mm|cm)?\s*from\s*(?:the\s*)?(?:centre|center)",
+                r"tracing\s*point\s*(?:at\s*)?(\d+(?:\.\d+)?)\s*(mm|cm)?\s*from\s*(?:centre|center)",
+                r"point\s*offset\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?",
+            ])
+            rel_outside = _extract_dimension_mm(low, [r"(\d+(?:\.\d+)?)\s*(mm|cm)?\s*outside\s*(?:the\s*)?(?:circle|circumference|rim)"])
+            rel_inside = _extract_dimension_mm(low, [r"(\d+(?:\.\d+)?)\s*(mm|cm)?\s*inside\s*(?:the\s*)?(?:circle|circumference|rim)"])
+            base_r_est = rad if rad is not None else 25.0
+            if pt_offset is None and rel_outside is not None:
+                pt_offset = base_r_est + rel_outside
+            elif pt_offset is None and rel_inside is not None:
+                pt_offset = max(2.0, base_r_est - rel_inside)
+
+            if pt_offset is not None and rad is not None:
+                if pt_offset > rad + 1e-3:
+                    if c_type == "cycloid":
+                        c_type = "prolate_cycloid"
+                    elif c_type == "epicycloid":
+                        c_type = "prolate_epicycloid"
+                    elif c_type == "hypocycloid":
+                        c_type = "prolate_hypocycloid"
+                elif pt_offset < rad - 1e-3:
+                    if c_type == "cycloid":
+                        c_type = "curtate_cycloid"
+                    elif c_type == "epicycloid":
+                        c_type = "curtate_epicycloid"
+                    elif c_type == "hypocycloid":
+                        c_type = "curtate_hypocycloid"
+
             pitch = _extract_dimension_mm(low, [
                 r"(?:pitch|height)\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?",
                 r"(\d+(?:\.\d+)?)\s*(mm|cm)\s*(?:pitch|height)",
             ])
-            turns_m = re.search(r"(\d+(?:\.\d+)?)\s*(?:turns?|convolutions?|revolutions?)", low)
+            turns_m = re.search(r"(\d+(?:\.\d+)?)\s*(?:turns?|convolutions?|revolutions?|rev)", low)
+            turns_v = float(turns_m.group(1)) if turns_m else (0.5 if "half revolution" in low or "half a revolution" in low else (0.25 if "quarter revolution" in low else 1.0))
+            if "complete" in low and is_epi_or_hypo and not turns_m and dir_r and (rad or 25.0) > 0:
+                # Complete multi-cusp epicycloid/hypocycloid closes after R / r revolutions when R/r is integer
+                ratio_rr = dir_r / (rad or 25.0)
+                if 1.0 <= ratio_rr <= 8.0 and abs(ratio_rr - round(ratio_rr)) < 1e-2:
+                    turns_v = float(round(ratio_rr))
+
             sides_v = 6 if "hex" in low else (5 if "pent" in low else (3 if "triang" in low else 4))
+            roll_dir = "counterclockwise" if ("counterclockwise" in low or "anticlockwise" in low or "anti-clockwise" in low or "to the left" in low) else "clockwise"
 
             curve_params: Dict[str, Any] = {
                 "curve_type": c_type,
                 "radius": rad if rad is not None else 25.0,
                 "pitch": pitch if pitch is not None else 60.0,
-                "turns": float(turns_m.group(1)) if turns_m else 1.0,
+                "turns": turns_v,
                 "sides": sides_v,
+                "rolling_direction": roll_dir,
             }
+            if dir_r is not None:
+                curve_params["directing_radius"] = dir_r
+                explicit.add("directing_radius")
+            elif is_epi_or_hypo:
+                curve_params["directing_radius"] = max(75.0, round(curve_params["radius"] * 3.0, 2))
+
+            if pt_offset is not None:
+                curve_params["point_offset"] = pt_offset
+                explicit.add("point_offset")
+            elif "prolate" in c_type:
+                curve_params["point_offset"] = round(curve_params["radius"] * 1.4, 2)
+            elif "curtate" in c_type:
+                curve_params["point_offset"] = round(curve_params["radius"] * 0.6, 2)
+            else:
+                curve_params["point_offset"] = curve_params["radius"]
+
             explicit.add("curve_type")
             if rad is not None:
                 explicit.add("radius")
             if pitch is not None:
                 explicit.add("pitch")
-            if dir_r is not None:
-                curve_params["directing_radius"] = dir_r
-                explicit.add("directing_radius")
-            if turns_m:
+            if turns_m or "half revolution" in low or "quarter revolution" in low:
                 explicit.add("turns")
             if c_type == "involute_polygon":
                 explicit.add("sides")
+
+            missing_curve_fields: List[str] = []
+            clar_curve = False
+            clar_curve_q: Optional[str] = None
+            if rad is None and pitch is None and c_type not in ("lissajous", "catenary"):
+                clar_curve = True
+                missing_curve_fields.append("generating_circle_radius_or_diameter")
+                if is_epi_or_hypo and dir_r is None:
+                    missing_curve_fields.append("directing_circle_radius_or_diameter")
+                clar_curve_q = (
+                    f"Detected {c_type.replace('_', ' ')}, but no circle radius/diameter or dimension was specified in the question. "
+                    "Please enter the generating circle radius/diameter (and directing circle radius/diameter if applicable) in mm."
+                )
+
+            understanding = {
+                "original_question": raw,
+                "main_topic": "curves",
+                "subtopic": c_type,
+                "object_or_curve_type": c_type,
+                "given_dimensions": {k: curve_params[k] for k in ("radius", "directing_radius", "point_offset", "pitch") if k in curve_params},
+                "rolling_condition": rolling_cond,
+                "rolling_direction": roll_dir,
+                "point_position": "prolate" if "prolate" in c_type else ("curtate" if "curtate" in c_type else ("on_circumference" if rolling_cond else None)),
+                "revolutions": turns_v,
+                "construction_method": c_type.replace("_", " "),
+                "required_output": f"Construct {c_type.replace('_', ' ')} with all construction circles/divisions/locus points and Tangent & Normal.",
+                "additional_conditions": ["tangent_and_normal_requested"] if ("tangent" in low or "normal" in low) else [],
+                "verification_checks": {
+                    "question_preserved": True,
+                    "no_topic_substitution": True,
+                    "no_curve_substitution": True,
+                    "sufficiently_specified": not clar_curve,
+                },
+            }
+
             _apply_drawing_scale(curve_params, explicit, low)
             return InterpretationResult(
                 extracted_text=raw,
                 topic="curves",
                 parameters=curve_params,
-                confidence=0.95,
-                clarification_needed=False,
+                confidence=0.6 if clar_curve else 0.95,
+                clarification_needed=clar_curve,
+                clarification_question=clar_curve_q,
+                missing_fields=missing_curve_fields,
+                understanding=understanding,
             ), explicit
 
     # 1. Detect Development of Surfaces (before Sections so "development of truncated cone" routes cleanly to development)

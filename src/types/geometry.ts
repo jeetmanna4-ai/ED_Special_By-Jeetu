@@ -148,7 +148,12 @@ export interface GeometrySolution {
     interpretation?: string;
     given?: string;
     required?: string;
+    method?: string;
     concept?: string;
+    intermediate_points?: string;
+    dimensions_labels?: string;
+    verification?: string;
+    common_mistake?: string;
     exam_answer?: string;
   };
   validated: boolean;
@@ -163,6 +168,7 @@ export interface InterpretationResult {
   clarification_needed: boolean;
   clarification_question?: string | null;
   missing_fields: string[];
+  understanding?: Record<string, unknown> | null;
   provider: string;
 }
 

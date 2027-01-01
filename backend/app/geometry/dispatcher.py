@@ -106,6 +106,17 @@ def _enrich_measurements(
         _append_calc_if_missing(calcs, CalculationResult(label="Scale (RF)", value=scale_str, unit=""))
 
     sol.calculations = calcs
+    expl = dict(sol.explanation or {})
+    expl.setdefault("given", f"Topic: {topic}; Title: {sol.title}")
+    expl.setdefault("required", f"Construct {sol.title} following exact BIS/N.D. Bhatt projection rules.")
+    expl.setdefault("method", sol.method or "Mathematical Descriptive Geometry Construction")
+    expl.setdefault("concept", expl.get("concept") or "Orthographic & locus geometry governed by exact coordinate equations.")
+    expl.setdefault("intermediate_points", "See numbered construction steps 1..N for auxiliary projectors, divisions, and loci.")
+    expl.setdefault("dimensions_labels", "; ".join(f"{c.label}: {c.value} {c.unit}".strip() for c in sol.calculations[:6]))
+    expl.setdefault("verification", f"Validated {len(sol.projections_2d)} 2D elements within ±{sol.bounds_mm:g} mm workspace.")
+    expl.setdefault("common_mistake", "Verify input units, projection angle convention, and locus orientation match the problem statement.")
+    expl.setdefault("exam_answer", sol.title)
+    sol.explanation = expl
     _verify_solution_consistency(sol)
     return sol
 
@@ -170,8 +181,11 @@ def dispatch_geometry_solver(topic: str, parameters: Dict[str, Any]) -> Geometry
             eccentricity=_safe_float(p.get("eccentricity"), 0.75),
             base_width=_safe_float(p.get("base_width"), 80.0) * sf,
             height=_safe_float(p.get("height"), 60.0) * sf,
+            point_x=_safe_float(p.get("point_x"), 35.0) * sf,
+            point_y=_safe_float(p.get("point_y"), 25.0) * sf,
         )
     elif t == "curves":
+        raw_po = p.get("point_offset")
         sol = solve_engineering_curve(
             curve_type=p.get("curve_type", "cycloid"),
             radius=_safe_float(p.get("radius"), 25.0) * sf,
@@ -179,6 +193,8 @@ def dispatch_geometry_solver(topic: str, parameters: Dict[str, Any]) -> Geometry
             pitch=_safe_float(p.get("pitch"), 60.0) * sf,
             turns=_safe_float(p.get("turns"), 1.0),
             sides=int(_safe_float(p.get("sides"), 4)),
+            point_offset=_safe_float(raw_po, 25.0) * sf if raw_po is not None else None,
+            rolling_direction="counterclockwise" if str(p.get("rolling_direction", "")).lower() == "counterclockwise" else "clockwise",
         )
     elif t == "points":
         sol = solve_point_projection(

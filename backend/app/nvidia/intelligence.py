@@ -317,8 +317,13 @@ def _normalize_and_validate_result(res: InterpretationResult, source_text: str) 
     if res.topic == "planes" and p.get("shape") not in ("triangle", "square", "rectangle", "circle", "pentagon", "hexagon"):
         p["shape"] = (det.parameters.get("shape") if det and det.topic == "planes" else None) or "pentagon"
     if res.topic == "conics":
-        if p.get("conic_type") not in ("ellipse", "parabola", "hyperbola"):
-            p["conic_type"] = "ellipse"
+        det_p = det.parameters if (det and det.topic == "conics") else {}
+        allowed_conics = ("ellipse", "parabola", "hyperbola", "circle")
+        if p.get("conic_type") not in allowed_conics:
+            p["conic_type"] = det_p.get("conic_type") or "ellipse"
+        # Anti-substitution: explicit 'parabola'/'hyperbola'/'ellipse' in source text cannot be swapped by LLM
+        if "conic_type" in det_explicit and det_p.get("conic_type"):
+            p["conic_type"] = det_p["conic_type"]
         m_raw = str(p.get("method", "")).strip().lower().replace("-", "_").replace(" ", "_")
         conic_method_aliases = {
             "arc_of_circle": "arcs_of_circles",
@@ -330,8 +335,12 @@ def _normalize_and_validate_result(res: InterpretationResult, source_text: str) 
             "concentric_circles": "concentric_circle",
             "rectangle": "rectangle",
             "oblong": "rectangle",
+            "trammel": "trammel",
+            "trammel_method": "trammel",
             "focus_directrix": "focus_directrix",
             "eccentricity": "focus_directrix",
+            "ordinate": "ordinate_method",
+            "ordinate_method": "ordinate_method",
             "tangent_method": "tangent_method",
             "tangent": "tangent_method",
             "tangent_construction": "tangent_method",
@@ -347,29 +356,70 @@ def _normalize_and_validate_result(res: InterpretationResult, source_text: str) 
             "arcs_of_circles",
             "tangent_method",
             "rectangular_hyperbola",
+            "trammel",
+            "ordinate_method",
         ):
-            norm_method = (det.parameters.get("method") if det and det.topic == "conics" else None) or "concentric_circle"
+            norm_method = det_p.get("method") or "concentric_circle"
+        if "method" in det_explicit and det_p.get("method"):
+            norm_method = det_p["method"]
         p["method"] = norm_method
+        for extra_k in ("focus_directrix_dist", "point_x", "point_y"):
+            if extra_k not in p and extra_k in det_p:
+                p[extra_k] = det_p[extra_k]
     if res.topic == "curves":
         allowed_curves = (
             "cycloid",
+            "prolate_cycloid",
+            "curtate_cycloid",
             "epicycloid",
+            "prolate_epicycloid",
+            "curtate_epicycloid",
             "hypocycloid",
+            "prolate_hypocycloid",
+            "curtate_hypocycloid",
             "involute_circle",
             "involute_polygon",
             "archimedean_spiral",
             "logarithmic_spiral",
+            "hyperbolic_spiral",
             "helix",
             "conical_helix",
+            "catenary",
+            "evolute",
+            "lissajous",
         )
-        if p.get("curve_type") not in allowed_curves:
-            p["curve_type"] = (det.parameters.get("curve_type") if det and det.topic == "curves" else None) or "cycloid"
         det_p = det.parameters if (det and det.topic == "curves") else {}
+        c_raw = str(p.get("curve_type", "")).strip().lower().replace("-", "_").replace(" ", "_")
+        curve_aliases = {
+            "epitrochoid": "curtate_epicycloid",
+            "hypotrochoid": "curtate_hypocycloid",
+            "trochoid": "curtate_cycloid",
+            "superior_trochoid": "prolate_cycloid",
+            "inferior_trochoid": "curtate_cycloid",
+            "equiangular_spiral": "logarithmic_spiral",
+            "cylindrical_helix": "helix",
+        }
+        norm_c = curve_aliases.get(c_raw, c_raw)
+        if norm_c not in allowed_curves:
+            norm_c = str(det_p.get("curve_type") or "cycloid")
+        # Anti-substitution guard: explicit deterministic curve identity overrides LLM swap
+        if "curve_type" in det_explicit and det_p.get("curve_type"):
+            norm_c = str(det_p["curve_type"])
+        p["curve_type"] = norm_c
         for pos_k, fallback_v in (("radius", 25.0), ("directing_radius", 75.0), ("pitch", 60.0), ("turns", 1.0)):
             if _coerce_float(p.get(pos_k), 0.0) <= 0.0:
                 p[pos_k] = _coerce_float(det_p.get(pos_k), fallback_v)
+        if "point_offset" not in p or _coerce_float(p.get("point_offset"), 0.0) <= 0.0:
+            p["point_offset"] = _coerce_float(det_p.get("point_offset"), _coerce_float(p.get("radius"), 25.0))
+        if "rolling_direction" not in p or p.get("rolling_direction") not in ("clockwise", "counterclockwise"):
+            p["rolling_direction"] = str(det_p.get("rolling_direction") or "clockwise")
         if _coerce_float(p.get("sides"), 0.0) < 3.0:
             p["sides"] = int(_coerce_float(det_p.get("sides"), 4.0))
+
+    if det is not None and getattr(det, "understanding", None):
+        res.understanding = dict(det.understanding)
+        res.understanding["resolved_topic"] = res.topic
+        res.understanding["resolved_parameters"] = dict(p)
 
     if res.topic == "points":
         p["hp_pos"] = _normalize_hp_pos(p.get("hp_pos"), "above")
@@ -605,8 +655,8 @@ class NvidiaEngineeringIntelligence:
             "Use these exact parameter keys by topic: "
             "intro={construction_type, length, sides}; "
             "scales={scale_type(plain|diagonal|vernier|comparative|scale_of_chords), rf_numerator, rf_denominator, rf_derivation, max_length_value, max_unit, target_reading}; "
-            "conics={conic_type(ellipse|parabola|hyperbola), method(concentric_circle|rectangle|focus_directrix|arcs_of_circles|tangent_method|rectangular_hyperbola), major_axis, minor_axis, base_width, height, eccentricity}; "
-            "curves={curve_type, radius, directing_radius, pitch, turns, sides}; "
+            "conics={conic_type(ellipse|parabola|hyperbola), method(concentric_circle|rectangle|focus_directrix|arcs_of_circles|trammel|ordinate_method|tangent_method|rectangular_hyperbola), major_axis, minor_axis, base_width, height, eccentricity, focus_directrix_dist, point_x, point_y}; "
+            "curves={curve_type(cycloid|prolate_cycloid|curtate_cycloid|epicycloid|prolate_epicycloid|curtate_epicycloid|hypocycloid|prolate_hypocycloid|curtate_hypocycloid|involute_circle|involute_polygon|archimedean_spiral|logarithmic_spiral|hyperbolic_spiral|helix|conical_helix|catenary|evolute|lissajous), radius, directing_radius, point_offset, rolling_direction, pitch, turns, sides}; "
             "points={label, hp_dist, hp_pos(above|below|on), vp_dist, vp_pos(in_front|behind|on), convention}; "
             "lines={label_start, label_end, solve_mode(true_angles|apparent_angles), true_length, theta_deg, phi_deg, alpha_deg, beta_deg, start_hp_dist, start_hp_pos(above|below|on), start_vp_dist, start_vp_pos(in_front|behind|on), vt_dist, vt_pos(above|below|on), ht_dist, ht_pos(in_front|behind|on), quadrant(1|2|3|4), convention}; "
             "planes={shape, size, width, theta_hp_deg, phi_vp_deg, convention}; "
@@ -701,16 +751,19 @@ class NvidiaEngineeringIntelligence:
                 "- Include a clean, compact ASCII schematic diagram inside a fenced block when visualizing HP/VP/XY layout or projection planes helps.\n"
                 "- Provide concrete practical examples when they clarify a concept.\n\n"
                 "Structure:\n"
-                "- For full engineering drawing or construction questions, organize cleanly with these exact section headings (always completing ALL seven headings concisely without truncating):\n"
+                "- For full engineering drawing or construction questions, organize cleanly with these exact A-J section headings concisely without truncating:\n"
                 "  A. Given Data\n"
-                "  B. Interpretation\n"
-                "  C. Construction Method\n"
-                "  D. Geometrical Calculations\n"
+                "  B. Interpretation & Required Drawing\n"
+                "  C. Selected Construction Method\n"
+                "  D. Geometrical Calculations & Principle\n"
                 "  E. Construction Steps\n"
-                "  F. Final Result\n"
-                "  G. Verification\n"
+                "  F. Intermediate Points & Auxiliary Lines\n"
+                "  G. Final Result\n"
+                "  H. Dimensions & Labels\n"
+                "  I. Verification\n"
+                "  J. Common Mistakes\n"
                 "- Cite only verified source PDF chapters/pages provided in the Retrieved Knowledge Context below (never fabricate citations).\n"
-                "- Keep each step crisp and readable (~1–2 sentences per step) so every response finishes F. Final Result and G. Verification completely.\n"
+                "- Keep each step crisp and readable (~1-2 sentences per step) so every response finishes all A-J sections completely.\n"
                 "- For focused conceptual or single-step questions (e.g., comparing First-Angle vs Third-Angle, or asking why a specific step is drawn), "
                 "adapt naturally using clear logical headings and numbered steps without forcing unnecessary boilerplate."
             )
@@ -902,33 +955,45 @@ class NvidiaEngineeringIntelligence:
             or "Orthographic and descriptive geometry project true 3D spatial relationships onto 2D reference planes using perpendicular projectors and auxiliary rotations."
         )
         result_txt = expl.get("exam_answer") or f"Completed {title} in {convention.replace('_', ' ')} projection."
+        interm_txt = (
+            expl.get("intermediate_points")
+            or "Construction arcs, 12 equal angular/linear divisions, projector lines across XY/datum, and instantaneous contact normals (2H pencil)."
+        )
+        dims_txt = (
+            expl.get("dimensions_labels")
+            or ("; ".join(f"{c['label']} = {c['value']} {c.get('unit', '')}".strip() for c in calcs[:6]) if calcs else "Standard BIS unidirectional dimensions in mm and degrees.")
+        )
+        common_err_txt = expl.get("common_mistake") or "Ensure true lengths, projection angles, and rolling/tangency conditions are never substituted or swapped."
 
-        method_name = summary.get("method") or "Standard Descriptive Geometry & Orthographic Projection"
+        method_name = expl.get("method") or summary.get("method") or "Standard Descriptive Geometry & Orthographic Projection"
         citations = KNOWLEDGE_RETRIEVER.get_source_citations(topic)
         citation_str = f" Sources consulted: {'; '.join(citations[:2])}." if citations else ""
-        verif_txt = (
+        verif_txt = expl.get("verification") or (
             f"All derived lengths, view angles, and projector alignments in {title} were cross-checked directly against the geometric equations above.{citation_str}"
         )
-        if expl.get("common_mistake"):
-            verif_txt += f" Common pitfall verified avoided: {expl.get('common_mistake')}"
+        if citation_str and citation_str.strip() not in verif_txt:
+            verif_txt = f"{verif_txt} {citation_str}".strip()
 
         sections = [
             f"A. Given Data:\n{given_txt}\nTools: {', '.join(instruments)}.",
-            f"B. Interpretation:\n{req_txt}\n{concept_txt}",
+            f"B. Interpretation & Required Drawing:\n{req_txt}\n{concept_txt}",
             (
-                f"C. Construction Method:\n{method_name}.{citation_str}\n"
+                f"C. Selected Construction Method:\n{method_name}.{citation_str}\n"
                 "Apply the standard BIS line-weight hierarchy: thin 2H pencil for XY, projectors, locus lines, and arcs; dash-dot for axes; "
                 "uniform short dashes for hidden edges; and bold HB pencil for final visible outlines."
             ),
         ]
         if calc_lines:
-            sections.append(f"D. Geometrical Calculations:\n{calc_lines}")
+            sections.append(f"D. Geometrical Calculations & Principle:\n{concept_txt}\n{calc_lines}")
         else:
-            sections.append("D. Geometrical Calculations:\nDirect true-size construction from specified dimensions (1:1 scale).")
+            sections.append(f"D. Geometrical Calculations & Principle:\n{concept_txt}\nDirect true-size construction from specified dimensions (1:1 scale).")
         sections.extend([
-            f"E. Construction Steps:\n{step_lines or 'Follow the numbered timeline steps in order from XY setup to final dimensioning.'}",
-            f"F. Final Result:\n{result_txt}",
-            f"G. Verification:\n{verif_txt}",
+            f"E. Construction Steps:\n{step_lines or 'Follow the numbered timeline steps in order from setup to final dimensioning.'}",
+            f"F. Intermediate Points & Auxiliary Lines:\n{interm_txt}",
+            f"G. Final Result:\n{result_txt}",
+            f"H. Dimensions & Labels:\n{dims_txt}",
+            f"I. Verification:\n{verif_txt}",
+            f"J. Common Mistakes:\n{common_err_txt}",
         ])
 
         if "simple" in low or "simply" in low or "beginner" in low:

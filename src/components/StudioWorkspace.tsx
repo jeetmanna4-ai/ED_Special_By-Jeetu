@@ -81,14 +81,19 @@ const TOPIC_DEFAULTS: Record<EDTopic, Record<string, unknown>> = {
     method: "concentric_circle",
     major_axis: 100,
     minor_axis: 60,
+    focus_directrix_dist: 50,
     base_width: 80,
     height: 60,
     eccentricity: 1.5,
+    point_x: 35,
+    point_y: 25,
   },
   curves: {
     curve_type: "cycloid",
     radius: 25,
     directing_radius: 75,
+    point_offset: 25,
+    rolling_direction: "clockwise",
     pitch: 60,
     turns: 1,
   },
@@ -363,6 +368,8 @@ export function StudioWorkspace({
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState<number>(1);
   const [stepByStep, setStepByStep] = useState<boolean>(false);
+  const [paramHistory, setParamHistory] = useState<Record<string, unknown>[]>([]);
+  const [paramFuture, setParamFuture] = useState<Record<string, unknown>[]>([]);
 
   const viewportRef = useRef<Viewport3DHandle | null>(null);
   const svg2DRef = useRef<SVGSVGElement | null>(null);
@@ -791,7 +798,27 @@ export function StudioWorkspace({
   const updateParam = (key: string, val: unknown) => {
     savedToLibraryRef.current = false;
     questionEditedRef.current = false;
+    setParamHistory((h) => [...h.slice(-19), params]);
+    setParamFuture([]);
     setParams((prev) => ({ ...prev, [key]: val }));
+  };
+
+  const handleUndoParams = () => {
+    if (paramHistory.length === 0) return;
+    const previous = paramHistory[paramHistory.length - 1];
+    setParamHistory((h) => h.slice(0, -1));
+    setParamFuture((f) => [params, ...f.slice(0, 19)]);
+    setParams(previous);
+    void runSolve(topic, previous, undefined, originalQuestion);
+  };
+
+  const handleRedoParams = () => {
+    if (paramFuture.length === 0) return;
+    const next = paramFuture[0];
+    setParamFuture((f) => f.slice(1));
+    setParamHistory((h) => [...h.slice(-19), params]);
+    setParams(next);
+    void runSolve(topic, next, undefined, originalQuestion);
   };
 
   const handleBack = () => {
@@ -1278,10 +1305,32 @@ export function StudioWorkspace({
 
           {/* Module & Parameter Controls */}
           <div className="p-3.5 border-b border-[#E2E8F0] space-y-3">
-            <div>
-              <label className="text-[11px] font-mono uppercase tracking-wider text-[#475569] block mb-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <label className="text-[11px] font-mono uppercase tracking-wider text-[#475569]">
                 Drafting Module
               </label>
+              <div className="flex items-center gap-1 text-[10px] font-mono">
+                <button
+                  type="button"
+                  onClick={handleUndoParams}
+                  disabled={paramHistory.length === 0}
+                  className="px-1.5 py-0.5 rounded bg-white border border-[#E2E8F0] text-[#334155] hover:bg-[#EFF6FF] disabled:opacity-40"
+                  title="Undo Parameter Change"
+                >
+                  Undo
+                </button>
+                <button
+                  type="button"
+                  onClick={handleRedoParams}
+                  disabled={paramFuture.length === 0}
+                  className="px-1.5 py-0.5 rounded bg-white border border-[#E2E8F0] text-[#334155] hover:bg-[#EFF6FF] disabled:opacity-40"
+                  title="Redo Parameter Change"
+                >
+                  Redo
+                </button>
+              </div>
+            </div>
+            <div>
               <select
                 value={topic}
                 onChange={(e) => handleTopicChange(e.target.value as EDTopic)}
@@ -1352,8 +1401,8 @@ export function StudioWorkspace({
                     options={["ellipse", "parabola", "hyperbola"]}
                     onChange={(v) => {
                       const validByConic: Record<string, string[]> = {
-                        ellipse: ["concentric_circle", "rectangle", "focus_directrix", "arcs_of_circles", "tangent_method"],
-                        parabola: ["rectangle", "tangent_method", "focus_directrix"],
+                        ellipse: ["concentric_circle", "rectangle", "focus_directrix", "arcs_of_circles", "trammel", "tangent_method"],
+                        parabola: ["rectangle", "tangent_method", "focus_directrix", "ordinate_method"],
                         hyperbola: ["focus_directrix", "rectangular_hyperbola", "tangent_method"],
                       };
                       const allowed = validByConic[v] || validByConic.ellipse;
@@ -1372,10 +1421,10 @@ export function StudioWorkspace({
                     value={String(params.method ?? "concentric_circle")}
                     options={
                       String(params.conic_type ?? "ellipse") === "parabola"
-                        ? ["rectangle", "tangent_method", "focus_directrix"]
+                        ? ["rectangle", "tangent_method", "focus_directrix", "ordinate_method"]
                         : String(params.conic_type ?? "ellipse") === "hyperbola"
                         ? ["focus_directrix", "rectangular_hyperbola", "tangent_method"]
-                        : ["concentric_circle", "rectangle", "focus_directrix", "arcs_of_circles", "tangent_method"]
+                        : ["concentric_circle", "rectangle", "focus_directrix", "arcs_of_circles", "trammel", "tangent_method"]
                     }
                     onChange={(v) => updateParam("method", v)}
                   />
@@ -1383,6 +1432,19 @@ export function StudioWorkspace({
                     <>
                       <ParamNumber label="Major Axis (mm)" value={Number(params.major_axis ?? 100)} onChange={(v) => updateParam("major_axis", v)} />
                       <ParamNumber label="Minor Axis (mm)" value={Number(params.minor_axis ?? 60)} onChange={(v) => updateParam("minor_axis", v)} />
+                      {String(params.method ?? "") === "focus_directrix" && (
+                        <ParamNumber label="Focus-Dir (mm)" value={Number(params.focus_directrix_dist ?? 50)} onChange={(v) => updateParam("focus_directrix_dist", v)} />
+                      )}
+                    </>
+                  ) : String(params.method ?? "") === "rectangular_hyperbola" ? (
+                    <>
+                      <ParamNumber label="Point X (mm)" value={Number(params.point_x ?? 35)} onChange={(v) => updateParam("point_x", v)} />
+                      <ParamNumber label="Point Y (mm)" value={Number(params.point_y ?? 25)} onChange={(v) => updateParam("point_y", v)} />
+                    </>
+                  ) : String(params.method ?? "") === "focus_directrix" ? (
+                    <>
+                      <ParamNumber label="Focus-Dir (mm)" value={Number(params.focus_directrix_dist ?? 50)} onChange={(v) => updateParam("focus_directrix_dist", v)} />
+                      <ParamNumber label="Eccentricity" value={Number(params.eccentricity ?? 1.5)} onChange={(v) => updateParam("eccentricity", v)} />
                     </>
                   ) : (
                     <>
@@ -1396,11 +1458,46 @@ export function StudioWorkspace({
 
               {topic === "curves" && (
                 <>
-                  <ParamSelect label="Curve Type" value={String(params.curve_type ?? "cycloid")} options={["cycloid", "epicycloid", "hypocycloid", "involute_circle", "involute_polygon", "archimedean_spiral", "logarithmic_spiral", "helix", "conical_helix"]} onChange={(v) => updateParam("curve_type", v)} />
-                  <ParamNumber label="Radius (mm)" value={Number(params.radius ?? 25)} onChange={(v) => updateParam("radius", v)} />
-                  <ParamNumber label="Directing R (mm)" value={Number(params.directing_radius ?? 75)} onChange={(v) => updateParam("directing_radius", v)} />
-                  <ParamNumber label="Pitch (mm)" value={Number(params.pitch ?? 60)} onChange={(v) => updateParam("pitch", v)} />
-                  <ParamNumber label="Turns" value={Number(params.turns ?? 1)} onChange={(v) => updateParam("turns", v)} />
+                  <ParamSelect
+                    label="Curve Type"
+                    value={String(params.curve_type ?? "cycloid")}
+                    options={[
+                      "cycloid",
+                      "prolate_cycloid",
+                      "curtate_cycloid",
+                      "epicycloid",
+                      "prolate_epicycloid",
+                      "curtate_epicycloid",
+                      "hypocycloid",
+                      "prolate_hypocycloid",
+                      "curtate_hypocycloid",
+                      "involute_circle",
+                      "involute_polygon",
+                      "archimedean_spiral",
+                      "logarithmic_spiral",
+                      "hyperbolic_spiral",
+                      "helix",
+                      "conical_helix",
+                      "catenary",
+                      "evolute",
+                      "lissajous",
+                    ]}
+                    onChange={(v) => updateParam("curve_type", v)}
+                  />
+                  <ParamNumber label="Radius / Side (mm)" value={Number(params.radius ?? 25)} onChange={(v) => updateParam("radius", v)} />
+                  {String(params.curve_type ?? "").includes("epicycloid") || String(params.curve_type ?? "").includes("hypocycloid") ? (
+                    <ParamNumber label="Directing R (mm)" value={Number(params.directing_radius ?? 75)} onChange={(v) => updateParam("directing_radius", v)} />
+                  ) : null}
+                  {(String(params.curve_type ?? "").includes("prolate") || String(params.curve_type ?? "").includes("curtate")) && (
+                    <ParamNumber label="Point Offset (mm)" value={Number(params.point_offset ?? 35)} onChange={(v) => updateParam("point_offset", v)} />
+                  )}
+                  {String(params.curve_type ?? "").includes("cycloid") && (
+                    <ParamSelect label="Roll Direction" value={String(params.rolling_direction ?? "clockwise")} options={["clockwise", "counterclockwise"]} onChange={(v) => updateParam("rolling_direction", v)} />
+                  )}
+                  {(String(params.curve_type ?? "") === "helix" || String(params.curve_type ?? "") === "conical_helix") && (
+                    <ParamNumber label="Pitch / H (mm)" value={Number(params.pitch ?? 60)} onChange={(v) => updateParam("pitch", v)} />
+                  )}
+                  <ParamNumber label="Turns / Revs" value={Number(params.turns ?? 1)} onChange={(v) => updateParam("turns", v)} />
                   {String(params.curve_type ?? "") === "involute_polygon" && (
                     <ParamNumber label="Polygon Sides" value={Number(params.sides ?? 4)} onChange={(v) => updateParam("sides", v)} />
                   )}
@@ -1625,9 +1722,13 @@ export function StudioWorkspace({
                 </button>
               </div>
               {examMode ? (
-                <div className="p-3 rounded-md bg-white border border-[#E2E8F0] text-[#0F172A] leading-relaxed">
-                  <div className="font-semibold text-[#2563EB] mb-1">Summary Procedure</div>
-                  {solution.explanation.exam_answer}
+                <div className="p-3 rounded-md bg-white border border-[#E2E8F0] text-[#0F172A] leading-relaxed space-y-1.5">
+                  <div className="font-semibold text-[#2563EB]">A–J Summary &amp; Verification</div>
+                  <div><strong>Result:</strong> {solution.explanation.exam_answer}</div>
+                  {solution.explanation.method && <div><strong>Method:</strong> {solution.explanation.method}</div>}
+                  {solution.explanation.intermediate_points && <div><strong>Construction Geometry:</strong> {solution.explanation.intermediate_points}</div>}
+                  {solution.explanation.verification && <div><strong>Verification:</strong> {solution.explanation.verification}</div>}
+                  {solution.explanation.common_mistake && <div><strong>Avoid Mistake:</strong> {solution.explanation.common_mistake}</div>}
                 </div>
               ) : (
                 <div className="space-y-2 text-[#334155] leading-relaxed">

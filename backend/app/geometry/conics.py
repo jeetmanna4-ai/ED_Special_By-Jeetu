@@ -28,6 +28,8 @@ def solve_conic_section(
         "rectangle",
         "focus_directrix",
         "arcs_of_circles",
+        "trammel",
+        "ordinate_method",
         "tangent_method",
         "rectangular_hyperbola",
     ] = "concentric_circle",
@@ -37,6 +39,8 @@ def solve_conic_section(
     eccentricity: float = 0.75,
     base_width: float = 80.0,
     height: float = 60.0,
+    point_x: float = 35.0,
+    point_y: float = 25.0,
 ) -> GeometrySolution:
     instruments = ["Drawing Board & T-Square", "Compass", "French Curve", "Scale (mm)", "2H & HB Pencils"]
     points: List[GeometryPoint] = []
@@ -129,6 +133,24 @@ def solve_conic_section(
                         projections_2d.append(Projection2DElement(kind="line", view="front", data={"start": D_pt, "end": [ix, iy], "style": "construction", "color": "#64748b"}, step=6))
                         if sx < 0 and sy > 0:
                             projections_2d.append(Projection2DElement(kind="point", view="front", data={"pos": [ix, iy], "label": f"P{k}", "color": "#34d399"}, step=7))
+        elif method == "trammel":
+            # Ellipse Trammel Method: Rigid trammel bar P-M-N of lengths PM = a and PN = b sliding on CD & AB
+            t_sample = math.radians(38.0)
+            px_s, py_s = round(a * math.cos(t_sample), 3), round(b * math.sin(t_sample), 3)
+            mx_bar = round((a - b) * math.cos(t_sample), 3)
+            my_bar = 0.0
+            nx_bar = 0.0
+            ny_bar = round(-(a - b) * math.sin(t_sample), 3)
+            projections_2d.extend([
+                Projection2DElement(kind="line", view="front", data={"start": [nx_bar, ny_bar], "end": [px_s, py_s], "style": "solid", "color": "#d97706"}, step=5),
+                Projection2DElement(kind="point", view="front", data={"pos": [nx_bar, ny_bar], "label": "N", "color": "#f59e0b"}, step=5),
+                Projection2DElement(kind="point", view="front", data={"pos": [mx_bar, my_bar], "label": "M", "color": "#f59e0b"}, step=5),
+                Projection2DElement(kind="point", view="front", data={"pos": [px_s, py_s], "label": "P", "color": "#34d399"}, step=5),
+            ])
+            for k in range(1, 12):
+                ang_k = k * (math.pi / 6.0)
+                pk = [round(a * math.cos(ang_k), 3), round(b * math.sin(ang_k), 3)]
+                projections_2d.append(Projection2DElement(kind="point", view="front", data={"pos": pk, "label": f"P{k}", "color": "#34d399"}, step=6))
         elif method == "arcs_of_circles":
             # Authentic Arcs of Circles Method:
             # 1) Locate foci F1, F2 by striking CF1 = CF2 = OA (= a) from minor axis vertex C
@@ -310,6 +332,18 @@ def solve_conic_section(
                 ConstructionStep(step=8, title="Draw Smooth Ellipse Tangential to All Lines", description="Sketch the bold HB curve tangent to PQ, QR, RS, SP and every construction tangent line."),
                 ConstructionStep(step=9, title="Construct Normal & Tangent at 45° and Dimension Axes", description="Bisect external/internal angle F1-P-F2 to verify Tangent & Normal at 45° and add axis dimensions."),
             ]
+        elif method == "trammel":
+            steps = [
+                ConstructionStep(step=1, title=f"Draw Major Axis AB = {major_axis:.1f} mm", description="Draw horizontal major axis AB."),
+                ConstructionStep(step=2, title="Bisect AB to Find Centre O", description="Locate midpoint O of AB."),
+                ConstructionStep(step=3, title=f"Draw Minor Axis CD = {minor_axis:.1f} mm", description="Draw perpendicular minor axis CD through O."),
+                ConstructionStep(step=4, title="Prepare Trammel Strip (PN = a, PM = b)", description=f"On a straight strip edge mark P, M, N such that PM = b = {b:.1f} mm and PN = a = {a:.1f} mm."),
+                ConstructionStep(step=5, title="Slide M on Major Axis & N on Minor Axis", description="Slide trammel keeping M strictly on AB and N on CD to plot tracing point P in all quadrants."),
+                ConstructionStep(step=6, title="Plot Points P1..P11 Around Axes", description="Record trammel tracing points across all four quadrants."),
+                ConstructionStep(step=7, title="Verify Symmetry Across Axes", description="Check semi-major and semi-minor vertex intersections."),
+                ConstructionStep(step=8, title="Join Smooth Ellipse Curve", description="Draw a smooth HB ellipse through all plotted points with a French curve."),
+                ConstructionStep(step=9, title="Draw Tangent, Normal & Dimensions", description="Construct Tangent & Normal at 45° and label Major and Minor Axes."),
+            ]
         elif method == "focus_directrix":
             steps = [
                 ConstructionStep(step=1, title=f"Draw Major Axis AB = {major_axis:.1f} mm", description="Draw horizontal major axis AB."),
@@ -439,22 +473,74 @@ def solve_conic_section(
                 Projection2DElement(kind="dimension", view="front", data={"start": [-hw, y_base], "end": [hw, y_base], "label": f"{base_width:.0f}", "offset": -12}, step=1),
             ])
             if method == "focus_directrix":
-                projections_2d.append(Projection2DElement(kind="line", view="front", data={"start": [-hw - 10, dir_y], "end": [hw + 10, dir_y], "style": "solid", "color": "#f43f5e"}, step=3))
-                projections_2d.append(Projection2DElement(kind="point", view="front", data={"pos": focus, "label": "F", "color": "#f472b6"}, step=3))
-                for k in range(1, 7):
-                    yk = y_vert - k * (height / 6.5)
-                    xk = math.sqrt(max(0.0, 4.0 * p_foc * (y_vert - yk)))
-                    projections_2d.append(Projection2DElement(kind="line", view="front", data={"start": [-xk - 4, yk], "end": [xk + 4, yk], "style": "projector", "color": "#64748b"}, step=3))
-                    projections_2d.append(Projection2DElement(kind="point", view="front", data={"pos": [round(xk, 3), round(yk, 3)], "label": f"P{k}", "color": "#34d399"}, step=4))
-                    projections_2d.append(Projection2DElement(kind="point", view="front", data={"pos": [round(-xk, 3), round(yk, 3)], "label": f"P{k}'", "color": "#34d399"}, step=4))
-                steps = [
-                    ConstructionStep(step=1, title=f"Draw Axis OV & Base AB = {base_width:.0f} mm", description="Draw horizontal base AB and perpendicular axis OV."),
-                    ConstructionStep(step=2, title="Locate Vertex V & Focus F", description=f"Locate vertex V at height {height:.0f} mm and focus F below V at focal distance VF = {p_foc:.2f} mm."),
-                    ConstructionStep(step=3, title="Draw Directrix & Horizontal Ordinates", description=f"Draw directrix DD' above V at distance VF = {p_foc:.2f} mm and cut ordinates with compass arcs of radius = distance to directrix centered at F."),
-                    ConstructionStep(step=4, title="Plot Points P1..P6 & Join Parabola", description="Mark symmetric intersection points P1..P6 and join cleanly with a French curve."),
+                # Authentic Focus-Directrix Parabola centered cleanly on sheet from true focus_directrix_dist (DF)
+                # Directrix DD' at x = -d_fd/2 -> Vertex V at x = 0? Wait: put origin centered on curve span!
+                d_fd = max(10.0, float(focus_directrix_dist))
+                p_foc = d_fd / 2.0  # VD = VF = DF / 2 (e = 1.0)
+                span_x = max(height, d_fd * 1.45)
+                dir_x = -span_x * 0.45
+                v_x = dir_x + p_foc
+                f_x = dir_x + d_fd
+                pts_fd_top, pts_fd_bot = [], []
+                max_y_fd = math.sqrt(2.0 * d_fd * (dir_x + span_x - v_x))
+                for i in range(segs + 1):
+                    xk = v_x + (span_x - p_foc) * (i / segs)
+                    yk = math.sqrt(max(0.0, 2.0 * d_fd * (xk - v_x)))
+                    pts_fd_top.append([round(xk, 3), round(yk, 3)])
+                    pts_fd_bot.append([round(xk, 3), round(-yk, 3)])
+                # Replace default curve_pts with exact horizontally symmetric Focus-Directrix parabola!
+                curve_pts = list(reversed(pts_fd_bot)) + pts_fd_top[1:]
+                # Rebuild 3D base reference points
+                points = [
+                    GeometryPoint(id="par_D", label="D", position=[round(dir_x, 3), 0.0, 0.0], color="#f43f5e", radius=1.5, step=1, role="auxiliary"),
+                    GeometryPoint(id="par_V", label="V", position=[round(v_x, 3), 0.0, 0.0], color="#fbbf24", radius=1.6, step=2, role="object"),
+                    GeometryPoint(id="par_F", label="F", position=[round(f_x, 3), 0.0, 0.0], color="#f472b6", radius=1.6, step=2, role="auxiliary"),
                 ]
+                projections_2d = [
+                    Projection2DElement(kind="line", view="front", data={"start": [round(dir_x, 3), round(-max_y_fd - 12, 3)], "end": [round(dir_x, 3), round(max_y_fd + 12, 3)], "style": "solid", "color": "#f43f5e"}, step=1),
+                    Projection2DElement(kind="line", view="front", data={"start": [round(dir_x - 10, 3), 0.0], "end": [round(dir_x + span_x + 12, 3), 0.0], "style": "dash_dot", "color": "#94a3b8"}, step=1),
+                    Projection2DElement(kind="point", view="front", data={"pos": [round(dir_x, 3), 0.0], "label": "D", "color": "#f43f5e"}, step=1),
+                    Projection2DElement(kind="point", view="front", data={"pos": [round(v_x, 3), 0.0], "label": "V", "color": "#fbbf24"}, step=2),
+                    Projection2DElement(kind="point", view="front", data={"pos": [round(f_x, 3), 0.0], "label": "F", "color": "#f472b6"}, step=2),
+                    Projection2DElement(kind="dimension", view="front", data={"start": [round(dir_x, 3), 0.0], "end": [round(f_x, 3), 0.0], "label": f"DF = {d_fd:.1f} mm", "offset": -(max_y_fd * 0.45)}, step=2),
+                ]
+                # Ordinates and compass arcs from F of radius (x_k - dir_x)
+                for k in range(1, 7):
+                    xk = v_x + (span_x - p_foc) * (k / 6.0)
+                    yk = math.sqrt(max(0.0, 2.0 * d_fd * (xk - v_x)))
+                    projections_2d.append(Projection2DElement(kind="line", view="front", data={"start": [round(xk, 3), round(-yk - 6, 3)], "end": [round(xk, 3), round(yk + 6, 3)], "style": "projector", "color": "#64748b"}, step=3))
+                    projections_2d.append(Projection2DElement(kind="point", view="front", data={"pos": [round(xk, 3), round(yk, 3)], "label": f"P{k}", "color": "#34d399"}, step=3))
+                    projections_2d.append(Projection2DElement(kind="point", view="front", data={"pos": [round(xk, 3), round(-yk, 3)], "label": f"P{k}'", "color": "#34d399"}, step=3))
+                # Tangent & Normal at P3: slope dy/dx = d_fd / y_k
+                x_m = v_x + (span_x - p_foc) * 0.5
+                y_m = math.sqrt(max(1e-3, 2.0 * d_fd * (x_m - v_x)))
+                # Normal vector (y_m, -d_fd) or point F perpendicular method -> subnormal = d_fd
+                t_dx, t_dy = y_m, d_fd
+                t_len = math.hypot(t_dx, t_dy) or 1.0
+                utx, uty = (t_dx / t_len) * 26.0, (t_dy / t_len) * 26.0
+                unx, uny = (-t_dy / t_len) * 24.0, (t_dx / t_len) * 24.0
+                projections_2d.extend([
+                    Projection2DElement(kind="line", view="front", data={"start": [round(x_m - utx, 3), round(y_m - uty, 3)], "end": [round(x_m + utx, 3), round(y_m + uty, 3)], "style": "solid", "color": "#d97706"}, step=4),
+                    Projection2DElement(kind="line", view="front", data={"start": [round(x_m - unx, 3), round(y_m - uny, 3)], "end": [round(x_m + unx, 3), round(y_m + uny, 3)], "style": "dash_dot", "color": "#7c3aed"}, step=4),
+                ])
+                steps = [
+                    ConstructionStep(step=1, title=f"Draw Directrix DD' & Axis Through D", description=f"Draw vertical directrix DD' and horizontal principal axis perpendicular to DD' at D."),
+                    ConstructionStep(step=2, title=f"Mark Focus F ({d_fd:.1f} mm) & Vertex V Midpoint", description=f"Locate F at DF = {d_fd:.1f} mm from directrix; bisect DF at Vertex V so VF = VD = {p_foc:.2f} mm (e = 1.0)."),
+                    ConstructionStep(step=3, title="Draw Vertical Ordinates & Strike Arcs From F", description="Mark ordinates at x_k > V; with F as center and radius = x_k - dir_x, cut ordinate above and below axis at P1..P6."),
+                    ConstructionStep(step=4, title="Plot Smooth Parabola, Tangent & Normal", description="Join all intersection points with a smooth French curve and erect PF perpendicular at F to obtain Tangent & Normal."),
+                ]
+                for i in range(len(curve_pts) - 1):
+                    projections_2d.append(Projection2DElement(kind="line", view="front", data={"start": curve_pts[i], "end": curve_pts[i + 1], "style": "solid", "color": "#38bdf8"}, step=4))
+                    lines.append(GeometryLine(id=f"par_{i}", start=[curve_pts[i][0], 0.0, curve_pts[i][1]], end=[curve_pts[i+1][0], 0.0, curve_pts[i+1][1]], color="#38bdf8", thickness=2.4, step=4))
+                calculations = [
+                    CalculationResult(label="Focus-Directrix Distance (DF)", value=f"{d_fd:.2f}", unit="mm"),
+                    CalculationResult(label="Vertex Focal Distance (VF = DF/2)", value=f"{p_foc:.2f}", unit="mm"),
+                    CalculationResult(label="Eccentricity (e = VF/VD)", value="1.0000", unit=""),
+                ]
+                title = f"Parabola (Focus-Directrix, DF = {d_fd:g} mm)"
+                bounds = max(135.0, span_x * 1.15, max_y_fd * 1.5)
             else:
-                # Rectangle method (PDF Q7): 4 divisions on AO/OB and AD/BC, rays from V
+                # Rectangle / Ordinate method: divisions on base and side
                 divs = 4
                 for sx in (-1.0, 1.0):
                     for k in range(1, divs):
@@ -464,61 +550,67 @@ def solve_conic_section(
                         px_curve = round(x_base, 3)
                         py_curve = round(height * (1.0 - t * t) - height / 2.0, 3)
                         projections_2d.append(Projection2DElement(kind="line", view="front", data={"start": [x_base, y_base], "end": [x_base, y_vert], "style": "projector", "color": "#64748b"}, step=2))
-                        projections_2d.append(Projection2DElement(kind="line", view="front", data={"start": [0.0, y_vert], "end": [sx * hw, y_side], "style": "construction", "color": "#64748b"}, step=3))
+                        if method != "ordinate_method":
+                            projections_2d.append(Projection2DElement(kind="line", view="front", data={"start": [0.0, y_vert], "end": [sx * hw, y_side], "style": "construction", "color": "#64748b"}, step=3))
+                        else:
+                            projections_2d.append(Projection2DElement(kind="line", view="front", data={"start": [px_curve, y_vert], "end": [px_curve, py_curve], "style": "construction", "color": "#0d9488"}, step=3))
                         projections_2d.append(Projection2DElement(kind="point", view="front", data={"pos": [px_curve, py_curve], "label": f"P{k}" if sx < 0 else f"P{k}'", "color": "#34d399"}, step=4))
                 steps = [
                     ConstructionStep(step=1, title=f"Draw Base AB = {base_width:.0f} mm & Height OV = {height:.0f} mm", description="Construct the enclosing rectangle ABCD and central axis OV."),
                     ConstructionStep(step=2, title="Locate Vertex V & Subdivide AO, AD", description="Mark vertex V at top center and divide half-base AO and side AD into 4 equal parts (1, 2, 3)."),
-                    ConstructionStep(step=3, title="Draw Rays from V & Vertical Projectors", description="Draw rays from V to divisions 1, 2, 3 on AD/BC intersecting vertical projectors from AO/OB."),
+                    ConstructionStep(step=3, title="Plot Ordinates / Rays from V", description="Drop quadratic ordinates y_k = h*(k/N)^2 from top tangent at V" if method == "ordinate_method" else "Draw rays from V to divisions 1, 2, 3 on AD/BC intersecting vertical projectors from AO/OB."),
                     ConstructionStep(step=4, title="Plot Points P1..P3 & Draw Parabola", description="Mark intersection points P1..P3 and join smoothly to form the parabola."),
                 ]
-            for i in range(len(curve_pts) - 1):
-                projections_2d.append(Projection2DElement(kind="line", view="front", data={"start": curve_pts[i], "end": curve_pts[i + 1], "style": "solid", "color": "#38bdf8"}, step=4))
-                lines.append(GeometryLine(id=f"par_{i}", start=[curve_pts[i][0], 0.0, curve_pts[i][1]], end=[curve_pts[i+1][0], 0.0, curve_pts[i+1][1]], color="#38bdf8", thickness=2.4, step=4))
-            calculations = [
-                CalculationResult(label="Base Width", value=f"{base_width:.2f}", unit="mm"),
-                CalculationResult(label="Height", value=f"{height:.2f}", unit="mm"),
-                CalculationResult(label="Eccentricity (e)", value="1.0000", unit=""),
-                CalculationResult(label="Focal Distance (VF)", value=f"{p_foc:.2f}", unit="mm"),
-            ]
-            title = f"Parabola ({method.replace('_', ' ').title()} Method)"
-            bounds = max(125.0, base_width * 0.95, height * 1.15)
+                for i in range(len(curve_pts) - 1):
+                    projections_2d.append(Projection2DElement(kind="line", view="front", data={"start": curve_pts[i], "end": curve_pts[i + 1], "style": "solid", "color": "#38bdf8"}, step=4))
+                    lines.append(GeometryLine(id=f"par_{i}", start=[curve_pts[i][0], 0.0, curve_pts[i][1]], end=[curve_pts[i+1][0], 0.0, curve_pts[i+1][1]], color="#38bdf8", thickness=2.4, step=4))
+                calculations = [
+                    CalculationResult(label="Base Width", value=f"{base_width:.2f}", unit="mm"),
+                    CalculationResult(label="Height", value=f"{height:.2f}", unit="mm"),
+                    CalculationResult(label="Eccentricity (e)", value="1.0000", unit=""),
+                    CalculationResult(label="Focal Distance (VF)", value=f"{p_foc:.2f}", unit="mm"),
+                ]
+                title = f"Parabola ({method.replace('_', ' ').title()} Method)"
+                bounds = max(125.0, base_width * 0.95, height * 1.15)
 
     else:
         if method == "rectangular_hyperbola":
-            # Rectangular Hyperbola (PDF Q10): Asymptotes OX, OY, point m(x0, y0)
-            x0, y0 = 35.0, 25.0
+            # Rectangular Hyperbola: Asymptotes OX, OY, passing point m(point_x, point_y)
+            x0 = max(5.0, float(point_x))
+            y0 = max(5.0, float(point_y))
             c_xy = x0 * y0
+            ax_x = max(95.0, x0 * 2.8)
+            ax_y = max(75.0, y0 * 3.0)
             projections_2d.extend([
-                Projection2DElement(kind="line", view="front", data={"start": [0.0, 0.0], "end": [95.0, 0.0], "style": "solid", "color": "#94a3b8"}, step=1),
-                Projection2DElement(kind="line", view="front", data={"start": [0.0, 0.0], "end": [0.0, 75.0], "style": "solid", "color": "#94a3b8"}, step=1),
+                Projection2DElement(kind="line", view="front", data={"start": [0.0, 0.0], "end": [round(ax_x, 2), 0.0], "style": "solid", "color": "#94a3b8"}, step=1),
+                Projection2DElement(kind="line", view="front", data={"start": [0.0, 0.0], "end": [0.0, round(ax_y, 2)], "style": "solid", "color": "#94a3b8"}, step=1),
                 Projection2DElement(kind="point", view="front", data={"pos": [0.0, 0.0], "label": "O", "color": "#fbbf24"}, step=1),
-                Projection2DElement(kind="point", view="front", data={"pos": [x0, y0], "label": "m", "color": "#fbbf24"}, step=1),
-                Projection2DElement(kind="line", view="front", data={"start": [0.0, y0], "end": [90.0, y0], "style": "construction", "color": "#64748b"}, step=2),
-                Projection2DElement(kind="line", view="front", data={"start": [x0, 0.0], "end": [x0, 70.0], "style": "construction", "color": "#64748b"}, step=2),
+                Projection2DElement(kind="point", view="front", data={"pos": [round(x0, 2), round(y0, 2)], "label": "m", "color": "#fbbf24"}, step=1),
+                Projection2DElement(kind="line", view="front", data={"start": [0.0, round(y0, 2)], "end": [round(ax_x * 0.95, 2), round(y0, 2)], "style": "construction", "color": "#64748b"}, step=2),
+                Projection2DElement(kind="line", view="front", data={"start": [round(x0, 2), 0.0], "end": [round(x0, 2), round(ax_y * 0.95, 2)], "style": "construction", "color": "#64748b"}, step=2),
             ])
             pts_rh = []
-            for k in range(1, 7):
-                xk = 14.0 + k * 12.0
+            for k in range(1, 10):
+                xk = max(x0 * 0.36, x0 * (0.35 + k * 0.24))
                 yk = c_xy / xk
                 pts_rh.append([round(xk, 3), round(yk, 3)])
-                # Ray from O through (xk, y0) and (x0, yk)
-                projections_2d.append(Projection2DElement(kind="line", view="front", data={"start": [0.0, 0.0], "end": [max(x0, xk), max(y0, yk)], "style": "projector", "color": "#64748b"}, step=2))
-                projections_2d.append(Projection2DElement(kind="point", view="front", data={"pos": [round(xk, 3), round(yk, 3)], "label": f"P{k}", "color": "#34d399"}, step=3))
+                if k in (1, 2, 4, 6, 8):
+                    projections_2d.append(Projection2DElement(kind="line", view="front", data={"start": [0.0, 0.0], "end": [round(max(x0, xk), 3), round(max(y0, yk), 3)], "style": "projector", "color": "#64748b"}, step=2))
+                    projections_2d.append(Projection2DElement(kind="point", view="front", data={"pos": [round(xk, 3), round(yk, 3)], "label": f"P{k}", "color": "#34d399"}, step=3))
             for i in range(len(pts_rh) - 1):
                 projections_2d.append(Projection2DElement(kind="line", view="front", data={"start": pts_rh[i], "end": pts_rh[i + 1], "style": "solid", "color": "#38bdf8"}, step=3))
                 lines.append(GeometryLine(id=f"rh_{i}", start=[pts_rh[i][0], 0.0, pts_rh[i][1]], end=[pts_rh[i+1][0], 0.0, pts_rh[i+1][1]], color="#38bdf8", thickness=2.4, step=3))
             steps = [
-                ConstructionStep(step=1, title="Draw Asymptotes OX, OY & Locate Point m", description=f"Draw perpendicular asymptotes OX and OY; locate m at ({x0:.0f}, {y0:.0f}) mm."),
+                ConstructionStep(step=1, title="Draw Asymptotes OX, OY & Locate Point m", description=f"Draw perpendicular asymptotes OX and OY; locate m at ({x0:g}, {y0:g}) mm."),
                 ConstructionStep(step=2, title="Draw Radial Rays & Projectors", description="Draw horizontal & vertical lines through m and radial rays from O to project intersection points."),
-                ConstructionStep(step=3, title="Plot P1..P6 & Join Rectangular Hyperbola", description="Connect points P1..P6 with a smooth curve."),
+                ConstructionStep(step=3, title="Plot Points & Join Rectangular Hyperbola", description="Connect locus points smoothly through m satisfying x·y = constant."),
             ]
             calculations = [
-                CalculationResult(label="Point m Coordinates", value=f"({x0:.0f}, {y0:.0f})", unit="mm"),
+                CalculationResult(label="Point m Coordinates", value=f"({x0:g}, {y0:g})", unit="mm"),
                 CalculationResult(label="Constant (x·y)", value=f"{c_xy:.1f}", unit="mm²"),
             ]
-            title = "Rectangular Hyperbola (Asymptotes Method)"
-            bounds = 125.0
+            title = f"Rectangular Hyperbola (Asymptotes, m=({x0:g},{y0:g}))"
+            bounds = max(125.0, ax_x * 1.15, ax_y * 1.15)
         else:
             # Hyperbola via Focus-Directrix (e > 1) (PDF Q11)
             e = max(1.15, eccentricity)

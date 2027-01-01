@@ -65,3 +65,18 @@ class KnowledgeEntry(Base):
     page_numbers = Column(JSON, nullable=False, default=list)
     content_json = Column(JSON, nullable=False, default=dict)
     updated_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+
+
+class TopicCapability(Base):
+    __tablename__ = "topic_capabilities"
+
+    id = Column(Integer, primary_key=True, index=True)
+    topic_id = Column(String(96), nullable=False, unique=True, index=True)
+    module_number = Column(Integer, nullable=False, index=True)
+    module_name = Column(String(160), nullable=False)
+    topic_name = Column(String(160), nullable=False)
+    subtopic = Column(String(255), nullable=False)
+    implementation_status = Column(String(48), nullable=False, index=True)
+    test_status = Column(String(48), nullable=False)
+    spec_json = Column(JSON, nullable=False, default=dict)
+    updated_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))

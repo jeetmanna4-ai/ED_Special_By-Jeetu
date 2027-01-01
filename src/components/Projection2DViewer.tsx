@@ -170,6 +170,7 @@ export const Projection2DViewer = React.memo(
     const [zoom, setZoom] = useState(1);
     const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
     const [inkMode, setInkMode] = useState<"bw" | "color">("bw");
+    const [showGrid, setShowGrid] = useState<boolean>(true);
     const [selectedPoint, setSelectedPoint] = useState<{
       label: string;
       root: string;
@@ -1491,15 +1492,17 @@ export const Projection2DViewer = React.memo(
             </marker>
           </defs>
 
-          {/* Pure white drafting sheet & continuous large graph paper grid */}
+          {/* Pure white drafting sheet & toggleable graph paper grid */}
           <rect x={vbX - 800} y={vbY - 800} width={vbW + 1600} height={vbH + 1600} fill="#ffffff" />
-          <rect
-            x={Math.min(sheetFrame.x, vbX - 300)}
-            y={Math.min(sheetFrame.y, vbY - 300)}
-            width={Math.max(sheetFrame.w, vbW + 600)}
-            height={Math.max(sheetFrame.h, vbH + 600)}
-            fill="url(#cadGrid2D)"
-          />
+          {showGrid && (
+            <rect
+              x={Math.min(sheetFrame.x, vbX - 300)}
+              y={Math.min(sheetFrame.y, vbY - 300)}
+              width={Math.max(sheetFrame.w, vbW + 600)}
+              height={Math.max(sheetFrame.h, vbH + 600)}
+              fill="url(#cadGrid2D)"
+            />
+          )}
 
           {/* XY Reference Line + Well-Separated Corner HP, VP & Projection Symbol */}
           {showXY && currentStep >= 1 && (
@@ -2034,6 +2037,18 @@ export const Projection2DViewer = React.memo(
           </div>
 
           <div className="flex items-center gap-0.5 bg-white border border-[#E2E8F0] rounded-md p-0.5 text-[10px] sm:text-[11px] font-mono text-[#0F172A] ml-auto">
+            <button
+              type="button"
+              onClick={() => setShowGrid((g) => !g)}
+              className={`min-h-[28px] px-2 py-1 rounded border-r border-[#E2E8F0] text-[10px] font-mono transition-colors ${
+                showGrid
+                  ? "bg-[#EFF6FF] text-[#1D4ED8]"
+                  : "bg-white text-[#64748B]"
+              }`}
+              title="Toggle Engineering Graph Grid"
+            >
+              Grid
+            </button>
             <button
               type="button"
               onClick={() => setInkMode((m) => (m === "bw" ? "color" : "bw"))}

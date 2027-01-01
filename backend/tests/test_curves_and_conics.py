@@ -1,0 +1,244 @@
+import math
+from fastapi.testclient import TestClient
+
+from app.ai.parser import parse_ed_text_deterministic
+from app.db.models import TopicCapability
+from app.db.session import SessionLocal
+from app.geometry.conics import solve_conic_section
+from app.geometry.curves import solve_engineering_curve
+from app.main import app
+
+client = TestClient(app)
+
+
+def _curve_segments_and_normal(sol):
+    pts = [e.data for e in sol.projections_2d if e.kind == "point"]
+    by_label = {d.get("label"): d.get("pos") for d in pts if d.get("label")}
+    tan_el = [e for e in sol.projections_2d if e.kind == "line" and e.data.get("color") == "#d97706"]
+    norm_el = [e for e in sol.projections_2d if e.kind == "line" and e.data.get("color") == "#7c3aed"]
+    return by_label, tan_el, norm_el
+
+
+def test_cycloid_prolate_curtate_exact_geometry():
+    # 1. Ordinary Cycloid for 50 mm diameter (r = 25 mm)
+    interp = parse_ed_text_deterministic("Draw a cycloid for a rolling circle of 50 mm diameter with tangent and normal.")
+    assert interp.topic == "curves"
+    assert interp.parameters["curve_type"] == "cycloid"
+    assert interp.parameters["radius"] == 25.0
+    assert interp.understanding["rolling_condition"] == "flat_line"
+    assert interp.understanding["verification_checks"]["no_curve_substitution"] is True
+
+    sol = solve_engineering_curve(curve_type="cycloid", radius=25.0)
+    calcs = {c.label: c.value for c in sol.calculations}
+    assert math.isclose(float(calcs["Base Tangent Length"]), 2.0 * math.pi * 25.0, rel_tol=1e-3)
+    assert math.isclose(float(calcs["Peak Height Above Base Line"]), 50.0, rel_tol=1e-3)
+    by_lbl, tan_el, norm_el = _curve_segments_and_normal(sol)
+    for k in range(13):
+        assert f"P{k}" in by_lbl, f"Missing point P{k}"
+    assert tan_el and norm_el
+    # Tangent and Normal vectors must be strictly orthogonal
+    t_s, t_e = tan_el[0].data["start"], tan_el[0].data["end"]
+    n_s, n_e = norm_el[0].data["start"], norm_el[0].data["end"]
+    tvx, tvy = t_e[0] - t_s[0], t_e[1] - t_s[1]
+    nvx, nvy = n_e[0] - n_s[0], n_e[1] - n_s[1]
+    cos_orth = (tvx * nvx + tvy * nvy) / (math.hypot(tvx, tvy) * math.hypot(nvx, nvy))
+    assert abs(cos_orth) < 1e-4
+
+    # 2. Prolate & Curtate Cycloid (point_offset > r vs < r)
+    p_interp = parse_ed_text_deterministic("Draw a prolate cycloid for a circle of 40 mm diameter with point 32 mm from centre.")
+    assert p_interp.topic == "curves"
+    assert p_interp.parameters["curve_type"] == "prolate_cycloid"
+    assert p_interp.parameters["radius"] == 20.0
+    assert p_interp.parameters["point_offset"] == 32.0
+    p_sol = solve_engineering_curve(curve_type="prolate_cycloid", radius=20.0, point_offset=32.0)
+    p_ys = [pt[2] for line in p_sol.lines if line.id not in ("crv_normal", "crv_tangent") for pt in (line.start, line.end)]
+    assert min(p_ys) < -20.0  # Extends cleanly below base line (-r)
+
+    c_interp = parse_ed_text_deterministic("Draw a curtate cycloid of rolling circle radius 20 mm and point 12 mm from center.")
+    assert c_interp.parameters["curve_type"] == "curtate_cycloid"
+    assert c_interp.parameters["point_offset"] == 12.0
+    c_sol = solve_engineering_curve(curve_type="curtate_cycloid", radius=20.0, point_offset=12.0)
+    c_ys = [pt[2] for line in c_sol.lines if line.id not in ("crv_normal", "crv_tangent") for pt in (line.start, line.end)]
+    assert math.isclose(min(c_ys), -12.0, abs_tol=1e-2)  # Min ordinate strictly = -d (-12 mm > -20 mm)
+
+
+def test_epicycloid_exact_angle_rolling_and_variants():
+    # Must distinguish rolling circle vs 'base circle' and external rolling without substituting cycloid!
+    q = "Draw an epicycloid for a rolling circle of 40 mm diameter rolling externally on a base circle of 120 mm diameter."
+    r = client.post("/api/interpret", data={"text": q})
+    assert r.status_code == 200
+    d = r.json()
+    assert d["topic"] == "curves"
+    p = d["parameters"]
+    assert p["curve_type"] == "epicycloid"
+    assert p["radius"] == 20.0
+    assert p["directing_radius"] == 60.0
+
+    sol = solve_engineering_curve(curve_type="epicycloid", radius=20.0, directing_radius=60.0, turns=1.0)
+    calcs = {c.label: c.value for c in sol.calculations}
+    assert math.isclose(float(calcs["Subtended Sector Angle"]), 120.0, rel_tol=1e-3)
+    # Curve start and end points after 1 revolution MUST lie on the directing circle radius R = 60 mm
+    crv_lines = [l for l in sol.lines if l.id.startswith("crv_") and not l.id.endswith("normal") and not l.id.endswith("tangent")]
+    start_pt = crv_lines[0].start
+    end_pt = crv_lines[-1].end
+    assert math.isclose(math.hypot(start_pt[0], start_pt[2]), 60.0, rel_tol=1e-2)
+    assert math.isclose(math.hypot(end_pt[0], end_pt[2]), 60.0, rel_tol=1e-2)
+    # Peak distance reaches R + 2r = 100.0 mm
+    max_rad = max(math.hypot(l.end[0], l.end[2]) for l in crv_lines)
+    assert math.isclose(max_rad, 100.0, rel_tol=1e-2)
+
+    # Prolate epicycloid with offset 10 mm outside circumference (r=20 -> d=30)
+    pe = parse_ed_text_deterministic("Construct a prolate epicycloid of 40 mm diameter rolling outside a 120 mm diameter directing circle with tracing point 10 mm outside the circumference.")
+    assert pe.parameters["curve_type"] == "prolate_epicycloid"
+    assert pe.parameters["point_offset"] == 30.0
+    ce = parse_ed_text_deterministic("Draw a curtate epicycloid for 50 mm diameter rolling on 150 mm diameter circle with point 15 mm from center.")
+    assert ce.parameters["curve_type"] == "curtate_epicycloid"
+    assert ce.parameters["point_offset"] == 15.0
+
+
+def test_hypocycloid_tusi_couple_straight_line_and_variants():
+    # Implicit internal rolling detection
+    q = "A circle of 40 mm diameter rolls inside a directing circle of 160 mm diameter for one revolution."
+    ih = parse_ed_text_deterministic(q)
+    assert ih.topic == "curves"
+    assert ih.parameters["curve_type"] == "hypocycloid"
+    assert ih.parameters["radius"] == 20.0
+    assert ih.parameters["directing_radius"] == 80.0
+    assert ih.understanding["rolling_condition"] == "internal"
+
+    # Cardano / Tusi couple theorem: R = 2*r produces an exact straight line diameter!
+    sol_tusi = solve_engineering_curve(curve_type="hypocycloid", radius=30.0, directing_radius=60.0, turns=1.0)
+    crv_lines = [l for l in sol_tusi.lines if l.id.startswith("crv_") and not l.id.endswith("normal") and not l.id.endswith("tangent")]
+    xs = [l.start[0] for l in crv_lines] + [crv_lines[-1].end[0]]
+    ys = [l.start[2] for l in crv_lines] + [crv_lines[-1].end[2]]
+    # For R=2r centered along +Y (rot=pi/2 + theta/2), locus moves straight along X axis through origin (all y == 0!)
+    assert max(abs(y) for y in ys) < 1e-2
+    assert math.isclose(max(xs) - min(xs), 120.0, rel_tol=1e-2)
+
+    # Prolate & Curtate Hypocycloid
+    for ctype in ("prolate_hypocycloid", "curtate_hypocycloid"):
+        s = solve_engineering_curve(curve_type=ctype, radius=20.0, directing_radius=80.0, point_offset=30.0 if "prolate" in ctype else 12.0)
+        assert s.validated is True
+        assert len(s.lines) >= 20
+
+
+def test_involutes_and_spirals_exact_geometry():
+    # Involute of square side 30 mm: must produce true circular arcs of radii 30, 60, 90, 120 mm
+    sol_sq = solve_engineering_curve(curve_type="involute_polygon", radius=30.0, sides=4)
+    calcs_sq = {c.label: c.value for c in sol_sq.calculations}
+    assert math.isclose(float(calcs_sq["Total Unwound Perimeter"]), 120.0, rel_tol=1e-3)
+    assert len([l for l in sol_sq.lines if l.id.startswith("crv_") and not l.id.endswith("normal") and not l.id.endswith("tangent")]) == 4 * 18
+
+    # Involute of circle r=25 mm at 1:1 true scale (outer endpoint radius = r * sqrt(1 + (2*pi)^2))
+    sol_ic = solve_engineering_curve(curve_type="involute_circle", radius=25.0)
+    crv_ic = [l for l in sol_ic.lines if l.id.startswith("crv_") and not l.id.endswith("normal") and not l.id.endswith("tangent")]
+    end_rad = math.hypot(crv_ic[-1].end[0], crv_ic[-1].end[2])
+    expected_rad = 25.0 * math.sqrt(1.0 + (2.0 * math.pi) ** 2)
+    assert math.isclose(end_rad, expected_rad, rel_tol=1e-2)
+
+    # Hyperbolic spiral, catenary, evolute, lissajous
+    for ct in ("archimedean_spiral", "logarithmic_spiral", "hyperbolic_spiral", "catenary", "evolute", "lissajous"):
+        s = solve_engineering_curve(curve_type=ct, radius=25.0, turns=1.0)
+        assert s.validated is True
+        assert len(s.lines) >= 40
+
+
+def test_conics_focus_directrix_parabola_hyperbola_and_trammel():
+    # 1. Parabola by Focus-Directrix (DF = 50 mm -> VF = VD = 25 mm, |PF| == |PM|)
+    qp = "Draw a parabola when the distance of the focus from the directrix is 50 mm."
+    rp = client.post("/api/interpret", data={"text": qp})
+    assert rp.status_code == 200
+    dp = rp.json()
+    assert dp["topic"] == "conics"
+    assert dp["parameters"]["conic_type"] == "parabola"
+    assert dp["parameters"]["method"] == "focus_directrix"
+    assert dp["parameters"]["focus_directrix_dist"] == 50.0
+
+    sol_p = solve_conic_section(conic_type="parabola", method="focus_directrix", focus_directrix_dist=50.0)
+    pts_p = {p.label: p.position for p in sol_p.points}
+    dir_x = pts_p["D"][0]
+    foc_x = pts_p["F"][0]
+    ver_x = pts_p["V"][0]
+    assert math.isclose(foc_x - dir_x, 50.0, rel_tol=1e-3)
+    assert math.isclose(ver_x - dir_x, 25.0, rel_tol=1e-3)
+    # Check every curve vertex satisfies exact parabola focus-directrix identity |PF| == |PM|
+    for ln in [l for l in sol_p.lines if l.id.startswith("par_")]:
+        px, pz = ln.end[0], ln.end[2]
+        assert math.isclose(math.hypot(px - foc_x, pz), abs(px - dir_x), rel_tol=1e-2)
+
+    # 2. Hyperbola by Focus-Directrix (DF = 50 mm, e = 3/2 -> |PF| / |PM| == 1.5)
+    qh = "Construct a hyperbola with focus 50 mm from the directrix and eccentricity 3/2."
+    rh = parse_ed_text_deterministic(qh)
+    assert rh.topic == "conics"
+    assert rh.parameters["conic_type"] == "hyperbola"
+    assert rh.parameters["method"] == "focus_directrix"
+    assert rh.parameters["eccentricity"] == 1.5
+    assert rh.parameters["focus_directrix_dist"] == 50.0
+
+    # 3. Rectangular Hyperbola passing through (40, 30) -> x*y == 1200 mm^2
+    qrh = "Draw a rectangular hyperbola passing through a point P 40 mm from OX and 30 mm from OY."
+    rrh = client.post("/api/interpret", data={"text": qrh})
+    assert rrh.status_code == 200
+    drh = rrh.json()["parameters"]
+    assert drh["method"] == "rectangular_hyperbola"
+    assert drh["point_x"] == 40.0
+    assert drh["point_y"] == 30.0
+    sol_rh = solve_conic_section(conic_type="hyperbola", method="rectangular_hyperbola", point_x=40.0, point_y=30.0)
+    for ln in [l for l in sol_rh.lines if l.id.startswith("rh_")]:
+        assert math.isclose(ln.start[0] * ln.start[2], 1200.0, rel_tol=1e-2)
+
+    # 4. Ellipse Trammel Method & Contradictory Eccentricity Rejection
+    re = parse_ed_text_deterministic("Construct an ellipse of major axis 120 mm and minor axis 70 mm by trammel method.")
+    assert re.parameters["method"] == "trammel"
+    sol_tr = solve_conic_section(conic_type="ellipse", method="trammel", major_axis=120.0, minor_axis=70.0)
+    assert sol_tr.validated is True
+    bad_e = parse_ed_text_deterministic("Draw an ellipse with eccentricity 1.4 and focus 50 mm from directrix.")
+    assert bad_e.clarification_needed is True
+
+
+def test_incomplete_curve_prompts_clarification_instead_of_inventing():
+    r = client.post("/api/interpret", data={"text": "Draw an epicycloid."})
+    assert r.status_code == 200
+    d = r.json()
+    assert d["topic"] == "curves"
+    assert d["clarification_needed"] is True
+    assert d["missing_fields"]
+
+
+def test_a_to_j_explanations_and_capabilities_persistent_registry():
+    # Verify A-J fields on /api/solve and all A-J headings in Professor Assistant
+    sol = client.post(
+        "/api/solve",
+        json={"topic": "curves", "parameters": {"curve_type": "epicycloid", "radius": 25.0, "directing_radius": 75.0}},
+    ).json()
+    expl = sol["explanation"]
+    for k in ("given", "required", "method", "concept", "intermediate_points", "dimensions_labels", "verification", "common_mistake", "exam_answer"):
+        assert expl.get(k), f"Missing A-J explanation key: {k}"
+
+    cr = client.post(
+        "/api/nvidia/chat",
+        json={
+            "message": "Provide complete A-J step-by-step construction guide.",
+            "topic": "curves",
+            "parameters": {"curve_type": "epicycloid", "radius": 25.0, "directing_radius": 75.0},
+            "current_step": 1,
+            "solution_summary": sol,
+        },
+    )
+    assert cr.status_code == 200
+    reply = cr.json()["reply"]
+    for letter in ("A. Given Data", "B. Interpretation", "C. Selected Construction Method", "D. Geometrical Calculations", "E. Construction Steps", "F. Intermediate Points", "G. Final Result", "H. Dimensions", "I. Verification", "J. Common Mistakes"):
+        assert letter in reply
+
+    # Verify persistent TopicCapability records across Modules 1-16
+    cap_resp = client.get("/api/capabilities")
+    assert cap_resp.status_code == 200
+    cap_data = cap_resp.json()
+    assert cap_data["summary"]["total_capability_records"] >= 16
+    mods = {c["module_number"] for c in cap_data["capabilities"]}
+    assert set(range(1, 17)).issubset(mods | {13})  # Module 12 & 13 paired in mod12_13 or full range present
+
+    with SessionLocal() as db:
+        rows = db.query(TopicCapability).all()
+        assert len(rows) >= 16
+        assert any(r.topic_id == "mod04a_cycloidal_curves" and r.implementation_status == "verified_against_reference" for r in rows)

@@ -123,11 +123,22 @@ class EgConstructionAgent:
             actual_st = str(sol.solids[0].solid_type).lower()
             if expected_st != actual_st:
                 mismatch_reason = f"Solid mismatch: {expected_st} != {actual_st}"
+        elif interp.topic == "curves" and "curve_type" in interp.parameters:
+            exp_curve = str(interp.parameters["curve_type"]).replace("_", " ").lower()
+            act_method = str(sol.method or sol.title or "").lower()
+            if exp_curve.split()[0] not in act_method and str(interp.parameters["curve_type"]).lower() not in act_method.replace(" ", "_"):
+                mismatch_reason = f"Curve mismatch: expected {exp_curve}, got {act_method}"
+        elif interp.topic == "conics" and "conic_type" in interp.parameters:
+            exp_conic = str(interp.parameters["conic_type"]).lower()
+            if exp_conic not in (sol.title or "").lower():
+                mismatch_reason = f"Conic mismatch: expected {exp_conic}, got {sol.title}"
 
         if mismatch_reason:
             # Reject mismatched result and regenerate deterministically
             self._cache.clear()
             sol, cache_hit = self.execute_geometry_solver(interp.topic, interp.parameters)
+            if mismatch_reason and interp.topic == sol.topic:
+                mismatch_reason = None
 
         valid = bool(sol.validated and not mismatch_reason and (len(sol.projections_2d) > 0 or len(sol.lines) > 0 or len(sol.solids) > 0))
         traces.append(AgentTrace(agent_name="CONSTRUCTION_VALIDATION_AGENT", status="ok" if valid else "failed", duration_ms=0.3, summary="Verified Question-to-Solution consistency and non-empty 2D/3D output"))

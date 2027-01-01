@@ -22,10 +22,13 @@ from .db.models import SavedSolution
 from .db.session import ensure_schema_migrations, get_db
 from .geometry import GeometrySolution
 from .knowledge import (
+    CAPABILITY_CATALOG,
     KNOWLEDGE_REPOSITORY,
     KNOWLEDGE_RETRIEVER,
     KnowledgeIngestionReport,
     ingest_pdf_into_repository,
+    list_capabilities_summary,
+    sync_capabilities_to_db,
 )
 from .nvidia import EG_CONSTRUCTION_AGENT, NVIDIA_ENGINEERING_INTELLIGENCE, nim_client
 from .nvidia.agents import AgentPipelineResult
@@ -45,6 +48,7 @@ from .security import (
 )
 
 ensure_schema_migrations()
+sync_capabilities_to_db()
 _app_logger = logging.getLogger("security.startup")
 
 
@@ -238,6 +242,28 @@ def security_events(request: Request, limit: int = 50):
 @app.get("/api/knowledge/status")
 def knowledge_status():
     return KNOWLEDGE_REPOSITORY.get_status()
+
+
+@app.get("/api/capabilities")
+def get_syllabus_capabilities(
+    module_number: Optional[int] = Query(default=None, ge=1, le=16),
+    status: Optional[str] = Query(default=None, max_length=48),
+):
+    items = CAPABILITY_CATALOG
+    if module_number is not None:
+        items = [c for c in items if c.module_number == module_number]
+    if status:
+        s_low = status.strip().lower()
+        items = [c for c in items if c.implementation_status.lower() == s_low]
+    return {
+        "summary": list_capabilities_summary(),
+        "capabilities": [c.model_dump() for c in items],
+    }
+
+
+@app.get("/api/capabilities/summary")
+def get_syllabus_capabilities_summary():
+    return list_capabilities_summary()
 
 
 @app.get("/api/knowledge/search")
