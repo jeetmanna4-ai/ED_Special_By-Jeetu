@@ -69,7 +69,7 @@ function UploadContent() {
     setError(null);
     try {
       const res = await interpretQuestion(questionInput, file, teacherMethod);
-      if (!res.topic) {
+      if (!res.topic || (res.clarification_needed && res.clarification_question)) {
         setError(
           res.clarification_question ||
             "Could not identify the Engineering Drawing question. Please clarify the problem statement or upload a clearer image."
@@ -244,9 +244,22 @@ function UploadContent() {
         </form>
 
         {error && (
-          <div className="p-4 rounded-lg bg-[#FFF1F2] border border-[#FECDD3] text-[#BE123C] text-sm flex items-start gap-2.5">
-            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-            <span>{error}</span>
+          <div
+            role="alert"
+            className="p-4 rounded-lg bg-[#FFF1F2] border border-[#FECDD3] text-[#BE123C] text-sm flex items-start justify-between gap-3"
+          >
+            <div className="flex items-start gap-2.5 min-w-0">
+              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+              <span className="whitespace-pre-line font-medium leading-relaxed">{error}</span>
+            </div>
+            <button
+              type="button"
+              disabled={loading}
+              onClick={() => void runAnalyze(text)}
+              className="px-3 py-1.5 rounded-md bg-white hover:bg-[#FFE4E6] border border-[#FDA4AF] text-[#9F1239] text-xs font-semibold shrink-0 transition-colors"
+            >
+              Retry
+            </button>
           </div>
         )}
       </div>

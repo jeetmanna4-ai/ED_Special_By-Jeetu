@@ -192,6 +192,8 @@ def solve_engineering_curve(
     sides: int = 4,
     point_offset: Optional[float] = None,
     rolling_direction: Literal["clockwise", "counterclockwise"] = "clockwise",
+    divisions: int = 12,
+    show_tangent_normal: bool = True,
 ) -> GeometrySolution:
     instruments = ["Drawing Board & T-Square", "Compass", "Dividers", "French Curve", "Scale (mm)", "2H & HB Pencils"]
     points: List[GeometryPoint] = []
@@ -202,7 +204,8 @@ def solve_engineering_curve(
 
     r = max(2.0, float(radius))
     turns_val = max(0.15, float(turns))
-    segs = max(72, int(round(72 * turns_val)))
+    n_div = max(6, min(36, int(divisions)))
+    segs = max(72, int(round(max(72, n_div * 6) * turns_val)))
     pts_3d: List[List[float]] = []
     pts_2d: List[List[float]] = []
     dir_sign = -1.0 if rolling_direction == "counterclockwise" else 1.0
@@ -247,8 +250,7 @@ def solve_engineering_curve(
             Projection2DElement(kind="dimension", view="front", data={"start": [base_x0, -r], "end": [base_x1, -r], "label": f"L = {circ:.1f} mm", "offset": -(max(r, d_pt) - r + 14.0)}, step=1),
         ])
 
-        # Step 2: 12 equal divisions along rolling circle and base/center line + horizontal projectors
-        n_div = 12
+        # Step 2: Equal divisions along rolling circle and base/center line + horizontal projectors
         for k in range(1, n_div + 1):
             tk = 2.0 * math.pi * turns_val * (k / n_div)
             cx_k = round(x_shift + dir_sign * r * tk, 3)
@@ -262,37 +264,78 @@ def solve_engineering_curve(
             projections_2d.append(Projection2DElement(kind="point", view="front", data={"pos": [cx_k, 0.0], "label": f"C{k}", "color": "#94a3b8"}, step=2))
             projections_2d.append(Projection2DElement(kind="point", view="front", data={"pos": [px_k, py_k], "label": f"P{k}", "color": "#34d399"}, step=2))
 
-        # Step 4: Instantaneous Center Tangent & Normal at t_m = 0.62 * 2*pi*turns
-        t_m = 2.0 * math.pi * turns_val * 0.62
-        mx = x_shift + dir_sign * (r * t_m - d_pt * math.sin(t_m))
-        my = -d_pt * math.cos(t_m)
-        ix = x_shift + dir_sign * (r * t_m)
-        iy = -r
-        _emit_tangent_and_normal(
-            projections_2d, points, lines,
-            pt_m=(mx, my),
-            normal_vec=(mx - ix, my - iy),
-            step=4,
-            pt_contact=(ix, iy),
-        )
+        if show_tangent_normal:
+            # Step 4: Instantaneous Center Tangent & Normal at t_m = 0.62 * 2*pi*turns
+            t_m = 2.0 * math.pi * turns_val * 0.62
+            mx = x_shift + dir_sign * (r * t_m - d_pt * math.sin(t_m))
+            my = -d_pt * math.cos(t_m)
+            ix = x_shift + dir_sign * (r * t_m)
+            iy = -r
+            _emit_tangent_and_normal(
+                projections_2d, points, lines,
+                pt_m=(mx, my),
+                normal_vec=(mx - ix, my - iy),
+                step=4,
+                pt_contact=(ix, iy),
+            )
 
         calculations = [
             CalculationResult(label="Generating Circle Radius (r)", value=f"{r:.2f}", unit="mm"),
             CalculationResult(label="Tracing Point Offset (d = CP)", value=f"{d_pt:.2f}", unit="mm"),
+            CalculationResult(label="Circle Divisions", value=f"{n_div}", unit="parts"),
             CalculationResult(label="Base Tangent Length", value=f"{circ:.2f}", unit="mm", formula=f"{turns_val:g} × 2πr"),
             CalculationResult(label="Peak Height Above Base Line", value=f"{r + d_pt:.2f}", unit="mm", formula="r + d"),
             CalculationResult(label="Parametric Law", value="x = r t - d sin t", unit="", formula="y = r - d cos t (above base)"),
         ]
         title = f"{sub_label.split(' (')[0]} (r={r:g} mm, d={d_pt:g} mm)"
         steps = [
-            ConstructionStep(step=1, title="Draw Rolling Circle, Point Circle & Base Line", description=f"Draw rolling circle of radius {r:g} mm, tracing radius d = {d_pt:g} mm, horizontal base tangent of length {circ:.2f} mm, and center line C0.", formula=f"L = {turns_val:g} × 2πr = {circ:.2f} mm", why_required="Sets exact rolling path without slipping."),
-            ConstructionStep(step=2, title="Divide Circle & Center Path into 12 Equal Parts", description="Divide the rolling circle and center path into 12 equal parts (C1..C12) and project horizontal lines from points 1..12.", why_required="Each horizontal projector meets compass arcs centered at C_k radius d at exact locus points P1..P12."),
-            ConstructionStep(step=3, title=f"Plot & Join {sub_label.split(' (')[0]} Curve", description="Draw a smooth continuous HB curve through P0..P12 using a French curve.", why_required="Connects the exact trochoidal locus points."),
-            ConstructionStep(step=4, title="Construct Normal & Tangent at Curve Point M", description="Drop instantaneous contact center N on the base line vertically below rolling center at M; join N-M for Normal and draw perpendicular T-T' for Tangent.", formula="Instantaneous center N lies on base line below C_M", why_required="Proves exact instantaneous rotation geometry."),
+            ConstructionStep(
+                step=1,
+                title="Draw Rolling Circle, Point Circle & Base Line",
+                description=f"Draw rolling circle of radius {r:g} mm (D = {2 * r:g} mm), tracing radius d = {d_pt:g} mm, horizontal base tangent of length {circ:.2f} mm, and center line C0.",
+                formula=f"L = {turns_val:g} × 2πr = {circ:.2f} mm",
+                why_required="Sets exact rolling path without slipping.",
+                length_mm=f"{circ:.2f} mm (r = {r:g} mm)",
+                from_point="P0",
+                to_point=f"P{n_div}",
+            ),
+            ConstructionStep(
+                step=2,
+                title=f"Divide Circle & Center Path into {n_div} Equal Parts",
+                description=f"Divide the rolling circle and center path into {n_div} equal parts (C1..C{n_div}) spaced every {360.0 / n_div:g}° and project horizontal lines from points 1..{n_div}.",
+                formula=f"Δx = {circ / n_div:.2f} mm/div; Δθ = {360.0 / n_div:g}°",
+                why_required=f"Each horizontal projector meets compass arcs centered at C_k radius d at exact locus points P1..P{n_div}.",
+                length_mm=f"Arc r = {d_pt:g} mm, step = {circ / n_div:.2f} mm",
+                angle_deg=f"{360.0 / n_div:g}°",
+                from_point="C0",
+                to_point=f"C{n_div}",
+            ),
+            ConstructionStep(
+                step=3,
+                title=f"Plot & Join {sub_label.split(' (')[0]} Curve",
+                description=f"Draw a smooth continuous HB curve through P0..P{n_div} using a French curve.",
+                why_required="Connects the exact trochoidal locus points.",
+                length_mm=f"Span {circ:.2f} mm, Peak {r + d_pt:.2f} mm",
+                from_point="P0",
+                to_point=f"P{n_div}",
+            ),
         ]
-        given_text = f"Curve: {sub_label}; Rolling radius r = {r:g} mm; Tracing point offset d = {d_pt:g} mm; Revolutions = {turns_val:g}; Direction = {rolling_direction}."
+        if show_tangent_normal:
+            steps.append(
+                ConstructionStep(
+                    step=4,
+                    title="Construct Normal & Tangent at Curve Point M",
+                    description="Drop instantaneous contact center N on the base line vertically below rolling center at M; join N-M for Normal and draw perpendicular T-T' for Tangent.",
+                    formula="Instantaneous center N lies on base line below C_M",
+                    why_required="Proves exact instantaneous rotation geometry.",
+                    angle_deg="90° (N-M ⟂ T-T')",
+                    from_point="N",
+                    to_point="M",
+                )
+            )
+        given_text = f"Curve: {sub_label}; Rolling radius r = {r:g} mm; Tracing point offset d = {d_pt:g} mm; Revolutions = {turns_val:g}; Divisions = {n_div}; Direction = {rolling_direction}."
         concept_text = "As a circle of radius r rolls without slipping along a straight datum line, a rigid point at radial distance d traces x = r t - d sin t, y_base = r - d cos t."
-        intermediate_info = "12 equal divisions around circumference and center locus C0..C12 with instantaneous contact N."
+        intermediate_info = f"{n_div} equal divisions around circumference and center locus C0..C{n_div}" + (" with instantaneous contact N." if show_tangent_normal else ".")
         common_mistake = "Setting d = r on a prolate/curtate problem or cutting off the prolate loop below the datum line."
 
     # 2. EPICYCLOID / PROLATE EPICYCLOID / CURTATE EPICYCLOID / HYPOCYCLOID / PROLATE & CURTATE HYPOCYCLOID
@@ -369,10 +412,10 @@ def solve_engineering_curve(
             Projection2DElement(kind="dimension", view="front", data={"start": [0.0, 0.0], "end": [round(nc0x, 3), round(nc0y, 3)], "label": f"R = {R:g} mm", "offset": 10}, step=1),
         ])
 
-        # Step 2: 12 angular divisions C1..C12, radial rays O->Ck, concentric arcs from point-circle 1..12, locus P1..P12
-        n_div = 12
-        for k in range(1, n_div + 1):
-            phi_k = theta_rad * (k / n_div)
+        # Step 2: Equal angular divisions C1..CN, radial rays O->Ck, concentric arcs from point-circle 1..N, locus P1..PN
+        n_div_total = n_div if turns_val <= 1.25 else min(36, max(n_div, int(round(n_div * turns_val))))
+        for k in range(1, n_div_total + 1):
+            phi_k = theta_rad * (k / n_div_total)
             px_k, py_k, cx_k, cy_k, _, _ = _eval_cyc_polar(phi_k)
             # Radial ray O -> Ck (extended cleanly past Ck)
             ray_len = r_center_locus + d_pt + 4.0
@@ -392,16 +435,22 @@ def solve_engineering_curve(
             _emit_arc_lines(projections_2d, 0.0, 0.0, rad_pk, ang_start, ang_pk, step=2, style="projector", color="#94a3b8", segs=8)
             projections_2d.append(Projection2DElement(kind="point", view="front", data={"pos": [round(px_k, 3), round(py_k, 3)], "label": f"P{k}", "color": "#34d399"}, step=2))
 
-        # Step 4: Exact Tangent & Normal at phi_m = 0.62 * theta_rad
-        phi_m = 0.62 * theta_rad
-        mx, my, _, _, ncx, ncy = _eval_cyc_polar(phi_m)
-        _emit_tangent_and_normal(
-            projections_2d, points, lines,
-            pt_m=(mx, my),
-            normal_vec=(mx - ncx, my - ncy),
-            step=4,
-            pt_contact=(ncx, ncy),
-        )
+        if show_tangent_normal:
+            # Step 4: Exact Tangent & Normal at phi_m = 0.62 * theta_rad
+            phi_m = 0.62 * theta_rad
+            mx, my, _, _, ncx, ncy = _eval_cyc_polar(phi_m)
+            _emit_tangent_and_normal(
+                projections_2d, points, lines,
+                pt_m=(mx, my),
+                normal_vec=(mx - ncx, my - ncy),
+                step=4,
+                pt_contact=(ncx, ncy),
+            )
+
+        from fractions import Fraction
+        closure_ratio = Fraction(round(R, 4)).limit_denominator(24) / Fraction(round(r, 4)).limit_denominator(24)
+        closure_revs = int(closure_ratio.numerator)
+        arch_deg = 360.0 * (r / R)
 
         curve_pretty = curve_type.replace("_", " ").title()
         rolling_side = "External (Outside Directing Circle)" if is_epi else "Internal (Inside Directing Circle)"
@@ -409,23 +458,66 @@ def solve_engineering_curve(
             CalculationResult(label="Rolling Circle Radius (r)", value=f"{r:.2f}", unit="mm"),
             CalculationResult(label="Directing Circle Radius (R)", value=f"{R:.2f}", unit="mm"),
             CalculationResult(label="Tracing Point Offset (d = CP)", value=f"{d_pt:.2f}", unit="mm"),
+            CalculationResult(label="Circle Divisions", value=f"{n_div}", unit="per arch"),
+            CalculationResult(label="Single Arch Sector Angle", value=f"{arch_deg:.2f}", unit="°", formula="(r/R) × 360°"),
             CalculationResult(label="Subtended Sector Angle", value=f"{theta_deg:.2f}", unit="°", formula=f"{turns_val:g} × (r/R) × 360°"),
+            CalculationResult(label="Closure Revolutions", value=f"{closure_revs}", unit="rev", formula=f"R/r = {R:g}/{r:g} = {closure_revs}/{closure_ratio.denominator}"),
             CalculationResult(label="Rolling Center Arc Radius", value=f"{r_center_locus:.2f}", unit="mm", formula="R + r" if is_epi else "|R - r|"),
         ]
         title = f"{curve_pretty} (r={r:g}, R={R:g}, d={d_pt:g} mm)"
         steps = [
-            ConstructionStep(step=1, title=f"Draw Directing Arc (R={R:g}), Center Arc & Rolling Circle", description=f"With center O draw directing arc of radius R = {R:g} mm subtending {theta_deg:.2f}°, rolling center arc of radius {r_center_locus:g} mm, and starting rolling circle C0.", formula=f"θ = {turns_val:g} × (r/R) × 360° = {theta_deg:.2f}°", why_required=f"Establishes exact {rolling_side.lower()} arc length matching {turns_val:g} revolution(s)."),
-            ConstructionStep(step=2, title="Divide Rolling Circle & Sector Arc into 12 Equal Parts", description="Divide rolling circle and sector angle θ into 12 equal parts; swing concentric arcs centered at O from circle divisions to meet compass arcs of radius d from C1..C12.", why_required="Generates exact locus points P1..P12 along the curve."),
-            ConstructionStep(step=3, title=f"Join Points P0..P12 to Trace {curve_pretty}", description="Connect P0 through P12 cleanly with a bold HB curve using a French curve.", why_required="Forms the continuous mathematical curve."),
-            ConstructionStep(step=4, title="Construct Normal & Tangent at Curve Point M", description="With M as center and radius r (or rolling contact), cut rolling-center arc to locate contact normal N on directing circle; join N-M for Normal and perpendicular T-T' for Tangent.", why_required="Applies the instantaneous center of rotation theorem."),
+            ConstructionStep(
+                step=1,
+                title=f"Draw Directing Arc (R={R:g}), Center Arc & Rolling Circle",
+                description=f"With center O draw directing arc of radius R = {R:g} mm subtending {theta_deg:.2f}°, rolling center arc of radius {r_center_locus:g} mm, and starting rolling circle C0.",
+                formula=f"θ = {turns_val:g} × (r/R) × 360° = {theta_deg:.2f}°",
+                why_required=f"Establishes exact {rolling_side.lower()} arc length matching {turns_val:g} revolution(s).",
+                length_mm=f"R = {R:g} mm, r = {r:g} mm, center arc = {r_center_locus:g} mm",
+                angle_deg=f"{theta_deg:.2f}°",
+                from_point="O",
+                to_point="C0",
+            ),
+            ConstructionStep(
+                step=2,
+                title=f"Divide Rolling Circle & Sector Arc into {n_div_total} Parts",
+                description=f"Divide rolling circle ({n_div} parts/rev) and sector angle θ into {n_div_total} parts; swing concentric arcs centered at O from circle divisions to meet compass arcs of radius d from C1..C{n_div_total}.",
+                formula=f"Δθ = {theta_deg / n_div_total:.2f}°/step; compass radius d = {d_pt:g} mm",
+                why_required=f"Generates exact locus points P1..P{n_div_total} along the curve.",
+                length_mm=f"Arc radius d = {d_pt:g} mm",
+                angle_deg=f"{theta_deg / n_div_total:.2f}°/div",
+                from_point="C0",
+                to_point=f"C{n_div_total}",
+            ),
+            ConstructionStep(
+                step=3,
+                title=f"Join Points P0..P{n_div_total} to Trace {curve_pretty}",
+                description=f"Connect P0 through P{n_div_total} cleanly with a bold HB curve using a French curve ({closure_revs} arches close over {360 * int(closure_ratio.denominator)}°).",
+                why_required="Forms the continuous mathematical curve.",
+                length_mm=f"{turns_val:g} rev ({closure_revs} rev for full closure)",
+                angle_deg=f"{theta_deg:.2f}° total",
+                from_point="P0",
+                to_point=f"P{n_div_total}",
+            ),
         ]
-        given_text = f"Curve: {curve_pretty} ({rolling_side}); Generating radius r = {r:g} mm; Directing radius R = {R:g} mm; Point offset d = {d_pt:g} mm; Turns = {turns_val:g}."
+        if show_tangent_normal:
+            steps.append(
+                ConstructionStep(
+                    step=4,
+                    title="Construct Normal & Tangent at Curve Point M",
+                    description="With M as center and radius r (or rolling contact), cut rolling-center arc to locate contact normal N on directing circle; join N-M for Normal and perpendicular T-T' for Tangent.",
+                    why_required="Applies the instantaneous center of rotation theorem.",
+                    angle_deg="90° (N-M ⟂ T-T')",
+                    from_point="N",
+                    to_point="M",
+                )
+            )
+        given_text = f"Curve: {curve_pretty} ({rolling_side}); Generating radius r = {r:g} mm; Directing radius R = {R:g} mm; Point offset d = {d_pt:g} mm; Turns = {turns_val:g}; Divisions = {n_div}."
         concept_text = (
             f"For external rolling (epicycloid/epitrochoid), P traces x=(R+r)cos(φ)-d cos(((R+r)/r)φ), y=(R+r)sin(φ)-d sin(((R+r)/r)φ). "
             if is_epi
             else f"For internal rolling (hypocycloid/hypotrochoid), P traces x=(R-r)cos(φ)+d cos(((R-r)/r)φ), y=(R-r)sin(φ)-d sin(((R-r)/r)φ). "
-        ) + f"Over {turns_val:g} revolution(s), the central sector angle is precisely θ = {theta_deg:.2f}°."
-        intermediate_info = f"Directing arc R={R:g} mm, Center locus arc {r_center_locus:g} mm, 12 radial divisions O-C1..C12, contact Normal N-M."
+        ) + f"Over {turns_val:g} revolution(s), the central sector angle is precisely θ = {theta_deg:.2f}° (full closed curve completes in {closure_revs} rev)."
+        intermediate_info = f"Directing arc R={R:g} mm, Center locus arc {r_center_locus:g} mm, {n_div_total} radial divisions O-C1..C{n_div_total}."
         common_mistake = "Drawing a full 360° circle instead of subtending θ = (r/R)*360°, or swapping rolling/directing radii."
 
     # 3. INVOLUTE OF A CIRCLE
@@ -442,7 +534,6 @@ def solve_engineering_curve(
         projections_2d.append(Projection2DElement(kind="point", view="front", data={"pos": [0.0, 0.0], "label": "O", "color": "#fbbf24"}, step=1))
         projections_2d.append(Projection2DElement(kind="line", view="front", data={"start": [r, 0.0], "end": [r, -circ], "style": "construction", "color": "#64748b"}, step=1))
 
-        n_div = 12
         for k in range(1, n_div + 1):
             t = 2.0 * math.pi * turns_val * (k / n_div)
             bx, by = round(r * math.cos(t), 3), round(r * math.sin(t), 3)
@@ -453,30 +544,33 @@ def solve_engineering_curve(
             projections_2d.append(Projection2DElement(kind="point", view="front", data={"pos": [bx, by], "label": str(k), "color": "#94a3b8"}, step=2))
             projections_2d.append(Projection2DElement(kind="point", view="front", data={"pos": [px, py], "label": f"P{k}", "color": "#34d399"}, step=2))
 
-        # Exact Tangent & Normal at t_m = 0.65 * 2*pi: Normal is radius-tangent vector from base circle point B_m to M!
-        t_m = 2.0 * math.pi * turns_val * 0.65
-        bx_m, by_m = r * math.cos(t_m), r * math.sin(t_m)
-        mx = r * (math.cos(t_m) + t_m * math.sin(t_m))
-        my = r * (math.sin(t_m) - t_m * math.cos(t_m))
-        _emit_tangent_and_normal(
-            projections_2d, points, lines,
-            pt_m=(mx, my),
-            normal_vec=(mx - bx_m, my - by_m),
-            step=4,
-            pt_contact=(bx_m, by_m),
-        )
+        if show_tangent_normal:
+            # Exact Tangent & Normal at t_m = 0.65 * 2*pi: Normal is radius-tangent vector from base circle point B_m to M!
+            t_m = 2.0 * math.pi * turns_val * 0.65
+            bx_m, by_m = r * math.cos(t_m), r * math.sin(t_m)
+            mx = r * (math.cos(t_m) + t_m * math.sin(t_m))
+            my = r * (math.sin(t_m) - t_m * math.cos(t_m))
+            _emit_tangent_and_normal(
+                projections_2d, points, lines,
+                pt_m=(mx, my),
+                normal_vec=(mx - bx_m, my - by_m),
+                step=4,
+                pt_contact=(bx_m, by_m),
+            )
 
         calculations = [
             CalculationResult(label="Base Circle Radius (r)", value=f"{r:.2f}", unit="mm"),
+            CalculationResult(label="Circle Divisions", value=f"{n_div}", unit="parts"),
             CalculationResult(label="Unwound String Length", value=f"{circ:.2f}", unit="mm", formula=f"{turns_val:g} × 2πr"),
         ]
         title = f"Involute of Circle (R = {r:g} mm)"
         steps = [
-            ConstructionStep(step=1, title=f"Draw Base Circle (R = {r:g} mm) & Unwound Line", description=f"Draw base circle of radius {r:g} mm and unwind tangent base line of length {circ:.2f} mm.", formula=f"L = {circ:.2f} mm"),
-            ConstructionStep(step=2, title="Divide Circle & Line into 12 Parts & Erect Tangents", description="Divide base circle and string into 12 equal parts; draw tangent rays at 1..12 of lengths k*(L/12)."),
-            ConstructionStep(step=3, title="Plot P1..P12 & Join Smooth Involute", description="Connect P1..P12 cleanly with a bold French curve."),
-            ConstructionStep(step=4, title="Construct Normal & Tangent at Curve Point M", description="Draw tangent from M directly touching the base circle at N (this tangent line IS the Normal M-N); draw T-T' perpendicular to M-N."),
+            ConstructionStep(step=1, title=f"Draw Base Circle (R = {r:g} mm) & Unwound Line", description=f"Draw base circle of radius {r:g} mm and unwind tangent base line of length {circ:.2f} mm.", formula=f"L = {circ:.2f} mm", length_mm=f"{circ:.2f} mm", from_point="O", to_point="0"),
+            ConstructionStep(step=2, title=f"Divide Circle & Line into {n_div} Parts & Erect Tangents", description=f"Divide base circle and string into {n_div} equal parts; draw tangent rays at 1..{n_div} of lengths k*(L/{n_div}).", length_mm=f"L/{n_div} = {circ / n_div:.2f} mm/step", angle_deg=f"{360.0 / n_div:g}°"),
+            ConstructionStep(step=3, title=f"Plot P1..P{n_div} & Join Smooth Involute", description=f"Connect P1..P{n_div} cleanly with a bold French curve.", from_point="0", to_point=f"P{n_div}"),
         ]
+        if show_tangent_normal:
+            steps.append(ConstructionStep(step=4, title="Construct Normal & Tangent at Curve Point M", description="Draw tangent from M directly touching the base circle at N (this tangent line IS the Normal M-N); draw T-T' perpendicular to M-N.", from_point="N", to_point="M"))
         given_text = f"Involute of a circular disk/cylinder of radius r = {r:g} mm ({turns_val:g} turn)."
         concept_text = "As a taut string of length L = 2πr unwinds from a circle without slipping, each unwound point P lies along the tangent at unwrapped arc angle t: x = r(cos t + t sin t), y = r(sin t - t cos t)."
         intermediate_info = "12 radial rays O-1..12, perpendicular tangent segments of lengths k*(2πr/12), base contact normal M-N."

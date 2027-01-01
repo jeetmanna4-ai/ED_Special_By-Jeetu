@@ -101,7 +101,7 @@ function resolveWhite2DColor(
   rawColor?: string,
   style?: string,
   view?: string,
-  inkMode: "bw" | "color" = "bw"
+  inkMode: "bw" | "color" = "color"
 ): string {
   if (inkMode === "bw") {
     if (style === "projector") return "#64748B";
@@ -118,37 +118,51 @@ function resolveWhite2DColor(
     return "#0F172A";
   }
 
-  if (style === "projector") return "#64748B";
-  if (style === "section_plane") return "#DC2626";
+  // Learning Color Mode (Part 5 exact semantic standard)
+  if (style === "construction") return "#DC2626"; // Red -> main construction lines
+  if (style === "projector") return "#2563EB"; // Blue -> projection lines
+  if (style === "locus") return "#059669"; // Green -> auxiliary / locus lines
+  if (style === "dashed" || style === "dash_dot") return "#64748B"; // Grey -> hidden & reference lines
+  if (style === "section_plane") return "#DC2626"; // Red -> cutting / construction plane
 
   if (rawColor) {
     const low = rawColor.toLowerCase();
     const paletteMap: Record<string, string> = {
-      "#f8fafc": "#0F172A",
+      "#f8fafc": "#0F172A", // Black -> final visible outlines
       "#e2e8f0": "#0F172A",
-      "#cbd5e1": "#1E293B",
-      "#94a3b8": "#475569",
-      "#64748b": "#475569",
-      "#475569": "#334155",
-      "#fbbf24": "#B45309",
-      "#fcd34d": "#B45309",
-      "#fb923c": "#C2410C",
-      "#38bdf8": "#1D4ED8",
-      "#0ea5e9": "#0369A1",
-      "#f472b6": "#BE185D",
-      "#34d399": "#047857",
-      "#10b981": "#047857",
-      "#a78bfa": "#6D28D9",
-      "#f43f5e": "#DC2626",
+      "#cbd5e1": "#0F172A",
+      "#0f172a": "#0F172A",
+      "#38bdf8": "#0F172A", // Final object outlines render crisp Black on white sheet
+      "#0ea5e9": "#0F172A",
+      "#94a3b8": "#64748B", // Grey -> reference
+      "#64748b": "#64748B",
+      "#475569": "#64748B",
+      "#334155": "#64748B",
+      "#fbbf24": "#EA580C", // Orange -> dimensions / center callouts
+      "#fcd34d": "#EA580C",
+      "#fb923c": "#EA580C",
+      "#d97706": "#EA580C",
+      "#b45309": "#EA580C",
+      "#ea580c": "#EA580C",
+      "#34d399": "#059669", // Green -> auxiliary lines & points
+      "#10b981": "#059669",
+      "#059669": "#059669",
+      "#047857": "#059669",
+      "#a78bfa": "#7C3AED", // Purple -> angular measurements & arcs
+      "#7c3aed": "#7C3AED",
+      "#6d28d9": "#7C3AED",
+      "#f43f5e": "#DC2626", // Red -> main construction lines
+      "#dc2626": "#DC2626",
+      "#2563eb": "#2563EB", // Blue -> projection lines
+      "#1d4ed8": "#2563EB",
+      "#0891b2": "#0891B2", // Cyan -> active construction step
     };
     if (paletteMap[low]) return paletteMap[low];
     return rawColor;
   }
 
-  if (style === "construction") return "#334155";
-  if (view === "front") return "#BE185D";
-  if (view === "top") return "#047857";
-  if (view === "side") return "#1D4ED8";
+  if (style === "solid") return "#0F172A";
+  if (view === "front" || view === "top" || view === "side") return "#2563EB";
   return "#0F172A";
 }
 
@@ -169,8 +183,10 @@ export const Projection2DViewer = React.memo(
   ) {
     const [zoom, setZoom] = useState(1);
     const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
-    const [inkMode, setInkMode] = useState<"bw" | "color">("bw");
+    const [inkMode, setInkMode] = useState<"bw" | "color">("color");
     const [showGrid, setShowGrid] = useState<boolean>(true);
+    const [showConstruction, setShowConstruction] = useState<boolean>(true);
+    const [showAuxiliary, setShowAuxiliary] = useState<boolean>(true);
     const [selectedPoint, setSelectedPoint] = useState<{
       label: string;
       root: string;
@@ -953,8 +969,14 @@ export const Projection2DViewer = React.memo(
         const visibleNonPoints = allInView.filter((el) => {
           if (el.kind === "point" || el.kind === "callout" || el.step > currentStep) return false;
           if (el.kind === "line") {
-            const st = ((el.data as Record<string, unknown>).style as string) || "solid";
-            if ((st === "projector" || st === "construction") && !showProjectors) return false;
+            const dEl = el.data as Record<string, unknown>;
+            const st = (dEl.style as string) || "solid";
+            const rawC = String(dEl.color || "").toLowerCase();
+            if (st === "projector" && !showProjectors) return false;
+            if (st === "construction" && !showConstruction) return false;
+            if ((st === "locus" || rawC === "#34d399" || rawC === "#10b981" || rawC === "#059669") && !showAuxiliary) {
+              return false;
+            }
           }
           return true;
         });
@@ -981,14 +1003,18 @@ export const Projection2DViewer = React.memo(
           hasSide: sideExists,
           sideOffsetX: computedSideOffsetX,
           nonPointElements: visibleNonPoints,
-          placedAnnotations: annotations.filter((a) => a.step <= currentStep),
+          placedAnnotations: annotations.filter((a) => {
+            if (a.step > currentStep) return false;
+            if (!showAuxiliary && (a.color === "#059669" || a.color === "#34d399")) return false;
+            return true;
+          }),
           placedCallouts: calloutAnnotations,
           placedTexts,
           stepAnimMap: animOrder,
           stepAnimTotal: animCount,
           padTopReserved: padTop,
         };
-      }, [solution, activeView, currentStep, showXY, showProjectors, isOrthographicTopic, inkMode]);
+      }, [solution, activeView, currentStep, showXY, showProjectors, showConstruction, showAuxiliary, isOrthographicTopic, inkMode]);
 
     if (!solution) {
       return (
@@ -1105,6 +1131,7 @@ export const Projection2DViewer = React.memo(
         const animStyle = isCurrent
           ? ({
               "--normal-stroke": strokeColor,
+              "--active-stroke": inkMode === "bw" ? "#0F172A" : "#0891B2",
               "--draw-delay": `${delayMs}ms`,
               "--draw-dur": `${durMs}ms`,
             } as React.CSSProperties)
@@ -1161,6 +1188,7 @@ export const Projection2DViewer = React.memo(
         const polyAnimStyle = isCurrent
           ? ({
               "--normal-stroke": strokeColor,
+              "--active-stroke": inkMode === "bw" ? "#0F172A" : "#0891B2",
               "--draw-delay": `${delayMs}ms`,
               "--draw-dur": `${durMs}ms`,
             } as React.CSSProperties)
@@ -1237,9 +1265,9 @@ export const Projection2DViewer = React.memo(
             ? "#0F172A"
             : customColor
             ? resolveWhite2DColor(customColor, "solid", el.view, inkMode)
-            : "#B45309";
+            : "#EA580C";
         const extColor =
-          inkMode === "bw" ? "#475569" : customColor ? dimColor : "#D97706";
+          inkMode === "bw" ? "#475569" : customColor ? dimColor : "#EA580C";
         const isSolidExt = d.extStyle === "solid" || (customColor && customColor.toLowerCase() === "#dc2626");
         const hideExt = d.extStyle === "none";
         const dimMarkerId =
@@ -2011,36 +2039,91 @@ export const Projection2DViewer = React.memo(
           </div>
         )}
 
-        {/* Dedicated Non-Overlapping CAD Footer: Legend + Touch-Friendly Zoom / Pan / Fit Bar */}
+        {/* Dedicated Non-Overlapping CAD Footer: Part 5 Color Legend + Toggles + Zoom/Pan/Fit */}
         <div
           className="shrink-0 border-t border-[#E2E8F0] bg-[#F8FAFC] px-2 py-1 flex flex-wrap items-center justify-between gap-1.5 text-[10px] font-mono text-[#334155]"
           onPointerDown={(e) => e.stopPropagation()}
         >
-          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 pointer-events-none">
-            <span className="flex items-center gap-1">
-              <span className={`w-3 h-[2px] inline-block ${inkMode === "bw" ? "bg-[#0F172A]" : "bg-[#1D4ED8]"}`} /> Obj
-            </span>
-            <span className="flex items-center gap-1">
-              <span className="w-3 h-0 border-t-[1.5px] border-dashed border-[#475569] inline-block" /> Hid
-            </span>
-            <span className="hidden sm:flex items-center gap-1">
-              <span className="w-3 h-0 border-t border-dotted border-[#64748B] inline-block" /> Proj
-            </span>
-            <span className="hidden sm:flex items-center gap-1">
-              <span className={`w-3 h-0 border-t border-dashed inline-block ${inkMode === "bw" ? "border-[#334155]" : "border-[#D97706]"}`} /> Dim
-            </span>
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 pointer-events-none">
+            {inkMode === "color" ? (
+              <>
+                <span className="flex items-center gap-1" title="Final Visible Outlines (Black)">
+                  <span className="w-2.5 h-[2.5px] inline-block bg-[#0F172A]" /> Final
+                </span>
+                <span className="flex items-center gap-1" title="Main Construction Lines (Red)">
+                  <span className="w-2.5 h-[2px] inline-block bg-[#DC2626]" /> Constr
+                </span>
+                <span className="hidden sm:flex items-center gap-1" title="Projection Lines (Blue)">
+                  <span className="w-2.5 h-0 border-t-[1.5px] border-dotted border-[#2563EB] inline-block" /> Proj
+                </span>
+                <span className="hidden sm:flex items-center gap-1" title="Auxiliary Lines & Points (Green)">
+                  <span className="w-2 h-2 rounded-full inline-block bg-[#059669]" /> Aux
+                </span>
+                <span className="hidden md:flex items-center gap-1" title="Dimensions (Orange)">
+                  <span className="w-2.5 h-[1.5px] inline-block bg-[#EA580C]" /> Dim
+                </span>
+                <span className="hidden lg:flex items-center gap-1" title="Angular Measurements (Purple)">
+                  <span className="w-2.5 h-[1.5px] inline-block bg-[#7C3AED]" /> Angle
+                </span>
+                <span className="hidden xl:flex items-center gap-1" title="Hidden & Reference Lines (Grey)">
+                  <span className="w-2.5 h-0 border-t border-dashed border-[#64748B] inline-block" /> Hid
+                </span>
+                <span className="hidden xl:flex items-center gap-1" title="Active Animated Step (Cyan)">
+                  <span className="w-2.5 h-[2px] inline-block bg-[#0891B2]" /> Active
+                </span>
+              </>
+            ) : (
+              <>
+                <span className="flex items-center gap-1">
+                  <span className="w-3 h-[2px] inline-block bg-[#0F172A]" /> Obj (HB)
+                </span>
+                <span className="flex items-center gap-1">
+                  <span className="w-3 h-0 border-t-[1.5px] border-dashed border-[#475569] inline-block" /> Hid
+                </span>
+                <span className="hidden sm:flex items-center gap-1">
+                  <span className="w-3 h-0 border-t border-dotted border-[#64748B] inline-block" /> Proj (2H)
+                </span>
+                <span className="hidden sm:flex items-center gap-1">
+                  <span className="w-3 h-0 border-t border-dashed border-[#334155] inline-block" /> Dim
+                </span>
+              </>
+            )}
             {solution.topic !== "scales" && (
-              <span className={`pl-1.5 border-l border-[#E2E8F0] ${inkMode === "bw" ? "text-[#0F172A]" : "text-[#1D4ED8]"}`}>
+              <span className="pl-1.5 border-l border-[#E2E8F0] text-[#0F172A]">
                 MM
               </span>
             )}
           </div>
 
-          <div className="flex items-center gap-0.5 bg-white border border-[#E2E8F0] rounded-md p-0.5 text-[10px] sm:text-[11px] font-mono text-[#0F172A] ml-auto">
+          <div className="flex flex-wrap items-center gap-0.5 bg-white border border-[#E2E8F0] rounded-md p-0.5 text-[10px] sm:text-[11px] font-mono text-[#0F172A] ml-auto">
+            <button
+              type="button"
+              onClick={() => setShowConstruction((c) => !c)}
+              className={`min-h-[28px] px-1.5 py-1 rounded border-r border-[#E2E8F0] text-[10px] font-mono transition-colors ${
+                showConstruction
+                  ? "bg-[#FEF2F2] text-[#DC2626]"
+                  : "bg-white text-[#64748B]"
+              }`}
+              title="Show or Hide Construction Lines"
+            >
+              Constr
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowAuxiliary((a) => !a)}
+              className={`min-h-[28px] px-1.5 py-1 rounded border-r border-[#E2E8F0] text-[10px] font-mono transition-colors ${
+                showAuxiliary
+                  ? "bg-[#ECFDF5] text-[#059669]"
+                  : "bg-white text-[#64748B]"
+              }`}
+              title="Show or Hide Auxiliary Lines & Points"
+            >
+              Aux
+            </button>
             <button
               type="button"
               onClick={() => setShowGrid((g) => !g)}
-              className={`min-h-[28px] px-2 py-1 rounded border-r border-[#E2E8F0] text-[10px] font-mono transition-colors ${
+              className={`min-h-[28px] px-1.5 py-1 rounded border-r border-[#E2E8F0] text-[10px] font-mono transition-colors ${
                 showGrid
                   ? "bg-[#EFF6FF] text-[#1D4ED8]"
                   : "bg-white text-[#64748B]"
@@ -2055,11 +2138,11 @@ export const Projection2DViewer = React.memo(
               className={`min-h-[28px] px-2 py-1 rounded border-r border-[#E2E8F0] text-[10px] font-mono transition-colors ${
                 inkMode === "bw"
                   ? "bg-[#0F172A] text-white"
-                  : "bg-[#EFF6FF] text-[#1D4ED8]"
+                  : "bg-[#EFF6FF] text-[#1D4ED8] font-semibold"
               }`}
-              title="Toggle Monochrome Engineering Ink / Color View Planes"
+              title="Switch between Learning Color Mode and Monochrome Examination Mode"
             >
-              {inkMode === "bw" ? "B&W" : "Color"}
+              {inkMode === "bw" ? "Exam B&W" : "Learning Color"}
             </button>
             <button
               type="button"

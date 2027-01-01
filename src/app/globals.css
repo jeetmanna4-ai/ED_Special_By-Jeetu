@@ -73,11 +73,11 @@ body {
 @keyframes drawSingleLineRedToNormal {
   0% {
     stroke-dashoffset: 100;
-    stroke: #dc2626;
+    stroke: var(--active-stroke, #0891b2);
   }
   78% {
     stroke-dashoffset: 0;
-    stroke: #dc2626;
+    stroke: var(--active-stroke, #0891b2);
   }
   100% {
     stroke-dashoffset: 0;
@@ -98,15 +98,15 @@ body {
 @keyframes fadeStepRedToNormal {
   0% {
     opacity: 0;
-    stroke: #dc2626;
+    stroke: var(--active-stroke, #0891b2);
   }
   20% {
     opacity: 1;
-    stroke: #dc2626;
+    stroke: var(--active-stroke, #0891b2);
   }
   78% {
     opacity: 1;
-    stroke: #dc2626;
+    stroke: var(--active-stroke, #0891b2);
   }
   100% {
     opacity: 1;

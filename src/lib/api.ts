@@ -21,41 +21,127 @@ const API_BASE = (() => {
   return "http://127.0.0.1:8000";
 })();
 
+export type ApiErrorCategory =
+  | "offline"
+  | "connectivity"
+  | "timeout"
+  | "auth"
+  | "rate_limit"
+  | "calculation"
+  | "unsupported"
+  | "invalid_ai"
+  | "backend";
+
+export class ApiRequestError extends Error {
+  category: ApiErrorCategory;
+  status?: number;
+  retryable: boolean;
+
+  constructor(
+    message: string,
+    category: ApiErrorCategory,
+    status?: number,
+    retryable = true
+  ) {
+    super(message);
+    this.name = "ApiRequestError";
+    this.category = category;
+    this.status = status;
+    this.retryable = retryable;
+  }
+}
+
+export const AI_CONNECTIVITY_MESSAGE =
+  "AI IS NOT RESPONDING\nA connectivity problem prevented the question from being analysed.\nPlease check your internet connection and try again.";
+
 async function fetchWithTimeout(
   url: string,
   options: RequestInit = {},
   timeoutMs = 15000
 ): Promise<Response> {
+  if (typeof navigator !== "undefined" && !navigator.onLine) {
+    throw new ApiRequestError(AI_CONNECTIVITY_MESSAGE, "offline", undefined, true);
+  }
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     return await fetch(url, { ...options, signal: controller.signal });
   } catch (err: unknown) {
     if (err instanceof DOMException && err.name === "AbortError") {
-      throw new Error("Request timed out. The server or AI model took too long to respond.");
+      throw new ApiRequestError(
+        "AI IS NOT RESPONDING\nRequest timed out while waiting for the analysis service.\nPlease check your connection and try again.",
+        "timeout",
+        408,
+        true
+      );
     }
     if (typeof navigator !== "undefined" && !navigator.onLine) {
-      throw new Error("Your device appears to be offline. Please check your network connection.");
+      throw new ApiRequestError(AI_CONNECTIVITY_MESSAGE, "offline", undefined, true);
     }
-    const target = API_BASE || (typeof window !== "undefined" ? `${window.location.origin}/api` : "/api");
-    throw new Error(
-      `Cannot connect to the Jeetu Drafting Studio backend (${target}). Please ensure the backend server is running.`
-    );
+    throw new ApiRequestError(AI_CONNECTIVITY_MESSAGE, "connectivity", undefined, true);
   } finally {
     clearTimeout(timer);
   }
 }
 
-async function parseErrorDetail(res: Response, fallback: string): Promise<string> {
+async function buildHttpError(res: Response, fallback: string): Promise<ApiRequestError> {
+  let detail = "";
   try {
     const data = await res.json();
     if (typeof data?.detail === "string" && data.detail.trim()) {
-      return data.detail;
+      detail = data.detail.trim();
     }
-    return fallback;
   } catch {
-    return `${fallback} (HTTP ${res.status})`;
+    detail = "";
   }
+  const st = res.status;
+  if (st === 401 || st === 403) {
+    return new ApiRequestError(
+      detail || `API Authentication Error (${st}): Credentials or permission check failed.`,
+      "auth",
+      st,
+      false
+    );
+  }
+  if (st === 429) {
+    return new ApiRequestError(
+      detail || "Rate Limit Reached (429): Too many requests. Please wait briefly and try again.",
+      "rate_limit",
+      st,
+      true
+    );
+  }
+  if (st === 408 || st === 504) {
+    return new ApiRequestError(
+      detail || "AI IS NOT RESPONDING\nThe server timed out while processing your question.\nPlease try again.",
+      "timeout",
+      st,
+      true
+    );
+  }
+  if (st === 400 || st === 422) {
+    const isUnsupported = /unsupported/i.test(detail);
+    return new ApiRequestError(
+      detail || fallback,
+      isUnsupported ? "unsupported" : "calculation",
+      st,
+      false
+    );
+  }
+  if (st === 502 || st === 503) {
+    return new ApiRequestError(
+      AI_CONNECTIVITY_MESSAGE,
+      "connectivity",
+      st,
+      true
+    );
+  }
+  return new ApiRequestError(
+    detail || `${fallback} (HTTP ${st})`,
+    "backend",
+    st,
+    true
+  );
 }
 
 export async function solveGeometry(
@@ -73,9 +159,13 @@ export async function solveGeometry(
     15000
   );
   if (!res.ok) {
-    throw new Error(await parseErrorDetail(res, "Failed to solve geometry"));
+    throw await buildHttpError(res, "Failed to calculate geometry");
   }
-  return res.json();
+  try {
+    return await res.json();
+  } catch {
+    throw new ApiRequestError("Invalid AI/Geometry JSON response received.", "invalid_ai", res.status, true);
+  }
 }
 
 export async function interpretQuestion(
@@ -94,9 +184,13 @@ export async function interpretQuestion(
     45000
   );
   if (!res.ok) {
-    throw new Error(await parseErrorDetail(res, "Question interpretation failed"));
+    throw await buildHttpError(res, "Question interpretation failed");
   }
-  return res.json();
+  try {
+    return await res.json();
+  } catch {
+    throw new ApiRequestError("Invalid AI response payload returned from interpretation service.", "invalid_ai", res.status, true);
+  }
 }
 
 export async function saveSolution(payload: {
@@ -116,7 +210,7 @@ export async function saveSolution(payload: {
     },
     12000
   );
-  if (!res.ok) throw new Error(await parseErrorDetail(res, "Failed to save solution"));
+  if (!res.ok) throw await buildHttpError(res, "Failed to save solution");
   return res.json();
 }
 
@@ -126,7 +220,7 @@ export async function listSavedSolutions() {
     { credentials: "include" },
     10000
   );
-  if (!res.ok) throw new Error(await parseErrorDetail(res, "Failed to list saved solutions"));
+  if (!res.ok) throw await buildHttpError(res, "Failed to list saved solutions");
   return res.json();
 }
 
@@ -136,7 +230,7 @@ export async function deleteSavedSolution(id: number) {
     { method: "DELETE", credentials: "include" },
     10000
   );
-  if (!res.ok) throw new Error(await parseErrorDetail(res, "Failed to delete solution"));
+  if (!res.ok) throw await buildHttpError(res, "Failed to delete solution");
   return res.json();
 }
 
@@ -156,11 +250,14 @@ export async function chatWithEngineeringModel(payload: {
     },
     45000
   );
-  if (!res.ok) throw new Error(await parseErrorDetail(res, "Failed to get AI tutor response"));
+  if (!res.ok) throw await buildHttpError(res, "Failed to get AI tutor response");
   return res.json() as Promise<{
     reply: string;
     provider: string;
     model: string;
+    suggested_parameters?: Record<string, unknown> | null;
+    suggested_topic?: string | null;
+    mutation_summary?: string[];
     warnings?: string[];
   }>;
 }

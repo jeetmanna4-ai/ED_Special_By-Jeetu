@@ -44,6 +44,19 @@ def _enrich_measurements(
     scale_den: float,
     scale_factor: float,
 ) -> GeometrySolution:
+    prov = raw_params.get("parameter_provenance")
+    if isinstance(prov, dict) and prov:
+        sol_expl = dict(sol.explanation or {})
+        sol_expl["parameter_provenance"] = prov
+        sol.explanation = sol_expl
+        assumed_warns = [
+            f"Assumed {k} = {v.get('value')}: {v.get('reason')}"
+            for k, v in prov.items()
+            if isinstance(v, dict) and v.get("is_assumed")
+        ]
+        if assumed_warns:
+            sol.warnings = list(dict.fromkeys([*(sol.warnings or []), *assumed_warns]))
+
     if topic == "scales":
         return sol
 
@@ -186,6 +199,7 @@ def dispatch_geometry_solver(topic: str, parameters: Dict[str, Any]) -> Geometry
         )
     elif t == "curves":
         raw_po = p.get("point_offset")
+        raw_tn = p.get("show_tangent_normal")
         sol = solve_engineering_curve(
             curve_type=p.get("curve_type", "cycloid"),
             radius=_safe_float(p.get("radius"), 25.0) * sf,
@@ -195,6 +209,8 @@ def dispatch_geometry_solver(topic: str, parameters: Dict[str, Any]) -> Geometry
             sides=int(_safe_float(p.get("sides"), 4)),
             point_offset=_safe_float(raw_po, 25.0) * sf if raw_po is not None else None,
             rolling_direction="counterclockwise" if str(p.get("rolling_direction", "")).lower() == "counterclockwise" else "clockwise",
+            divisions=int(_safe_float(p.get("divisions"), 12)),
+            show_tangent_normal=True if raw_tn is None else bool(raw_tn),
         )
     elif t == "points":
         sol = solve_point_projection(

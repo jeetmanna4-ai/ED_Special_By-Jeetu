@@ -96,6 +96,8 @@ const TOPIC_DEFAULTS: Record<EDTopic, Record<string, unknown>> = {
     rolling_direction: "clockwise",
     pitch: 60,
     turns: 1,
+    divisions: 12,
+    show_tangent_normal: true,
   },
   points: {
     label: "A",
@@ -366,7 +368,7 @@ export function StudioWorkspace({
 
   const [currentStep, setCurrentStep] = useState<number>(99);
   const [playing, setPlaying] = useState(false);
-  const [speed, setSpeed] = useState<number>(1);
+  const [speed, setSpeed] = useState<number>(0.5);
   const [stepByStep, setStepByStep] = useState<boolean>(false);
   const [paramHistory, setParamHistory] = useState<Record<string, unknown>[]>([]);
   const [paramFuture, setParamFuture] = useState<Record<string, unknown>[]>([]);
@@ -779,6 +781,23 @@ export function StudioWorkspace({
           meta: `${res.provider} (${res.model})`,
         },
       ]);
+      if (res.suggested_parameters || res.suggested_topic) {
+        const nextTopic = ((res.suggested_topic as EDTopic) || topic) as EDTopic;
+        const nextParams = normalizeTopicParams(
+          nextTopic,
+          res.suggested_parameters || params
+        );
+        savedToLibraryRef.current = false;
+        questionEditedRef.current = false;
+        setParamHistory((h) => [...h.slice(-19), params]);
+        setParamFuture([]);
+        setTopic(nextTopic);
+        setParams(nextParams);
+        if (res.mutation_summary && res.mutation_summary.length > 0) {
+          setInterpretNotice(`AI Updated: ${res.mutation_summary.join(" · ")}`);
+        }
+        await runSolve(nextTopic, nextParams, undefined, originalQuestion);
+      }
     } catch (err: unknown) {
       setChatMessages((prev) => [
         ...prev,
@@ -1297,9 +1316,30 @@ export function StudioWorkspace({
           </div>
 
           {error && (
-            <div className="m-3 p-3 rounded-md bg-[#FFFBEB] border border-[#FDE68A] text-[#92400E] text-xs flex items-start gap-2">
-              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-[#D97706]" />
-              <span>{error}</span>
+            <div
+              role="alert"
+              className="m-3 p-3 rounded-md bg-[#FFF1F2] border border-[#FECDD3] text-[#BE123C] text-xs flex flex-col gap-2"
+            >
+              <div className="flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-[#E11D48]" />
+                <span className="whitespace-pre-line font-medium leading-relaxed">{error}</span>
+              </div>
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  disabled={loading}
+                  onClick={() => {
+                    if (originalQuestion.trim()) {
+                      void handleGenerateSolution(originalQuestion, true);
+                    } else {
+                      void runSolve(topic, params);
+                    }
+                  }}
+                  className="px-2.5 py-1 rounded bg-white hover:bg-[#FFE4E6] border border-[#FDA4AF] text-[#9F1239] text-[11px] font-semibold transition-colors"
+                >
+                  Retry Analysis
+                </button>
+              </div>
             </div>
           )}
 
@@ -1498,6 +1538,18 @@ export function StudioWorkspace({
                     <ParamNumber label="Pitch / H (mm)" value={Number(params.pitch ?? 60)} onChange={(v) => updateParam("pitch", v)} />
                   )}
                   <ParamNumber label="Turns / Revs" value={Number(params.turns ?? 1)} onChange={(v) => updateParam("turns", v)} />
+                  <ParamNumber
+                    label="Divisions"
+                    value={Number(params.divisions ?? 12)}
+                    onChange={(v) => updateParam("divisions", Math.max(6, Math.min(36, Math.round(v))))}
+                  />
+                  <ParamSelect
+                    label="Tangent & Normal"
+                    value={params.show_tangent_normal === false ? "hide" : "show"}
+                    options={["show", "hide"]}
+                    optionLabels={{ show: "Show (T & N)", hide: "Hide Unless Asked" }}
+                    onChange={(v) => updateParam("show_tangent_normal", v === "show")}
+                  />
                   {String(params.curve_type ?? "") === "involute_polygon" && (
                     <ParamNumber label="Polygon Sides" value={Number(params.sides ?? 4)} onChange={(v) => updateParam("sides", v)} />
                   )}
@@ -1750,6 +1802,24 @@ export function StudioWorkspace({
                       {solution.instruments.join(", ")}
                     </div>
                   )}
+                  {solution.explanation.parameter_provenance &&
+                    Object.values(solution.explanation.parameter_provenance).some((m) => m.is_assumed) && (
+                      <div className="mt-2 p-2 rounded bg-[#FFFBEB] border border-[#FDE68A] text-[10.5px] text-[#78350F] space-y-1">
+                        <div className="font-mono font-semibold text-[#92400E] uppercase tracking-wide">
+                          Declared Software Defaults / Assumptions
+                        </div>
+                        {Object.entries(solution.explanation.parameter_provenance)
+                          .filter(([, meta]) => meta.is_assumed)
+                          .map(([k, meta]) => (
+                            <div key={k} className="leading-snug">
+                              <strong className="font-mono">{k}:</strong>{" "}
+                              {String(meta.value)}
+                              {meta.unit && !["bool", "dir", "ratio", "unit"].includes(meta.unit) ? ` ${meta.unit}` : ""}{" "}
+                              <span className="text-[#92400E]/85">— {meta.reason}</span>
+                            </div>
+                          ))}
+                      </div>
+                    )}
                 </div>
               )}
             </div>
@@ -2143,6 +2213,7 @@ export function StudioWorkspace({
                 >
                   <option value={0.25}>0.25x</option>
                   <option value={0.5}>0.5x</option>
+                  <option value={0.75}>0.75x</option>
                   <option value={1}>1x</option>
                   <option value={1.5}>1.5x</option>
                   <option value={2}>2x</option>
@@ -2192,11 +2263,17 @@ export function StudioWorkspace({
             </div>
 
             {activeStepObj && (
-              <div className="flex flex-col gap-1 text-xs text-[#0F172A]">
+              <div
+                aria-live="polite"
+                className="flex flex-col gap-1.5 p-2 rounded-md bg-white border border-[#CBD5E1] text-xs text-[#0F172A] shadow-2xs"
+              >
                 <div className="flex items-start sm:items-center justify-between gap-2">
-                  <div className="min-w-0 flex-1">
-                    <span className="font-mono font-semibold text-[#2563EB] mr-2">
-                      Step {activeStepObj.step}: {activeStepObj.title}
+                  <div className="min-w-0 flex-1 leading-snug">
+                    <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-[#ECFEFF] border border-[#A5F3FC] text-[#0E7490] font-mono font-semibold text-[11px] mr-2">
+                      Step {activeStepObj.step}/{maxSteps}
+                    </span>
+                    <span className="font-semibold text-[#0F172A] mr-2">
+                      {activeStepObj.title}
                     </span>
                     <span className="text-[#475569]">{activeStepObj.description}</span>
                   </div>
@@ -2209,32 +2286,34 @@ export function StudioWorkspace({
                   </button>
                 </div>
                 {activeStepTelemetry && (
-                  <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 px-2 py-1 rounded bg-white border border-[#E2E8F0] text-[10.5px] font-mono text-[#334155]">
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-2 py-1 rounded bg-[#F8FAFC] border border-[#E2E8F0] text-[10.5px] font-mono text-[#334155]">
                     <span>
                       <strong className="text-[#0F172A]">Action:</strong>{" "}
                       {activeStepTelemetry.actionLabel}
                     </span>
                     {activeStepTelemetry.lengthMm && (
-                        <span>
-                          <strong className="text-[#0F172A]">Length:</strong>{" "}
-                          {activeStepTelemetry.lengthMm}
-                        </span>
-                      )}
+                      <span className="text-[#EA580C]">
+                        <strong>Length / Radius:</strong> {activeStepTelemetry.lengthMm}
+                      </span>
+                    )}
                     {activeStepTelemetry.angleDeg && (
-                        <span>
-                          <strong className="text-[#0F172A]">Angle:</strong>{" "}
-                          {activeStepTelemetry.angleDeg}
-                        </span>
-                      )}
+                      <span className="text-[#7C3AED]">
+                        <strong>Angle:</strong> {activeStepTelemetry.angleDeg}
+                      </span>
+                    )}
                     {activeStepTelemetry.fromPoint && activeStepTelemetry.toPoint && (
-                      <span>
-                        <strong className="text-[#0F172A]">Points:</strong>{" "}
-                        {activeStepTelemetry.fromPoint} → {activeStepTelemetry.toPoint}
+                      <span className="text-[#059669]">
+                        <strong>Points:</strong> {activeStepTelemetry.fromPoint} → {activeStepTelemetry.toPoint}
                       </span>
                     )}
                     {activeStepTelemetry.formula && (
-                      <span className="text-[#1D4ED8]">
+                      <span className="text-[#2563EB]">
                         <strong>Formula:</strong> {activeStepTelemetry.formula}
+                      </span>
+                    )}
+                    {activeStepTelemetry.purpose && (
+                      <span className="text-[#475569] basis-full sm:basis-auto">
+                        <strong className="text-[#0F172A]">Purpose:</strong> {activeStepTelemetry.purpose}
                       </span>
                     )}
                   </div>

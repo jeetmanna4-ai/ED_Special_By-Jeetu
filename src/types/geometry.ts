@@ -155,9 +155,18 @@ export interface GeometrySolution {
     verification?: string;
     common_mistake?: string;
     exam_answer?: string;
+    parameter_provenance?: Record<string, ParameterProvenanceItem>;
   };
   validated: boolean;
   warnings: string[];
+}
+
+export interface ParameterProvenanceItem {
+  value: unknown;
+  unit?: string | null;
+  source: "user" | "default" | "derived";
+  is_assumed: boolean;
+  reason: string;
 }
 
 export interface InterpretationResult {
@@ -169,6 +178,8 @@ export interface InterpretationResult {
   clarification_question?: string | null;
   missing_fields: string[];
   understanding?: Record<string, unknown> | null;
+  parameter_provenance?: Record<string, ParameterProvenanceItem>;
+  assumed_notes?: string[];
   provider: string;
 }
 

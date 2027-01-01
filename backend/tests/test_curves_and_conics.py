@@ -196,13 +196,174 @@ def test_conics_focus_directrix_parabola_hyperbola_and_trammel():
     assert bad_e.clarification_needed is True
 
 
-def test_incomplete_curve_prompts_clarification_instead_of_inventing():
-    r = client.post("/api/interpret", data={"text": "Draw an epicycloid."})
-    assert r.status_code == 200
-    d = r.json()
-    assert d["topic"] == "curves"
-    assert d["clarification_needed"] is True
-    assert d["missing_fields"]
+def test_part17_acceptance_defaults_provenance_and_chat_mutations():
+    # TEST 1 — Simple Cycloid Without Parameters (declared defaults + no tangent/normal unless requested)
+    r1 = client.post("/api/interpret", data={"text": "Draw a cycloid."})
+    assert r1.status_code == 200
+    d1 = r1.json()
+    assert d1["topic"] == "curves"
+    assert d1["clarification_needed"] is False
+    p1 = d1["parameters"]
+    assert p1["curve_type"] == "cycloid"
+    assert p1["radius"] == 25.0
+    assert p1["rolling_direction"] == "clockwise"
+    assert p1["turns"] == 1.0
+    assert p1["divisions"] == 12
+    assert p1["show_tangent_normal"] is False
+    assert d1["parameter_provenance"]["radius"]["is_assumed"] is True
+    sol1 = client.post("/api/solve", json={"topic": "curves", "parameters": p1}).json()
+    assert not any(ln.get("id") in ("crv_tangent", "crv_normal") for ln in sol1["lines"])
+
+    # TEST 2 — Simple Epicycloid Without Parameters (declared defaults + complete 2-rev closure)
+    r2 = client.post("/api/interpret", data={"text": "Draw an epicycloid."})
+    assert r2.status_code == 200
+    d2 = r2.json()
+    assert d2["topic"] == "curves"
+    assert d2["clarification_needed"] is False
+    p2 = d2["parameters"]
+    assert p2["curve_type"] == "epicycloid"
+    assert p2["directing_radius"] == 50.0
+    assert p2["radius"] == 25.0
+    assert p2["rolling_direction"] == "counterclockwise"
+    assert p2["turns"] == 2.0
+    assert p2["show_tangent_normal"] is False
+    assert d2["parameter_provenance"]["directing_radius"]["is_assumed"] is True
+
+    # TEST 3 — Epicycloid With User Values Only (40 mm rolls outside 120 mm -> 3-rev full closure)
+    r3 = client.post(
+        "/api/interpret",
+        data={"text": "A circle of 40 mm diameter rolls outside a directing circle of 120 mm diameter."},
+    )
+    assert r3.status_code == 200
+    d3 = r3.json()
+    assert d3["clarification_needed"] is False
+    p3 = d3["parameters"]
+    assert p3["curve_type"] == "epicycloid"
+    assert p3["radius"] == 20.0
+    assert p3["directing_radius"] == 60.0
+    assert p3["turns"] == 3.0
+    assert d3["parameter_provenance"]["radius"]["is_assumed"] is False
+    assert d3["parameter_provenance"]["directing_radius"]["is_assumed"] is False
+    sol3 = client.post("/api/solve", json={"topic": "curves", "parameters": p3}).json()
+    calcs3 = {c["label"]: c["value"] for c in sol3["calculations"]}
+    assert calcs3["Closure Revolutions"] == "3"
+    assert math.isclose(float(calcs3["Subtended Sector Angle"]), 360.0, rel_tol=1e-3)
+
+    # TEST 4 — Diagonal Scale Missing RF (explicit sheet assumption, never pretends RF was given)
+    r4 = client.post("/api/interpret", data={"text": "Construct a diagonal scale to read metres and decimetres."})
+    assert r4.status_code == 200
+    d4 = r4.json()
+    assert d4["topic"] == "scales"
+    assert d4["parameters"]["scale_type"] == "diagonal"
+    assert d4["parameters"]["max_unit"] == "m"
+    assert d4["parameter_provenance"]["rf_denominator"]["is_assumed"] is True
+    assert "omitted" in d4["parameters"]["rf_derivation"].lower()
+
+    # TEST 5 — Polygon default side 40 mm vs missing type clarification + missing conic clarification
+    r5 = client.post("/api/interpret", data={"text": "Construct a regular hexagon."})
+    assert r5.status_code == 200
+    d5 = r5.json()
+    assert d5["topic"] == "intro"
+    assert d5["clarification_needed"] is False
+    assert d5["parameters"]["sides"] == 6
+    assert d5["parameters"]["length"] == 40.0
+    assert d5["parameter_provenance"]["length"]["is_assumed"] is True
+
+    r5_bare = client.post("/api/interpret", data={"text": "Construct a regular polygon."})
+    assert r5_bare.status_code == 200
+    assert r5_bare.json()["clarification_needed"] is True
+
+    r_conic_bare = client.post("/api/interpret", data={"text": "Draw an ellipse."})
+    assert r_conic_bare.status_code == 200
+    assert r_conic_bare.json()["clarification_needed"] is True
+
+    # TEST 6 — Straight Line Preserved With User Provenance
+    r6 = client.post(
+        "/api/interpret",
+        data={
+            "text": "A line AB 70 mm long has end A 15 mm above HP and 20 mm in front of VP. "
+            "The line is inclined at 30 deg to HP and 45 deg to VP. Draw its projections."
+        },
+    )
+    assert r6.status_code == 200
+    d6 = r6.json()
+    assert d6["topic"] == "lines"
+    assert d6["clarification_needed"] is False
+    p6 = d6["parameters"]
+    assert p6["true_length"] == 70.0
+    assert p6["theta_deg"] == 30.0
+    assert p6["phi_deg"] == 45.0
+    assert d6["parameter_provenance"]["true_length"]["is_assumed"] is False
+
+    # TEST 7 — AI Assistant Chat Live Studio Mutations (diameter, divisions=24, tangent/normal, epicycloid, third-angle)
+    base_sol = client.post("/api/solve", json={"topic": "curves", "parameters": p1}).json()
+    c1 = client.post(
+        "/api/nvidia/chat",
+        json={
+            "message": "Change the rolling circle diameter to 60 mm.",
+            "topic": "curves",
+            "parameters": p1,
+            "current_step": 1,
+            "solution_summary": base_sol,
+        },
+    ).json()
+    assert c1["suggested_parameters"]["radius"] == 30.0
+    assert c1["mutation_summary"]
+
+    c2 = client.post(
+        "/api/nvidia/chat",
+        json={
+            "message": "Use 24 divisions instead of 12.",
+            "topic": "curves",
+            "parameters": c1["suggested_parameters"],
+            "current_step": 2,
+            "solution_summary": base_sol,
+        },
+    ).json()
+    assert c2["suggested_parameters"]["divisions"] == 24
+    sol_24 = client.post("/api/solve", json={"topic": "curves", "parameters": c2["suggested_parameters"]}).json()
+    pts_24 = {el["data"]["label"] for el in sol_24["projections_2d"] if el["kind"] == "point"}
+    assert "P24" in pts_24 and "C24" in pts_24
+
+    c3 = client.post(
+        "/api/nvidia/chat",
+        json={
+            "message": "Show tangent and normal.",
+            "topic": "curves",
+            "parameters": c2["suggested_parameters"],
+            "current_step": 3,
+            "solution_summary": sol_24,
+        },
+    ).json()
+    assert c3["suggested_parameters"]["show_tangent_normal"] is True
+    sol_tn = client.post("/api/solve", json={"topic": "curves", "parameters": c3["suggested_parameters"]}).json()
+    assert any(el["kind"] == "line" and "#7c3aed" in str(el["data"].get("color", "")).lower() for el in sol_tn["projections_2d"])
+
+    c4 = client.post(
+        "/api/nvidia/chat",
+        json={
+            "message": "Change this cycloid to an epicycloid.",
+            "topic": "curves",
+            "parameters": c3["suggested_parameters"],
+            "current_step": 1,
+            "solution_summary": sol_tn,
+        },
+    ).json()
+    assert c4["suggested_topic"] == "curves"
+    assert c4["suggested_parameters"]["curve_type"] == "epicycloid"
+    assert c4["suggested_parameters"]["rolling_direction"] == "counterclockwise"
+
+    c5 = client.post(
+        "/api/nvidia/chat",
+        json={
+            "message": "Change to third-angle projection.",
+            "topic": "lines",
+            "parameters": p6,
+            "current_step": 1,
+            "solution_summary": base_sol,
+        },
+    ).json()
+    assert c5["suggested_parameters"]["convention"] == "third_angle"
 
 
 def test_a_to_j_explanations_and_capabilities_persistent_registry():

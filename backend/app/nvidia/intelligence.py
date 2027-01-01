@@ -16,6 +16,11 @@ from ..geometry.lines import resolve_line_geometry_params
 from ..geometry.scales import select_clean_max_capacity
 from ..knowledge import KNOWLEDGE_RETRIEVER
 from ..security import SECURITY_MONITOR, sanitize_filename, scrub_sensitive_text
+from ..ai.defaults import (
+    build_parameter_provenance,
+    compute_curve_closure_revolutions,
+    format_assumed_summary,
+)
 from ..ai.parser import (
     InterpretationResult,
     extract_text_from_pdf,
@@ -33,7 +38,226 @@ class ChatResponse(BaseModel):
     model: str
     suggested_parameters: Optional[Dict[str, Any]] = None
     suggested_topic: Optional[str] = None
+    mutation_summary: List[str] = Field(default_factory=list)
     warnings: List[str] = Field(default_factory=list)
+
+
+def _detect_chat_state_mutation(
+    message: str,
+    topic: str,
+    parameters: Dict[str, Any],
+) -> tuple[str, Dict[str, Any], List[str]]:
+    """
+    Parse natural-language editing instructions from the AI Assistant into
+    validated parameter/topic mutations synchronized with the Drafting Studio (Part 9 + TEST 7).
+    """
+    low = (message or "").strip().lower()
+    if not low:
+        return topic, dict(parameters), []
+
+    mutated_topic = topic
+    p = {k: v for k, v in (parameters or {}).items()}
+    changes: List[str] = []
+
+    is_edit_intent = any(
+        w in low
+        for w in (
+            "change ",
+            "switch ",
+            "set ",
+            "make ",
+            "convert ",
+            "use ",
+            "update ",
+            "modify ",
+            "turn ",
+            "show tangent",
+            "add tangent",
+            "hide tangent",
+            "remove tangent",
+            "instead of",
+        )
+    )
+    if not is_edit_intent:
+        return mutated_topic, p, []
+
+    def _to_mm_str(val_s: str, unit_s: Optional[str]) -> float:
+        v = float(val_s)
+        return v * 10.0 if (unit_s or "").lower() == "cm" else v
+
+    # 1. Projection convention switches (valid across orthographic modules)
+    if "third angle" in low or "third-angle" in low or "3rd angle" in low:
+        if p.get("convention") != "third_angle":
+            p["convention"] = "third_angle"
+            changes.append("Projection convention changed to Third-Angle Projection")
+    elif "first angle" in low or "first-angle" in low or "1st angle" in low:
+        if p.get("convention") != "first_angle":
+            p["convention"] = "first_angle"
+            changes.append("Projection convention changed to First-Angle Projection")
+
+    # 2. Curve type transitions (e.g. "Change this cycloid to an epicycloid")
+    target_curve: Optional[str] = None
+    curve_aliases = [
+        ("prolate epicycloid", "prolate_epicycloid"),
+        ("curtate epicycloid", "curtate_epicycloid"),
+        ("prolate hypocycloid", "prolate_hypocycloid"),
+        ("curtate hypocycloid", "curtate_hypocycloid"),
+        ("prolate cycloid", "prolate_cycloid"),
+        ("curtate cycloid", "curtate_cycloid"),
+        ("epicycloid", "epicycloid"),
+        ("hypocycloid", "hypocycloid"),
+        ("cycloid", "cycloid"),
+        ("involute of a circle", "involute_circle"),
+        ("involute of circle", "involute_circle"),
+        ("archimedean spiral", "archimedean_spiral"),
+    ]
+    for phrase, ctype_val in curve_aliases:
+        if re.search(rf"(?:to|into|as)\s+(?:an?\s+)?{re.escape(phrase)}\b", low) or (
+            mutated_topic == "curves" and phrase in low and any(v in low for v in ("change", "switch", "convert"))
+        ):
+            target_curve = ctype_val
+            break
+
+    if target_curve is not None:
+        mutated_topic = "curves"
+        if p.get("curve_type") != target_curve:
+            p["curve_type"] = target_curve
+            changes.append(f"Curve type changed to {target_curve.replace('_', ' ')}")
+        r_curr = _coerce_float(p.get("radius"), 25.0)
+        if "epicycloid" in target_curve or "hypocycloid" in target_curve:
+            if p.get("directing_radius") is None or _coerce_float(p.get("directing_radius"), 0.0) <= 0:
+                p["directing_radius"] = max(50.0, round(r_curr * 2.0, 2))
+            p["rolling_direction"] = "counterclockwise" if "epicycloid" in target_curve else "clockwise"
+            dir_curr = _coerce_float(p.get("directing_radius"), 50.0)
+            cl_turns, _ = compute_curve_closure_revolutions(dir_curr, r_curr)
+            p["turns"] = cl_turns
+            changes.append(
+                f"Configured {p['rolling_direction']} rolling on D_fixed = {2 * dir_curr:g} mm ({cl_turns:g} closure rev)"
+            )
+        elif "cycloid" in target_curve:
+            p["rolling_direction"] = "clockwise"
+            p["turns"] = 1.0
+
+    # 3. Divisions toggle ("Use 24 divisions instead of 12")
+    div_m = re.search(r"(?:use|set|with|to|into)\s+(\d{1,2})\s*(?:equal\s+)?(?:divisions?|parts?|sectors?)", low)
+    if div_m:
+        new_div = max(6, min(36, int(div_m.group(1))))
+        p["divisions"] = new_div
+        changes.append(f"Construction divisions updated to {new_div}")
+
+    # 4. Tangent & Normal visibility
+    if any(k in low for k in ("hide tangent", "remove tangent", "without tangent", "don't show tangent")):
+        p["show_tangent_normal"] = False
+        changes.append("Tangent & Normal hidden")
+    elif re.search(r"\b(?:show|add|draw|include|with)\b.*\b(?:tangent|normal)\b", low):
+        p["show_tangent_normal"] = True
+        changes.append("Tangent & Normal enabled")
+
+    # 5. Curve / geometry dimensions ("Change the rolling circle diameter to 60 mm")
+    roll_d_m = re.search(
+        r"(?:rolling|generating)\s*(?:circle\s*)?(?:diameter|dia\.?|d)\s*(?:to|as|=|of)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?",
+        low,
+    )
+    roll_r_m = re.search(
+        r"(?:rolling|generating)\s*(?:circle\s*)?(?:radius|r)\s*(?:to|as|=|of)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?",
+        low,
+    )
+    dir_d_m = re.search(
+        r"(?:directing|fixed|base)\s*(?:circle\s*)?(?:diameter|dia\.?|d)\s*(?:to|as|=|of)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?",
+        low,
+    )
+    dir_r_m = re.search(
+        r"(?:directing|fixed|base)\s*(?:circle\s*)?(?:radius|r)\s*(?:to|as|=|of)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?",
+        low,
+    )
+    if roll_d_m:
+        old_r = _coerce_float(p.get("radius"), 25.0)
+        new_d = _to_mm_str(roll_d_m.group(1), roll_d_m.group(2))
+        new_r = round(new_d / 2.0, 3)
+        p["radius"] = new_r
+        if abs(_coerce_float(p.get("point_offset"), old_r) - old_r) < 1e-3:
+            p["point_offset"] = new_r
+        changes.append(f"Rolling circle diameter changed to {new_d:g} mm (r = {new_r:g} mm)")
+    elif roll_r_m:
+        old_r = _coerce_float(p.get("radius"), 25.0)
+        new_r = _to_mm_str(roll_r_m.group(1), roll_r_m.group(2))
+        p["radius"] = new_r
+        if abs(_coerce_float(p.get("point_offset"), old_r) - old_r) < 1e-3:
+            p["point_offset"] = new_r
+        changes.append(f"Rolling circle radius changed to {new_r:g} mm")
+    elif mutated_topic == "curves" and not dir_d_m and not dir_r_m:
+        gen_d = re.search(r"\bdiameter\s*(?:to|as|=|of)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?", low)
+        gen_r = re.search(r"\bradius\s*(?:to|as|=|of)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?", low)
+        if gen_d:
+            old_r = _coerce_float(p.get("radius"), 25.0)
+            new_r = round(_to_mm_str(gen_d.group(1), gen_d.group(2)) / 2.0, 3)
+            p["radius"] = new_r
+            if abs(_coerce_float(p.get("point_offset"), old_r) - old_r) < 1e-3:
+                p["point_offset"] = new_r
+            changes.append(f"Circle diameter updated to {2 * new_r:g} mm (r = {new_r:g} mm)")
+        elif gen_r:
+            old_r = _coerce_float(p.get("radius"), 25.0)
+            new_r = _to_mm_str(gen_r.group(1), gen_r.group(2))
+            p["radius"] = new_r
+            if abs(_coerce_float(p.get("point_offset"), old_r) - old_r) < 1e-3:
+                p["point_offset"] = new_r
+            changes.append(f"Circle radius updated to {new_r:g} mm")
+
+    if dir_d_m:
+        new_dr = round(_to_mm_str(dir_d_m.group(1), dir_d_m.group(2)) / 2.0, 3)
+        p["directing_radius"] = new_dr
+        changes.append(f"Directing circle diameter updated to {2 * new_dr:g} mm (R = {new_dr:g} mm)")
+    elif dir_r_m:
+        new_dr = _to_mm_str(dir_r_m.group(1), dir_r_m.group(2))
+        p["directing_radius"] = new_dr
+        changes.append(f"Directing circle radius updated to {new_dr:g} mm")
+
+    if (
+        mutated_topic == "curves"
+        and str(p.get("curve_type", "")) in ("epicycloid", "hypocycloid", "prolate_epicycloid", "curtate_epicycloid", "prolate_hypocycloid", "curtate_hypocycloid")
+        and (roll_d_m or roll_r_m or dir_d_m or dir_r_m)
+    ):
+        cl_turns, _ = compute_curve_closure_revolutions(
+            _coerce_float(p.get("directing_radius"), 50.0),
+            _coerce_float(p.get("radius"), 25.0),
+        )
+        p["turns"] = cl_turns
+        changes.append(f"Recomputed closure revolutions to {cl_turns:g}")
+
+    # 6. Additional cross-topic numeric edits (Line / Scale / Solid / Conic / Intro)
+    tl_m = re.search(r"true\s+length\s*(?:to|as|=)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?", low)
+    if tl_m and mutated_topic == "lines":
+        v = _to_mm_str(tl_m.group(1), tl_m.group(2))
+        p["true_length"] = v
+        changes.append(f"True length updated to {v:g} mm")
+
+    rf_m = re.search(r"\brf\s*(?:to|as|=)?\s*(\d+)\s*[:/]\s*(\d+)\b", low)
+    if rf_m and mutated_topic == "scales":
+        p["rf_numerator"] = float(rf_m.group(1))
+        p["rf_denominator"] = float(rf_m.group(2))
+        p["rf_derivation"] = f"RF = {p['rf_numerator']:g}/{p['rf_denominator']:g} (Updated via Assistant)"
+        changes.append(f"Scale RF updated to {rf_m.group(1)}:{rf_m.group(2)}")
+
+    maj_m = re.search(r"major\s+axis\s*(?:to|as|=)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?", low)
+    if maj_m and mutated_topic == "conics":
+        v = _to_mm_str(maj_m.group(1), maj_m.group(2))
+        p["major_axis"] = v
+        changes.append(f"Major axis updated to {v:g} mm")
+
+    min_m = re.search(r"minor\s+axis\s*(?:to|as|=)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?", low)
+    if min_m and mutated_topic == "conics":
+        v = _to_mm_str(min_m.group(1), min_m.group(2))
+        p["minor_axis"] = v
+        changes.append(f"Minor axis updated to {v:g} mm")
+
+    if mutated_topic == "curves" and p.get("parameter_provenance") and changes:
+        prov = dict(p.get("parameter_provenance") or {})
+        for key in ("radius", "directing_radius", "divisions", "show_tangent_normal", "turns", "curve_type", "rolling_direction"):
+            if key in p and key in prov:
+                prov[key] = {**prov[key], "value": p[key], "source": "user", "is_assumed": False, "reason": "Updated by user via AI Assistant."}
+        p["parameter_provenance"] = prov
+
+    return mutated_topic, p, changes
 
 
 def _extract_json_block(text: Optional[str]) -> Dict[str, Any]:
@@ -314,6 +538,13 @@ def _normalize_and_validate_result(res: InterpretationResult, source_text: str) 
             p["max_length_value"] = select_clean_max_capacity(p["target_reading"])
         if p.get("rf_derivation") is None:
             p["rf_derivation"] = str(det_p.get("rf_derivation") or "")
+        if source_text.strip() and det and det.topic == "scales" and "rf_denominator" not in det_explicit and "rf_numerator" not in det_explicit:
+            # Never pretend an omitted RF in text was supplied by user; apply declared sheet assumption
+            p["rf_numerator"] = _coerce_float(det_p.get("rf_numerator"), 1.0)
+            p["rf_denominator"] = _coerce_float(det_p.get("rf_denominator"), 50.0)
+            p["rf_derivation"] = str(det_p.get("rf_derivation") or p.get("rf_derivation") or "")
+            if "max_length_value" not in det_explicit and "max_length_value" in det_p:
+                p["max_length_value"] = _coerce_float(det_p.get("max_length_value"), p["max_length_value"])
     if res.topic == "planes" and p.get("shape") not in ("triangle", "square", "rectangle", "circle", "pentagon", "hexagon"):
         p["shape"] = (det.parameters.get("shape") if det and det.topic == "planes" else None) or "pentagon"
     if res.topic == "conics":
@@ -415,11 +646,33 @@ def _normalize_and_validate_result(res: InterpretationResult, source_text: str) 
             p["rolling_direction"] = str(det_p.get("rolling_direction") or "clockwise")
         if _coerce_float(p.get("sides"), 0.0) < 3.0:
             p["sides"] = int(_coerce_float(det_p.get("sides"), 4.0))
+        if source_text.strip() and det and det.topic == "curves":
+            if "turns" not in det_explicit and "turns" in det_p:
+                p["turns"] = _coerce_float(det_p.get("turns"), p["turns"])
+            if "divisions" not in det_explicit:
+                p["divisions"] = int(_coerce_float(det_p.get("divisions"), 12.0))
+            if "show_tangent_normal" not in det_explicit:
+                p["show_tangent_normal"] = bool(det_p.get("show_tangent_normal", False))
+            if "directing_radius" not in det_explicit and "directing_radius" in det_p:
+                p["directing_radius"] = _coerce_float(det_p.get("directing_radius"), 50.0)
+            if "radius" not in det_explicit and "radius" in det_p:
+                p["radius"] = _coerce_float(det_p.get("radius"), 25.0)
+            if "rolling_direction" not in det_explicit and "rolling_direction" in det_p:
+                p["rolling_direction"] = str(det_p.get("rolling_direction"))
 
     if det is not None and getattr(det, "understanding", None):
         res.understanding = dict(det.understanding)
         res.understanding["resolved_topic"] = res.topic
         res.understanding["resolved_parameters"] = dict(p)
+
+    if res.topic == "intro":
+        det_p = det.parameters if (det and det.topic == "intro") else {}
+        if _coerce_float(p.get("length"), 0.0) <= 0.0:
+            p["length"] = _coerce_float(det_p.get("length"), 40.0)
+        if _coerce_float(p.get("sides"), 0.0) < 3.0:
+            p["sides"] = int(_coerce_float(det_p.get("sides"), 6.0))
+        if not p.get("construction_type") and det_p.get("construction_type"):
+            p["construction_type"] = det_p["construction_type"]
 
     if res.topic == "points":
         p["hp_pos"] = _normalize_hp_pos(p.get("hp_pos"), "above")
@@ -524,6 +777,40 @@ def _normalize_and_validate_result(res: InterpretationResult, source_text: str) 
             p["isometric_mode"] = (det.parameters.get("isometric_mode") if det and det.topic == "isometric_orthographic" else None) or "isometric_view"
 
     res.parameters = p
+    if det is not None and det.topic == res.topic:
+        merged_prov = dict(det.parameter_provenance or {})
+        for k, meta in list(merged_prov.items()):
+            if k in p and p[k] != meta.get("value") and k not in det_explicit:
+                if not source_text.strip():
+                    merged_prov[k] = {
+                        **meta,
+                        "value": p[k],
+                        "source": "user",
+                        "is_assumed": False,
+                        "reason": "Extracted by multimodal AI model.",
+                    }
+                else:
+                    merged_prov[k] = {
+                        **meta,
+                        "value": p[k],
+                    }
+        res.parameter_provenance = merged_prov
+        res.assumed_notes = format_assumed_summary(merged_prov)
+        if res.assumed_notes:
+            res.parameters["parameter_provenance"] = merged_prov
+
+    # Enforce clarification on under-specified conics / bare polygon when source text omitted key choices
+    if (
+        source_text.strip()
+        and det is not None
+        and det.topic in ("conics", "intro")
+        and det.clarification_needed
+    ):
+        res.clarification_needed = True
+        res.clarification_question = det.clarification_question
+        res.missing_fields = list(det.missing_fields or [])
+        res.confidence = min(float(res.confidence or 0.6), 0.7)
+        return res
 
     # Verify geometric constraints and calibrate applied confidence cleanly to 95%
     valid_constraints = (contradiction_error is None) and _validate_extracted_constraints(res.topic, p)
@@ -732,9 +1019,40 @@ class NvidiaEngineeringIntelligence:
     ) -> ChatResponse:
         """
         Contextual Engineering Graphics Assistant beside the 2D/3D canvas.
-        Delivers detailed, verified, step-by-step teaching explanations grounded in
-        the active CAD geometry and BIS / N.D. Bhatt engineering drawing standards.
+        Supports live drafting parameter/topic commands and delivers detailed,
+        verified teaching explanations grounded in the active CAD geometry.
         """
+        eff_topic, eff_params, mutations = _detect_chat_state_mutation(user_message, topic, parameters)
+        eff_summary = dict(solution_summary or {})
+        if mutations:
+            try:
+                from ..geometry.dispatcher import dispatch_geometry_solver
+                re_sol = dispatch_geometry_solver(eff_topic, eff_params)
+                eff_summary = re_sol.model_dump()
+            except Exception:
+                pass
+            wants_deep_essay = bool(
+                re.search(r"\b(?:explain|why|how|guide|steps?|concept|derive|proof|full)\b", user_message.lower())
+            )
+            if not wants_deep_essay:
+                calcs = eff_summary.get("calculations", [])
+                calc_lines = "\n".join(
+                    f"- {c['label']}: {c['value']} {c.get('unit', '')}".strip() for c in calcs[:6]
+                )
+                reply_txt = (
+                    "Drafting Studio Updated Live:\n"
+                    + "\n".join(f"- {m}" for m in mutations)
+                    + (f"\n\nUpdated Geometry ({eff_summary.get('title', eff_topic)}):\n{calc_lines}" if calc_lines else "")
+                )
+                return ChatResponse(
+                    reply=reply_txt,
+                    provider="deterministic_live_editor",
+                    model="local_geometry_engine",
+                    suggested_topic=eff_topic,
+                    suggested_parameters=eff_params,
+                    mutation_summary=mutations,
+                )
+
         if nim_client.is_configured:
             system_prompt = (
                 "You are a seasoned Engineering Drawing & Descriptive Geometry instructor inside Jeetu Drafting Studio. "
@@ -770,16 +1088,17 @@ class NvidiaEngineeringIntelligence:
             rag_context = KNOWLEDGE_RETRIEVER.format_rag_context(f"{user_message} {topic}", topic=topic, max_chars=2400)
             citations = KNOWLEDGE_RETRIEVER.get_source_citations(topic)
             lean_summary = {
-                "title": solution_summary.get("title"),
-                "method": solution_summary.get("method"),
-                "projection_convention": solution_summary.get("projection_convention"),
-                "calculations": solution_summary.get("calculations", []),
-                "steps": solution_summary.get("steps", []),
-                "explanation": solution_summary.get("explanation", {}),
+                "title": eff_summary.get("title"),
+                "method": eff_summary.get("method"),
+                "projection_convention": eff_summary.get("projection_convention"),
+                "calculations": eff_summary.get("calculations", []),
+                "steps": eff_summary.get("steps", []),
+                "explanation": eff_summary.get("explanation", {}),
             }
             context = (
-                f"Active Module / Topic: {topic}\n"
-                f"Exact Input Parameters: {json.dumps(parameters)[:1500]}\n"
+                f"Active Module / Topic: {eff_topic}\n"
+                f"Exact Input Parameters: {json.dumps(eff_params)[:1500]}\n"
+                f"Applied Studio Updates From User Request: {', '.join(mutations) if mutations else 'None'}\n"
                 f"Current Construction Step Focused by Student: {current_step}\n"
                 f"Verified Knowledge Citations: {'; '.join(citations) if citations else 'Deterministic CAD Engine'}\n"
                 f"Retrieved Knowledge Context:\n{rag_context or 'None'}\n\n"
@@ -801,19 +1120,34 @@ class NvidiaEngineeringIntelligence:
                     reply=clean_reply or reply.strip(),
                     provider="nvidia_nim",
                     model=settings.NVIDIA_MODEL,
+                    suggested_topic=eff_topic if mutations else None,
+                    suggested_parameters=eff_params if mutations else None,
+                    mutation_summary=mutations,
                 )
             except NvidiaNimError as exc:
+                offline_txt = self._offline_grounded_reply(user_message, eff_topic, eff_params, current_step, eff_summary)
+                if mutations:
+                    offline_txt = "Drafting Studio Updated Live:\n" + "\n".join(f"- {m}" for m in mutations) + "\n\n" + offline_txt
                 return ChatResponse(
-                    reply=self._offline_grounded_reply(user_message, topic, parameters, current_step, solution_summary),
+                    reply=offline_txt,
                     provider="deterministic_fallback",
                     model="local_geometry_tutor",
+                    suggested_topic=eff_topic if mutations else None,
+                    suggested_parameters=eff_params if mutations else None,
+                    mutation_summary=mutations,
                     warnings=[f"NVIDIA NIM unavailable ({scrub_sensitive_text(str(exc), max_len=80)}). Using grounded geometry tutor."],
                 )
 
+        offline_txt = self._offline_grounded_reply(user_message, eff_topic, eff_params, current_step, eff_summary)
+        if mutations:
+            offline_txt = "Drafting Studio Updated Live:\n" + "\n".join(f"- {m}" for m in mutations) + "\n\n" + offline_txt
         return ChatResponse(
-            reply=self._offline_grounded_reply(user_message, topic, parameters, current_step, solution_summary),
+            reply=offline_txt,
             provider="deterministic_fallback",
             model="local_geometry_tutor",
+            suggested_topic=eff_topic if mutations else None,
+            suggested_parameters=eff_params if mutations else None,
+            mutation_summary=mutations,
             warnings=["Responses are grounded directly in the deterministic geometry engine."],
         )
 

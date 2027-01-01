@@ -12,12 +12,19 @@ import io
 import json
 import math
 import re
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Set, Tuple
 import httpx
 from fastapi import HTTPException
 from pypdf import PdfReader
 from pydantic import BaseModel, Field
 from ..config import settings
+from .defaults import (
+    CURVE_DEFAULTS,
+    build_parameter_provenance,
+    compute_assumed_scale_rf,
+    compute_curve_closure_revolutions,
+    format_assumed_summary,
+)
 from ..geometry.lines import resolve_line_geometry_params
 from ..geometry.scales import select_clean_max_capacity
 from ..security import scrub_sensitive_text
@@ -32,6 +39,8 @@ class InterpretationResult(BaseModel):
     clarification_question: Optional[str] = None
     missing_fields: List[str] = Field(default_factory=list)
     understanding: Optional[Dict[str, Any]] = None
+    parameter_provenance: Dict[str, Dict[str, Any]] = Field(default_factory=dict)
+    assumed_notes: List[str] = Field(default_factory=list)
     provider: str = "deterministic_ed_parser"
 
 
@@ -790,10 +799,35 @@ def _apply_drawing_scale(params: Dict[str, Any], explicit: set[str], low: str) -
 def parse_ed_text_with_explicit(text: str) -> tuple[InterpretationResult, set[str]]:
     """
     High-precision deterministic Engineering Drawing NLP parser returning both the
-    InterpretationResult and the exact set of parameter keys explicitly extracted
-    from text (excluding fallback defaults).
+    InterpretationResult (with centralized parameter provenance) and the exact set of
+    parameter keys explicitly extracted from text (excluding fallback defaults).
+    """
+    raw_ret = _parse_ed_text_impl(text)
+    if len(raw_ret) == 3:
+        res, explicit, derived_reasons = raw_ret
+    else:
+        res, explicit = raw_ret  # type: ignore[misc]
+        derived_reasons = {}
+    if res.topic and res.parameters:
+        clean_params = {k: v for k, v in res.parameters.items() if k != "_derived_reasons"}
+        if "_derived_reasons" in res.parameters and isinstance(res.parameters["_derived_reasons"], dict):
+            derived_reasons = {**derived_reasons, **res.parameters["_derived_reasons"]}
+        res.parameters = clean_params
+        prov = build_parameter_provenance(res.topic, clean_params, explicit, derived_reasons)
+        res.parameter_provenance = prov
+        res.assumed_notes = format_assumed_summary(prov)
+        if res.assumed_notes:
+            res.parameters["parameter_provenance"] = prov
+    return res, explicit
+
+
+def _parse_ed_text_impl(text: str) -> tuple[Any, ...]:
+    """
+    Core deterministic Engineering Drawing NLP parser returning
+    (InterpretationResult, explicit_keys, derived_reasons).
     """
     explicit: set[str] = set()
+    derived_reasons: Dict[str, Tuple[str, bool]] = {}
     raw = text.strip()
     if not raw:
         return InterpretationResult(
@@ -801,7 +835,7 @@ def parse_ed_text_with_explicit(text: str) -> tuple[InterpretationResult, set[st
             clarification_needed=True,
             clarification_question="The input text is empty. Please enter or upload an Engineering Drawing problem.",
             missing_fields=["question_text"],
-        ), explicit
+        ), explicit, derived_reasons
 
     low = normalize_ed_text(raw)
     convention = "third_angle" if "third angle" in low or "third-angle" in low else "first_angle"
@@ -1139,15 +1173,19 @@ def parse_ed_text_with_explicit(text: str) -> tuple[InterpretationResult, set[st
             explicit.add("target_reading")
             if max_u is None:
                 max_u = inferred_u
+                explicit.add("max_unit")
             if max_val is None:
                 max_val = select_clean_max_capacity(target_val)
         else:
-            if max_u is None:
-                max_u = "m"
-            if max_val is None:
-                max_val = 6.0
-            # Do NOT invent an unrequested reading (such as 4.7 m) if the question did not ask to mark one
+            # Do NOT invent an unrequested reading if the question did not ask to mark one
             target_val = 0.0
+            if max_u is None:
+                mentioned_metric = [u for u in ("km", "hm", "dam", "m", "dm", "cm", "mm") if re.search(rf"\b{u}\b", low)]
+                if mentioned_metric:
+                    max_u = mentioned_metric[0]
+                    explicit.add("max_unit")
+                else:
+                    max_u = "m"
 
         # 2. Automatic Engineering Drawing Scale-Type Detection when user did not explicitly name the type
         if explicit_scale_type is not None:
@@ -1241,6 +1279,22 @@ def parse_ed_text_with_explicit(text: str) -> tuple[InterpretationResult, set[st
             if inferred_strong:
                 explicit.add("scale_type")
 
+        if not has_rf and scale_type != "scale_of_chords":
+            rf_num, rf_den, assumed_max, assumed_deriv, max_was_assumed = compute_assumed_scale_rf(
+                max_val=max_val if (max_m or parsed_read is not None) else None,
+                max_unit=max_u,
+                target_val=target_val,
+                scale_type=scale_type,
+            )
+            max_val = assumed_max
+            rf_derivation = assumed_deriv
+            derived_reasons["rf_numerator"] = (assumed_deriv, True)
+            derived_reasons["rf_denominator"] = (assumed_deriv, True)
+            if not max_was_assumed:
+                explicit.add("max_length_value")
+        elif max_val is None:
+            max_val = 6.0
+
         params = {
             "scale_type": scale_type,
             "rf_numerator": rf_num,
@@ -1255,11 +1309,11 @@ def parse_ed_text_with_explicit(text: str) -> tuple[InterpretationResult, set[st
             extracted_text=raw,
             topic="scales",
             parameters=params,
-            confidence=0.95,
-            clarification_needed=not explicit_ok and not bool(max_m or parsed_read),
-            clarification_question="Please confirm the Representative Fraction (RF, e.g. 1:50)." if (not explicit_ok and not bool(max_m or parsed_read)) else None,
-            missing_fields=[] if explicit_ok else ["RF (e.g. 1:50)"],
-        ), explicit
+            confidence=0.95 if explicit_ok else 0.90,
+            clarification_needed=False,
+            clarification_question=None,
+            missing_fields=[] if explicit_ok else ["RF not stated in question (assumed standard 12 cm strip RF; editable in Drafting Module)"],
+        ), explicit, derived_reasons
 
     # 0B. Detect Conic Sections (Ellipse, Parabola, Hyperbola)
     # Guard against curve topics like 'evolute' or 'hyperbolic spiral' matching 'ellipse'/'hyperbola'
@@ -1414,15 +1468,37 @@ def parse_ed_text_with_explicit(text: str) -> tuple[InterpretationResult, set[st
             maj = round(2.0 * a_fd, 2)
             min_ax = round(2.0 * b_fd, 2)
 
-        # Validate eccentricity vs stated conic
+        # Validate eccentricity vs stated conic & missing key dimensions (Part 2.G)
         clar_needed = False
         clar_q = None
+        missing_conic: List[str] = []
         if conic_type == "ellipse" and ecc_val is not None and ecc_val >= 1.0:
             clar_needed = True
             clar_q = f"Contradiction: An ellipse requires eccentricity e < 1, but e = {ecc_val} was stated (e = 1 is parabola, e > 1 is hyperbola)."
         elif conic_type == "hyperbola" and ecc_val is not None and ecc_val <= 1.0:
             clar_needed = True
             clar_q = f"Contradiction: A hyperbola requires eccentricity e > 1, but e = {ecc_val} was stated (e < 1 is ellipse, e = 1 is parabola)."
+        elif conic_type == "ellipse" and maj is None and min_ax is None and foci_dist is None and fd_val is None:
+            clar_needed = True
+            missing_conic = ["major_axis (mm)", "minor_axis (mm)"]
+            clar_q = (
+                "Detected ellipse construction, but no axis lengths (major/minor axis) or focus-directrix distance were given. "
+                "Please enter major & minor axes in mm, or focus-directrix distance and eccentricity (e < 1)."
+            )
+        elif conic_type == "parabola" and base_w is None and h_val is None and fd_val is None:
+            clar_needed = True
+            missing_conic = ["base_width / height (mm) or focus_directrix_dist (mm)"]
+            clar_q = (
+                "Detected parabola construction, but no base/height dimensions or focus-directrix distance were given. "
+                "Please specify base width & height in mm, or focus distance from directrix."
+            )
+        elif conic_type == "hyperbola" and fd_val is None and (px_rh is None or py_rh is None):
+            clar_needed = True
+            missing_conic = ["focus_directrix_dist (mm) and eccentricity (> 1), or point coordinates"]
+            clar_q = (
+                "Detected hyperbola construction, but focus-directrix distance / eccentricity (e > 1) or curve point coordinates were not specified. "
+                "Please provide those dimensions."
+            )
 
         params = {
             "conic_type": conic_type,
@@ -1480,8 +1556,9 @@ def parse_ed_text_with_explicit(text: str) -> tuple[InterpretationResult, set[st
             confidence=0.6 if clar_needed else 0.95,
             clarification_needed=clar_needed,
             clarification_question=clar_q,
+            missing_fields=missing_conic,
             understanding=understanding,
-        ), explicit
+        ), explicit, derived_reasons
 
     # 0C. Detect Engineering Curves (Cycloidal, Trochoids, Involutes, Spirals, Helices, Catenary, Evolute, Lissajous)
     _curve_keywords_present = any(
@@ -1648,30 +1725,68 @@ def parse_ed_text_with_explicit(text: str) -> tuple[InterpretationResult, set[st
                 r"(?:pitch|height)\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?",
                 r"(\d+(?:\.\d+)?)\s*(mm|cm)\s*(?:pitch|height)",
             ])
+            div_m = re.search(
+                r"(?:use|into|with|divide(?:d)?\s+into)?\s*(\d{1,2})\s*(?:equal\s+)?(?:divisions?|parts?|sectors?)",
+                low,
+            )
+            divisions_v = int(div_m.group(1)) if div_m else int(CURVE_DEFAULTS["cycloid"]["divisions"])
+            if div_m:
+                divisions_v = max(6, min(36, divisions_v))
+                explicit.add("divisions")
+
+            wants_tn = bool(re.search(r"\b(?:tangent|normal)\b", low))
+            if wants_tn:
+                explicit.add("show_tangent_normal")
+
+            word_turns_map = {"one": 1.0, "single": 1.0, "a": 1.0, "two": 2.0, "three": 3.0, "four": 4.0, "half": 0.5, "quarter": 0.25}
             turns_m = re.search(r"(\d+(?:\.\d+)?)\s*(?:turns?|convolutions?|revolutions?|rev)", low)
-            turns_v = float(turns_m.group(1)) if turns_m else (0.5 if "half revolution" in low or "half a revolution" in low else (0.25 if "quarter revolution" in low else 1.0))
-            if "complete" in low and is_epi_or_hypo and not turns_m and dir_r and (rad or 25.0) > 0:
-                # Complete multi-cusp epicycloid/hypocycloid closes after R / r revolutions when R/r is integer
-                ratio_rr = dir_r / (rad or 25.0)
-                if 1.0 <= ratio_rr <= 8.0 and abs(ratio_rr - round(ratio_rr)) < 1e-2:
-                    turns_v = float(round(ratio_rr))
+            turns_word_m = None if turns_m else re.search(
+                r"\b(one|single|two|three|four|half|quarter)(?:\s+a)?\s*(?:turns?|convolutions?|revolutions?|rev)\b",
+                low,
+            )
+            has_explicit_turns = bool(turns_m or turns_word_m)
+            if turns_m:
+                turns_v = float(turns_m.group(1))
+            elif turns_word_m:
+                turns_v = word_turns_map[turns_word_m.group(1)]
+            else:
+                turns_v = 1.0
 
             sides_v = 6 if "hex" in low else (5 if "pent" in low else (3 if "triang" in low else 4))
-            roll_dir = "counterclockwise" if ("counterclockwise" in low or "anticlockwise" in low or "anti-clockwise" in low or "to the left" in low) else "clockwise"
+            default_dir = "counterclockwise" if ("epicycloid" in c_type) else "clockwise"
+            if "counterclockwise" in low or "anticlockwise" in low or "anti-clockwise" in low or "to the left" in low:
+                roll_dir = "counterclockwise"
+                explicit.add("rolling_direction")
+            elif "clockwise" in low or "to the right" in low:
+                roll_dir = "clockwise"
+                explicit.add("rolling_direction")
+            else:
+                roll_dir = default_dir
+
+            resolved_r = rad if rad is not None else 25.0
+            resolved_dir_r = (
+                dir_r
+                if dir_r is not None
+                else (max(50.0, round(resolved_r * 2.0, 2)) if is_epi_or_hypo else None)
+            )
+            if is_epi_or_hypo and not has_explicit_turns and resolved_dir_r is not None:
+                turns_v, closure_reason = compute_curve_closure_revolutions(resolved_dir_r, resolved_r)
+                derived_reasons["turns"] = (closure_reason, True)
 
             curve_params: Dict[str, Any] = {
                 "curve_type": c_type,
-                "radius": rad if rad is not None else 25.0,
+                "radius": resolved_r,
                 "pitch": pitch if pitch is not None else 60.0,
                 "turns": turns_v,
                 "sides": sides_v,
+                "divisions": divisions_v,
+                "show_tangent_normal": wants_tn,
                 "rolling_direction": roll_dir,
             }
-            if dir_r is not None:
-                curve_params["directing_radius"] = dir_r
-                explicit.add("directing_radius")
-            elif is_epi_or_hypo:
-                curve_params["directing_radius"] = max(75.0, round(curve_params["radius"] * 3.0, 2))
+            if resolved_dir_r is not None:
+                curve_params["directing_radius"] = resolved_dir_r
+                if dir_r is not None:
+                    explicit.add("directing_radius")
 
             if pt_offset is not None:
                 curve_params["point_offset"] = pt_offset
@@ -1688,22 +1803,20 @@ def parse_ed_text_with_explicit(text: str) -> tuple[InterpretationResult, set[st
                 explicit.add("radius")
             if pitch is not None:
                 explicit.add("pitch")
-            if turns_m or "half revolution" in low or "quarter revolution" in low:
+            if has_explicit_turns:
                 explicit.add("turns")
             if c_type == "involute_polygon":
                 explicit.add("sides")
 
+            # Flag geometric contradictions (e.g., hypocycloid rolling circle > directing circle) instead of blocking defaults
             missing_curve_fields: List[str] = []
             clar_curve = False
             clar_curve_q: Optional[str] = None
-            if rad is None and pitch is None and c_type not in ("lissajous", "catenary"):
+            if "hypocycloid" in c_type and resolved_dir_r is not None and resolved_r > resolved_dir_r + 1e-6:
                 clar_curve = True
-                missing_curve_fields.append("generating_circle_radius_or_diameter")
-                if is_epi_or_hypo and dir_r is None:
-                    missing_curve_fields.append("directing_circle_radius_or_diameter")
                 clar_curve_q = (
-                    f"Detected {c_type.replace('_', ' ')}, but no circle radius/diameter or dimension was specified in the question. "
-                    "Please enter the generating circle radius/diameter (and directing circle radius/diameter if applicable) in mm."
+                    f"Contradiction: For a hypocycloid rolling inside a directing circle, the rolling radius ({resolved_r:g} mm) "
+                    f"cannot exceed the directing circle radius ({resolved_dir_r:g} mm)."
                 )
 
             understanding = {
@@ -1711,14 +1824,19 @@ def parse_ed_text_with_explicit(text: str) -> tuple[InterpretationResult, set[st
                 "main_topic": "curves",
                 "subtopic": c_type,
                 "object_or_curve_type": c_type,
-                "given_dimensions": {k: curve_params[k] for k in ("radius", "directing_radius", "point_offset", "pitch") if k in curve_params},
+                "given_dimensions": {k: curve_params[k] for k in ("radius", "directing_radius", "point_offset", "pitch") if k in explicit},
                 "rolling_condition": rolling_cond,
                 "rolling_direction": roll_dir,
+                "divisions": divisions_v,
+                "show_tangent_normal": wants_tn,
                 "point_position": "prolate" if "prolate" in c_type else ("curtate" if "curtate" in c_type else ("on_circumference" if rolling_cond else None)),
                 "revolutions": turns_v,
                 "construction_method": c_type.replace("_", " "),
-                "required_output": f"Construct {c_type.replace('_', ' ')} with all construction circles/divisions/locus points and Tangent & Normal.",
-                "additional_conditions": ["tangent_and_normal_requested"] if ("tangent" in low or "normal" in low) else [],
+                "required_output": (
+                    f"Construct {c_type.replace('_', ' ')} with {divisions_v} equal divisions"
+                    + (" and Tangent & Normal." if wants_tn else " (construction defaults declared where omitted).")
+                ),
+                "additional_conditions": ["tangent_and_normal_requested"] if wants_tn else [],
                 "verification_checks": {
                     "question_preserved": True,
                     "no_topic_substitution": True,
@@ -1737,7 +1855,7 @@ def parse_ed_text_with_explicit(text: str) -> tuple[InterpretationResult, set[st
                 clarification_question=clar_curve_q,
                 missing_fields=missing_curve_fields,
                 understanding=understanding,
-            ), explicit
+            ), explicit, derived_reasons
 
     # 1. Detect Development of Surfaces (before Sections so "development of truncated cone" routes cleanly to development)
     if "develop" in low or "development" in low or "unfold" in low or "lateral surface" in low:
@@ -2044,7 +2162,12 @@ def parse_ed_text_with_explicit(text: str) -> tuple[InterpretationResult, set[st
         ("square", "square"),
     ]
     matched_shape = next((canon for kw, canon in plane_shapes if kw in low), None)
-    if matched_shape is not None or "lamina" in low or ("plane" in low and "point" not in low):
+    _has_plane_projection_cue = (
+        "lamina" in low
+        or "plane" in low
+        or bool(re.search(r"\b(?:hp|vp|inclined|perpendicular|parallel|resting|rests|projection|deg|angle|surface)\b", low))
+    )
+    if (matched_shape is not None and _has_plane_projection_cue) or "lamina" in low or ("plane" in low and "point" not in low):
         norm_shape = matched_shape or "pentagon"
 
         size_v = _extract_dimension_mm(low, [
@@ -2577,23 +2700,50 @@ def parse_ed_text_with_explicit(text: str) -> tuple[InterpretationResult, set[st
                               else ("tangency" if "tangent" in low
                                     else ("inscribed_circle" if "inscribed" in low else "regular_polygon")))))
         )
-        length_v = _extract_dimension_mm(low, [r"(\d+(?:\.\d+)?)\s*(mm|cm)"]) or 80.0
-        sides = 6 if "hex" in low else (5 if "pent" in low else (8 if "oct" in low else (4 if "square" in low else 6)))
-        explicit.update({"construction_type", "length", "sides"})
+        raw_len = _extract_dimension_mm(low, [r"(\d+(?:\.\d+)?)\s*(mm|cm)"])
+        named_sides = (
+            6 if "hex" in low
+            else (5 if "pent" in low
+                  else (8 if "oct" in low
+                        else (4 if "square" in low
+                              else (3 if "triang" in low else None))))
+        )
+        if ctype == "regular_polygon":
+            if named_sides is None:
+                return InterpretationResult(
+                    extracted_text=raw,
+                    topic="intro",
+                    parameters={"construction_type": "regular_polygon", "length": raw_len if raw_len is not None else float(CURVE_DEFAULTS["polygon_default_side_mm"]), "sides": 6},
+                    confidence=0.6,
+                    clarification_needed=True,
+                    clarification_question="Please specify the polygon type or number of sides (e.g., triangle, square, pentagon, hexagon, octagon).",
+                    missing_fields=["polygon_type_or_sides"],
+                ), explicit, derived_reasons
+            length_v = raw_len if raw_len is not None else float(CURVE_DEFAULTS["polygon_default_side_mm"])
+            sides = named_sides
+            explicit.add("sides")
+        else:
+            length_v = raw_len if raw_len is not None else 80.0
+            sides = named_sides if named_sides is not None else 6
+            explicit.add("sides")
+
+        explicit.add("construction_type")
+        if raw_len is not None:
+            explicit.add("length")
         return InterpretationResult(
             extracted_text=raw,
             topic="intro",
             parameters={"construction_type": ctype, "length": length_v, "sides": sides},
             confidence=0.95,
             clarification_needed=False,
-        ), explicit
+        ), explicit, derived_reasons
 
     return InterpretationResult(
         extracted_text=raw,
         clarification_needed=True,
         clarification_question="Could not unambiguously identify the Engineering Drawing topic. Please specify whether this is a Point, Line, Plane, Solid, Section, Development, or Isometric/Orthographic problem, along with dimensions in mm.",
         missing_fields=["topic", "dimensions"],
-    ), explicit
+    ), explicit, derived_reasons
 
 
 def parse_ed_text_deterministic(text: str) -> InterpretationResult:
