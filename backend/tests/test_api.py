@@ -1015,3 +1015,108 @@ def test_points_hp_vp_all_quadrants_and_callouts():
     pt_a = [pt["position"] for pt in lsol["points"] if pt["id"] == "pt_A"][0]
     assert pt_a[1] == -20.0 and pt_a[2] == -15.0
 
+
+def test_line_problem_10_apparent_angles_and_traces_e2e():
+    for q_txt in (
+        (
+            "A line AB is 75 mm long. Its front view and top view make angles of 45° and 60° with the XY line respectively. "
+            "End A is 15 mm above HP and the vertical trace (VT) is 20 mm below the XY line. "
+            "The line is in the first quadrant. Draw its projections, find its inclinations with HP and VP, and locate HT."
+        ),
+        (
+            "A line AB is 75 mm long. It's Fv & Tv make 45° and 60° inclinations with X-Y line resp "
+            "End A is 15 mm above Hp and VT is 20 mm below Xy line. Line is in first quadrant. "
+            "Draw projections, find inclinations with Hp & Vp. Also locate HT."
+        ),
+    ):
+        ir = client.post("/api/interpret", data={"text": q_txt})
+        assert ir.status_code == 200
+        d = ir.json()
+        assert d["topic"] == "lines"
+        assert d["clarification_needed"] is False, f"Unexpected clarification for '{q_txt}': {d}"
+        assert d["confidence"] == 0.95
+        p = d["parameters"]
+        assert p["solve_mode"] == "apparent_angles"
+        assert abs(float(p["true_length"]) - 75.0) <= 0.1
+        assert abs(float(p["alpha_deg"]) - 45.0) <= 0.1
+        assert abs(float(p["beta_deg"]) - 60.0) <= 0.1
+        assert abs(float(p["start_hp_dist"]) - 15.0) <= 0.1
+        assert p["start_hp_pos"] == "above"
+        assert abs(float(p["vt_dist"]) - 20.0) <= 0.1
+        assert p["vt_pos"] == "below"
+        assert int(p["quadrant"]) == 1
+        assert abs(float(p["theta_deg"]) - 26.565) <= 0.15
+        assert abs(float(p["phi_deg"]) - 50.768) <= 0.15
+        assert abs(float(p["start_vp_dist"]) - 60.62) <= 0.25
+
+        sr = client.post("/api/solve", json={"topic": "lines", "parameters": p, "question_text": q_txt})
+        assert sr.status_code == 200
+        sol = sr.json()
+        assert sol["validated"] is True
+        calcs = {c["label"]: float(c["value"]) for c in sol["calculations"] if str(c["value"]).replace(".", "", 1).isdigit()}
+        assert abs(calcs["Horizontal Component (Δx)"] - 33.54) <= 0.1
+        assert abs(calcs["Front View Length (FV)"] - 47.43) <= 0.1
+        assert abs(calcs["Top View Length (TV)"] - 67.08) <= 0.1
+        assert abs(calcs["Inclination to HP (θ)"] - 26.565) <= 0.1
+        assert abs(calcs["Inclination to VP (φ)"] - 50.768) <= 0.1
+
+
+def test_line_contradictions_flagged_explicitly():
+    q_conflict = (
+        "A line AB is 75 mm long. Its front view and top view make angles of 45° and 60° with the XY line respectively. "
+        "End A is 15 mm above HP and 20 mm in front of VP, and VT is 20 mm below the XY line. "
+        "The line is in the first quadrant."
+    )
+    ir = client.post("/api/interpret", data={"text": q_conflict})
+    assert ir.status_code == 200
+    d = ir.json()
+    assert d["topic"] == "lines"
+    assert d["clarification_needed"] is True
+    assert d["clarification_question"]
+    assert any(k in d["clarification_question"].lower() for k in ("contradict", "conflict", "vt", "inconsistent"))
+
+
+def test_chat_professor_7_section_structure():
+    p = {
+        "label_start": "A",
+        "label_end": "B",
+        "solve_mode": "apparent_angles",
+        "true_length": 75.0,
+        "alpha_deg": 45.0,
+        "beta_deg": 60.0,
+        "theta_deg": 26.565,
+        "phi_deg": 50.768,
+        "start_hp_dist": 15.0,
+        "start_hp_pos": "above",
+        "start_vp_dist": 60.62,
+        "start_vp_pos": "in_front",
+        "vt_dist": 20.0,
+        "vt_pos": "below",
+        "quadrant": 1,
+        "convention": "first_angle",
+    }
+    sol = client.post("/api/solve", json={"topic": "lines", "parameters": p}).json()
+    cr = client.post(
+        "/api/nvidia/chat",
+        json={
+            "message": "Explain the full step-by-step construction and calculations for this problem.",
+            "topic": "lines",
+            "parameters": p,
+            "current_step": 1,
+            "solution_summary": sol,
+        },
+    )
+    assert cr.status_code == 200
+    reply = cr.json()["reply"]
+    for heading in (
+        "Given Data",
+        "Required To Find",
+        "Geometrical Interpretation",
+        "Mathematical Calculations",
+        "Construction Procedure",
+        "Final Answer",
+        "Verification",
+    ):
+        assert heading.lower() in reply.lower(), f"Missing heading '{heading}' in chat reply:\n{reply}"
+
+

@@ -18,6 +18,7 @@ from fastapi import HTTPException
 from pypdf import PdfReader
 from pydantic import BaseModel, Field
 from ..config import settings
+from ..geometry.lines import resolve_line_geometry_params
 from ..geometry.scales import select_clean_max_capacity
 from ..security import scrub_sensitive_text
 
@@ -621,6 +622,12 @@ def normalize_ed_text(text: str) -> str:
     # Reference plane variants & quadrants
     s = re.sub(r"\bhorizontal\s+plane\b|\bh\.p\.?\b|\bh\s+p\b", "hp", s)
     s = re.sub(r"\bvertical\s+plane\b|\bv\.p\.?\b|\bv\s+p\b", "vp", s)
+    s = re.sub(r"\bx\s*[-–]\s*y(?:\s+line)?\b|\bx\s+y\s+line\b", "xy line", s)
+    s = re.sub(r"\bf\.?\s*v\.?\b", "front view", s)
+    s = re.sub(r"\bt\.?\s*v\.?\b", "top view", s)
+    s = re.sub(r"\bv\.?\s*t\.?\b", "vt", s)
+    s = re.sub(r"\bh\.?\s*t\.?\b", "ht", s)
+    s = re.sub(r"\binclinations\b", "inclination", s)
     s = re.sub(r"\binfront(?:\s+of)?\b", "in front of", s)
     s = re.sub(r"(?<!\bin\s)\bfront\s+of\s+(?:the\s*)?vp\b", "in front of vp", s)
     s = re.sub(r"\b(?:ahead\s+of|before)\s+(?:the\s*)?vp\b", "in front of vp", s)
@@ -1798,8 +1805,16 @@ def parse_ed_text_with_explicit(text: str) -> tuple[InterpretationResult, set[st
             missing_fields=missing,
         ), explicit
 
-    # 6. Detect Straight Lines
-    if "line" in low or "true length" in low:
+    # 6. Detect Straight Lines (ignore plain "xy line" / "reference line" wording in point-only questions)
+    low_for_line = re.sub(r"\b(?:xy|x\s*[-–]\s*y|reference)\s+line\b", "xy", low)
+    if (
+        "line" in low_for_line
+        or "true length" in low
+        or (
+            re.search(r"\b(?:front\s+view|top\s+view)\b", low)
+            and re.search(r"\b(?:vertical\s+trace|horizontal\s+trace|\bvt\b|\bht\b)\b", low)
+        )
+    ):
         lbl_s, lbl_e = "A", "B"
         has_explicit_lbls = False
         line_lbl_m = re.search(r"\b(?:straight\s+)?line\s+([A-Za-z])([A-Za-z])\b", raw)
@@ -1815,28 +1830,148 @@ def parse_ed_text_with_explicit(text: str) -> tuple[InterpretationResult, set[st
                 lbl_s = ends_m.group(1).upper()
                 lbl_e = ends_m.group(2).upper()
                 has_explicit_lbls = True
+            else:
+                end1_m = re.search(r"\bend\s+([A-Za-z])\b", raw)
+                if end1_m:
+                    lbl_s = end1_m.group(1).upper()
+                    lbl_e = "B" if lbl_s != "B" else "Q"
+                    has_explicit_lbls = True
+
+        # Quadrant detection (normalized to 'first quadrant'..'fourth quadrant' by normalize_ed_text)
+        quadrant: Optional[int] = None
+        if "first quadrant" in low:
+            quadrant = 1
+        elif "second quadrant" in low:
+            quadrant = 2
+        elif "third quadrant" in low:
+            quadrant = 3
+        elif "fourth quadrant" in low:
+            quadrant = 4
 
         tl_v = _extract_dimension_mm(low, [
-            r"(?:line\s*[a-z]{0,2}\s*(?:of|is|=)?|true\s+length\s*(?:of|is|=)?|length\s*(?:of|is|=)?)\s*(\d+(?:\.\d+)?)\s*(mm|cm)?",
+            r"(?:line\s*[a-z]{0,2}\s*(?:is|of|=)?|true\s+length\s*(?:is|of|=)?|length\s*(?:is|of|=)?)\s*(\d+(?:\.\d+)?)\s*(mm|cm)?",
             r"(\d+(?:\.\d+)?)\s*(mm|cm)\s*(?:long|length)",
         ])
-        hp_ang = re.search(r"(\d+(?:\.\d+)?)\s*deg\s*(?:to|with)\s*(?:the\s*)?hp", low)
-        vp_ang = re.search(r"(\d+(?:\.\d+)?)\s*deg\s*(?:to|with)\s*(?:the\s*)?vp", low)
 
-        has_hp_ang = bool(hp_ang or "parallel to hp" in low or "perpendicular to hp" in low)
-        has_vp_ang = bool(vp_ang or "parallel to vp" in low or "perpendicular to vp" in low)
-        theta_deg = float(hp_ang.group(1)) if hp_ang else (90.0 if "perpendicular to hp" in low else 0.0)
-        phi_deg = float(vp_ang.group(1)) if vp_ang else (90.0 if "perpendicular to vp" in low else 0.0)
-
-        hp_d_m = re.search(
-            r"(\d+(?:\.\d+)?)\s*(mm|cm|dm|m)?\s*(above|below|on|from)\s*(?:the\s*)?hp\b",
-            low,
-        ) or re.search(
-            r"(above|below)\s*(?:the\s*)?hp\s*(?:by|at|=)?\s*(\d+(?:\.\d+)?)\s*(mm|cm|dm|m)?",
+        # Extract Vertical Trace (VT) & Horizontal Trace (HT) before end A distances so trace distances are never misattributed to A
+        occupied_trace_spans: List[tuple[int, int]] = []
+        vt_dist: Optional[float] = None
+        vt_pos: Optional[str] = None
+        vt_m = re.search(
+            r"\b(?:vertical\s+trace(?:\s*\(\s*vt\s*\))?|vt)\s*(?:is|lies|located|situated|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm|dm|m)?\s*(above|below|on)\s*(?:the\s*)?(?:xy(?:\s+line)?|hp|reference\s+line)\b",
             low,
         )
+        if vt_m:
+            occupied_trace_spans.append(vt_m.span())
+            vt_dist = _to_mm(vt_m.group(1), vt_m.group(2))
+            vt_pos = vt_m.group(3)
+        else:
+            vt_on_m = re.search(
+                r"\b(?:vertical\s+trace(?:\s*\(\s*vt\s*\))?|vt)\s*(?:is|lies|located|on|in)\s*(?:the\s*)?(?:xy(?:\s+line)?|hp)\b",
+                low,
+            )
+            if vt_on_m:
+                occupied_trace_spans.append(vt_on_m.span())
+                vt_dist = 0.0
+                vt_pos = "on"
+
+        ht_dist: Optional[float] = None
+        ht_pos: Optional[str] = None
+        ht_m = re.search(
+            r"\b(?:horizontal\s+trace(?:\s*\(\s*ht\s*\))?|ht)\s*(?:is|lies|located|situated|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm|dm|m)?\s*(in front of|behind|above|below|on)\s*(?:the\s*)?(?:xy(?:\s+line)?|vp|reference\s+line)\b",
+            low,
+        )
+        if ht_m:
+            occupied_trace_spans.append(ht_m.span())
+            ht_dist = _to_mm(ht_m.group(1), ht_m.group(2))
+            raw_ht_pos = ht_m.group(3)
+            if raw_ht_pos in ("in front of", "below"):
+                ht_pos = "in_front"
+            elif raw_ht_pos in ("behind", "above"):
+                ht_pos = "behind"
+            else:
+                ht_pos = "on"
+        else:
+            ht_on_m = re.search(
+                r"\b(?:horizontal\s+trace(?:\s*\(\s*ht\s*\))?|ht)\s*(?:is|lies|located|on|in)\s*(?:the\s*)?(?:xy(?:\s+line)?|vp)\b",
+                low,
+            )
+            if ht_on_m:
+                occupied_trace_spans.append(ht_on_m.span())
+                ht_dist = 0.0
+                ht_pos = "on"
+
+        low_chars = list(low)
+        for sp_s, sp_e in occupied_trace_spans:
+            for ci in range(max(0, sp_s), min(len(low_chars), sp_e)):
+                low_chars[ci] = " "
+        low_no_traces = "".join(low_chars)
+
+        # Apparent Front View (alpha) & Top View (beta) inclinations with XY
+        alpha_deg: Optional[float] = None
+        beta_deg: Optional[float] = None
+
+        fv_tv_pair = re.search(
+            r"front\s+view\s+(?:and|&)\s+top\s+view\s+(?:make|makes|are\s+inclined\s+at|inclined\s+at|form|have)?\s*(?:angles?\s*(?:of)?\s*)?(\d+(?:\.\d+)?)\s*(?:deg)?\s+(?:and|&)\s+(\d+(?:\.\d+)?)\s*deg",
+            low,
+        )
+        tv_fv_pair = re.search(
+            r"top\s+view\s+(?:and|&)\s+front\s+view\s+(?:make|makes|are\s+inclined\s+at|inclined\s+at|form|have)?\s*(?:angles?\s*(?:of)?\s*)?(\d+(?:\.\d+)?)\s*(?:deg)?\s+(?:and|&)\s+(\d+(?:\.\d+)?)\s*deg",
+            low,
+        )
+        if fv_tv_pair:
+            alpha_deg = float(fv_tv_pair.group(1))
+            beta_deg = float(fv_tv_pair.group(2))
+        elif tv_fv_pair:
+            beta_deg = float(tv_fv_pair.group(1))
+            alpha_deg = float(tv_fv_pair.group(2))
+        else:
+            fv_single = re.search(
+                r"(?:apparent\s+angle\s+alpha|front\s+view\s+(?:makes?|is\s+inclined\s+at|inclination(?:\s+of)?|at|angle(?:\s+of)?))\s*(?:an?\s+angle\s*(?:of)?\s*)?(\d+(?:\.\d+)?)\s*deg",
+                low,
+            )
+            tv_single = re.search(
+                r"(?:apparent\s+angle\s+beta|top\s+view\s+(?:makes?|is\s+inclined\s+at|inclination(?:\s+of)?|at|angle(?:\s+of)?))\s*(?:an?\s+angle\s*(?:of)?\s*)?(\d+(?:\.\d+)?)\s*deg",
+                low,
+            )
+            if fv_single:
+                alpha_deg = float(fv_single.group(1))
+            if tv_single:
+                beta_deg = float(tv_single.group(1))
+
+        # True inclinations with HP (theta) & VP (phi)
+        hp_ang = re.search(r"(\d+(?:\.\d+)?)\s*deg\s*(?:to|with)\s*(?:the\s*)?hp", low)
+        vp_ang = re.search(r"(\d+(?:\.\d+)?)\s*deg\s*(?:to|with)\s*(?:the\s*)?vp", low)
+        hp_vp_pair = re.search(
+            r"inclined\s+at\s+(?:angles?\s*(?:of)?\s*)?(\d+(?:\.\d+)?)\s*(?:deg)?\s+(?:and|&)\s+(\d+(?:\.\d+)?)\s*deg\s*(?:to|with)\s*(?:the\s*)?hp\s*(?:and|&)\s*(?:the\s*)?vp",
+            low,
+        )
+        vp_hp_pair = re.search(
+            r"inclined\s+at\s+(?:angles?\s*(?:of)?\s*)?(\d+(?:\.\d+)?)\s*(?:deg)?\s+(?:and|&)\s+(\d+(?:\.\d+)?)\s*deg\s*(?:to|with)\s*(?:the\s*)?vp\s*(?:and|&)\s*(?:the\s*)?hp",
+            low,
+        )
+        has_hp_ang = bool(hp_ang or hp_vp_pair or vp_hp_pair or "parallel to hp" in low or "perpendicular to hp" in low)
+        has_vp_ang = bool(vp_ang or hp_vp_pair or vp_hp_pair or "parallel to vp" in low or "perpendicular to vp" in low)
+        if hp_vp_pair:
+            theta_deg = float(hp_vp_pair.group(1))
+            phi_deg = float(hp_vp_pair.group(2))
+        elif vp_hp_pair:
+            phi_deg = float(vp_hp_pair.group(1))
+            theta_deg = float(vp_hp_pair.group(2))
+        else:
+            theta_deg = float(hp_ang.group(1)) if hp_ang else (90.0 if "perpendicular to hp" in low else 0.0)
+            phi_deg = float(vp_ang.group(1)) if vp_ang else (90.0 if "perpendicular to vp" in low else 0.0)
+
+        # End A distances from HP and VP (searched on trace-masked string)
+        hp_d_m = re.search(
+            r"(\d+(?:\.\d+)?)\s*(mm|cm|dm|m)?\s*(above|below|on|from)\s*(?:the\s*)?hp\b",
+            low_no_traces,
+        ) or re.search(
+            r"(above|below)\s*(?:the\s*)?hp\s*(?:by|at|=)?\s*(\d+(?:\.\d+)?)\s*(mm|cm|dm|m)?",
+            low_no_traces,
+        )
         hp_d = None
-        start_hp_pos = "above"
+        start_hp_pos = "below" if quadrant in (3, 4) else "above"
         if hp_d_m:
             g1, g2, g3 = hp_d_m.groups()
             if g1 in ("above", "below"):
@@ -1848,19 +1983,21 @@ def parse_ed_text_with_explicit(text: str) -> tuple[InterpretationResult, set[st
                     start_hp_pos = "below"
                 elif g3 == "on":
                     start_hp_pos = "on"
-        elif re.search(r"(?:in|on|lies\s+(?:in|on)|resting\s+on)\s*(?:the\s*)?hp\b", low):
+                else:
+                    start_hp_pos = "above"
+        elif re.search(r"(?:in|on|lies\s+(?:in|on)|resting\s+on)\s*(?:the\s*)?hp\b", low_no_traces):
             hp_d = 0.0
             start_hp_pos = "on"
 
         vp_d_m = re.search(
             r"(\d+(?:\.\d+)?)\s*(mm|cm|dm|m)?\s*(in front of|behind|on|from)\s*(?:the\s*)?vp\b",
-            low,
+            low_no_traces,
         ) or re.search(
             r"(in front of|behind)\s*(?:the\s*)?vp\s*(?:by|at|=)?\s*(\d+(?:\.\d+)?)\s*(mm|cm|dm|m)?",
-            low,
+            low_no_traces,
         )
         vp_d = None
-        start_vp_pos = "in_front"
+        start_vp_pos = "behind" if quadrant in (2, 3) else "in_front"
         if vp_d_m:
             g1, g2, g3 = vp_d_m.groups()
             if g1 in ("in front of", "behind"):
@@ -1874,44 +2011,129 @@ def parse_ed_text_with_explicit(text: str) -> tuple[InterpretationResult, set[st
                     start_vp_pos = "on"
                 else:
                     start_vp_pos = "in_front"
-        elif re.search(r"(?:in|on|lies\s+(?:in|on)|resting\s+on)\s*(?:the\s*)?vp\b", low):
+        elif re.search(r"(?:in|on|lies\s+(?:in|on)|resting\s+on)\s*(?:the\s*)?vp\b", low_no_traces):
             vp_d = 0.0
             start_vp_pos = "on"
 
-        missing = []
+        use_apparent_mode = (alpha_deg is not None or beta_deg is not None) and not (hp_ang and vp_ang)
+        solve_mode = "apparent_angles" if use_apparent_mode else "true_angles"
+
+        missing: List[str] = []
         if tl_v is None:
             missing.append("true_length (mm)")
-        if not has_hp_ang:
-            missing.append("inclination to HP (theta_deg)")
-        if not has_vp_ang:
-            missing.append("inclination to VP (phi_deg)")
+        if use_apparent_mode:
+            if alpha_deg is None:
+                missing.append("front view angle with XY (alpha_deg)")
+            if beta_deg is None:
+                missing.append("top view angle with XY (beta_deg)")
+        else:
+            if not has_hp_ang:
+                missing.append("inclination to HP (theta_deg)")
+            if not has_vp_ang:
+                missing.append("inclination to VP (phi_deg)")
         if hp_d is None:
             missing.append(f"end {lbl_s} distance from HP (mm)")
-        if vp_d is None:
+        if vp_d is None and not (vt_dist is not None and (use_apparent_mode or (has_hp_ang and has_vp_ang))):
             missing.append(f"end {lbl_s} distance from VP (mm)")
 
-        invalid_angles = (theta_deg + phi_deg) > 90.0
-        only_no_dims = tl_v is None and not hp_ang and not vp_ang and hp_d is None and vp_d is None and "parallel" not in low and "perpendicular" not in low
-        params = {
+        contradiction_msg: Optional[str] = None
+        resolved_vp_dist: float = vp_d if vp_d is not None else 20.0
+        resolved_vp_pos: str = start_vp_pos
+        resolved_theta: float = theta_deg
+        resolved_phi: float = phi_deg
+        resolved_alpha: Optional[float] = alpha_deg
+        resolved_beta: Optional[float] = beta_deg
+
+        # Run shared geometric solver to compute unique trace-constrained coordinates and catch contradictions
+        can_validate_geom = (
+            (solve_mode == "apparent_angles" and alpha_deg is not None and beta_deg is not None)
+            or (solve_mode == "true_angles" and (has_hp_ang or has_vp_ang or vt_dist is not None or ht_dist is not None or quadrant is not None))
+        )
+        if can_validate_geom:
+            try:
+                geom_res = resolve_line_geometry_params(
+                    label_start=lbl_s,
+                    true_length=tl_v if tl_v is not None else 70.0,
+                    theta_deg=theta_deg,
+                    phi_deg=phi_deg,
+                    alpha_deg=alpha_deg if alpha_deg is not None else 45.0,
+                    beta_deg=beta_deg if beta_deg is not None else 60.0,
+                    solve_mode=solve_mode,
+                    start_hp_dist=hp_d if hp_d is not None else 15.0,
+                    start_vp_dist=vp_d,
+                    start_hp_pos=start_hp_pos,
+                    start_vp_pos=start_vp_pos,
+                    vt_dist=vt_dist,
+                    vt_pos=vt_pos,
+                    ht_dist=ht_dist,
+                    ht_pos=ht_pos,
+                    quadrant=quadrant,
+                    start_vp_explicit=(vp_d is not None),
+                )
+                resolved_theta = round(float(geom_res["theta_deg"]), 3)
+                resolved_phi = round(float(geom_res["phi_deg"]), 3)
+                resolved_alpha = round(float(geom_res["alpha_deg"]), 3)
+                resolved_beta = round(float(geom_res["beta_deg"]), 3)
+                resolved_vp_dist = round(float(geom_res["start_vp_dist"]), 2)
+                resolved_vp_pos = str(geom_res["start_vp_pos"])
+            except ValueError as exc:
+                contradiction_msg = str(exc)
+
+        only_no_dims = (
+            tl_v is None
+            and not hp_ang
+            and not vp_ang
+            and alpha_deg is None
+            and beta_deg is None
+            and hp_d is None
+            and vp_d is None
+            and "parallel" not in low
+            and "perpendicular" not in low
+        )
+        params: Dict[str, Any] = {
             "label_start": lbl_s,
             "label_end": lbl_e,
+            "solve_mode": solve_mode,
             "true_length": tl_v if tl_v is not None else 70.0,
-            "theta_deg": theta_deg,
-            "phi_deg": phi_deg,
+            "theta_deg": resolved_theta,
+            "phi_deg": resolved_phi,
+            "alpha_deg": resolved_alpha if resolved_alpha is not None else 45.0,
+            "beta_deg": resolved_beta if resolved_beta is not None else 60.0,
             "start_hp_dist": hp_d if hp_d is not None else 15.0,
             "start_hp_pos": start_hp_pos,
-            "start_vp_dist": vp_d if vp_d is not None else 20.0,
-            "start_vp_pos": start_vp_pos,
+            "start_vp_dist": resolved_vp_dist,
+            "start_vp_pos": resolved_vp_pos,
             "convention": convention,
         }
+        if vt_dist is not None and vt_pos is not None:
+            params["vt_dist"] = vt_dist
+            params["vt_pos"] = vt_pos
+            explicit.update({"vt_dist", "vt_pos"})
+        if ht_dist is not None and ht_pos is not None:
+            params["ht_dist"] = ht_dist
+            params["ht_pos"] = ht_pos
+            explicit.update({"ht_dist", "ht_pos"})
+        if quadrant is not None:
+            params["quadrant"] = quadrant
+            explicit.add("quadrant")
+
         if has_explicit_lbls:
             explicit.update({"label_start", "label_end"})
         if tl_v is not None:
             explicit.add("true_length")
-        if has_hp_ang:
-            explicit.add("theta_deg")
-        if has_vp_ang:
-            explicit.add("phi_deg")
+        if solve_mode == "apparent_angles":
+            explicit.add("solve_mode")
+            if alpha_deg is not None:
+                explicit.add("alpha_deg")
+            if beta_deg is not None:
+                explicit.add("beta_deg")
+            if alpha_deg is not None and beta_deg is not None and contradiction_msg is None:
+                explicit.update({"theta_deg", "phi_deg", "start_vp_dist", "start_vp_pos"})
+        else:
+            if has_hp_ang:
+                explicit.add("theta_deg")
+            if has_vp_ang:
+                explicit.add("phi_deg")
         if hp_d is not None:
             explicit.update({"start_hp_dist", "start_hp_pos"})
         if vp_d is not None:
@@ -1921,11 +2143,11 @@ def parse_ed_text_with_explicit(text: str) -> tuple[InterpretationResult, set[st
             extracted_text=raw,
             topic="lines",
             parameters=params,
-            confidence=0.55 if invalid_angles else 0.95,
-            clarification_needed=invalid_angles or only_no_dims,
+            confidence=0.45 if contradiction_msg else (0.55 if only_no_dims else 0.95),
+            clarification_needed=bool(contradiction_msg) or only_no_dims,
             clarification_question=(
-                f"Sum of inclinations ({theta_deg}° + {phi_deg}° > 90°) is geometrically impossible."
-                if invalid_angles
+                contradiction_msg
+                if contradiction_msg
                 else ("Please specify line length and inclinations." if only_no_dims else None)
             ),
             missing_fields=missing,

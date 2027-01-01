@@ -248,6 +248,7 @@ export const Projection2DViewer = React.memo(
       nonPointElements,
       placedAnnotations,
       placedCallouts,
+      placedTexts,
       stepAnimMap,
       stepAnimTotal,
       padTopReserved,
@@ -262,6 +263,7 @@ export const Projection2DViewer = React.memo(
           nonPointElements: [] as Projection2DElement[],
           placedAnnotations: [] as PlacedPointAnnotation[],
           placedCallouts: [] as PlacedCalloutAnnotation[],
+          placedTexts: new Map<Projection2DElement, [number, number]>(),
           stepAnimMap: new Map<number, number>(),
           stepAnimTotal: 0,
           padTopReserved: 18,
@@ -410,17 +412,38 @@ export const Projection2DViewer = React.memo(
         const placedBoxes: { x: number; y: number; w: number; h: number }[] = [];
         const annotations: PlacedPointAnnotation[] = [];
         const calloutAnnotations: PlacedCalloutAnnotation[] = [];
+        const placedTexts = new Map<Projection2DElement, [number, number]>();
+        const deferTextEls: {
+          el: Projection2DElement;
+          tp: [number, number];
+          txt: string;
+          bw: number;
+          bh: number;
+          anchor: string;
+        }[] = [];
 
         for (const el of allInView) {
           const d = el.data as Record<string, unknown>;
           if (el.kind === "text") {
             const tp = mapPt(d.pos as number[], el.view);
             const txt = (d.text as string) || "";
-            const fullW = Math.max(8, txt.length * 2.5);
+            const fullW = Math.max(8, txt.length * 2.55);
             const anchor = (d.textAnchor as string) || "middle";
             const boxX =
               anchor === "start" ? tp[0] + fullW / 2 : anchor === "end" ? tp[0] - fullW / 2 : tp[0];
-            placedBoxes.push({ x: boxX, y: tp[1], w: fullW, h: 5.5 });
+            const isFixedAnchor =
+              (el.view as string) === "reference" ||
+              solution.topic === "scales" ||
+              txt === "X" ||
+              txt === "Y" ||
+              txt === "X1" ||
+              txt === "Y1";
+            if (isFixedAnchor) {
+              placedTexts.set(el, tp);
+              placedBoxes.push({ x: boxX, y: tp[1], w: fullW, h: 5.5 });
+            } else {
+              deferTextEls.push({ el, tp, txt, bw: fullW, bh: 5.8, anchor });
+            }
           } else if (el.kind === "dimension") {
             const s = mapPt(d.start as number[], el.view);
             const e = mapPt(d.end as number[], el.view);
@@ -709,6 +732,55 @@ export const Projection2DViewer = React.memo(
           });
         });
 
+        // Resolve collisions among deferred canvas text labels (e.g., TL vs alpha/beta/theta/phi)
+        // so neighboring angle/length/view annotations never overlap one another or dimension lines.
+        const textShiftOffsets: [number, number][] = [
+          [0, 0],
+          [0, 6.2],
+          [0, -6.2],
+          [0, 10.5],
+          [0, -10.5],
+          [12, 0],
+          [-12, 0],
+          [10, 6.5],
+          [-10, 6.5],
+          [10, -6.5],
+          [-10, -6.5],
+          [0, 15.5],
+          [0, -15.5],
+          [18, 6.5],
+          [-18, 6.5],
+          [18, -6.5],
+          [-18, -6.5],
+          [0, 21.0],
+          [0, -21.0],
+        ];
+        for (const item of deferTextEls) {
+          const { el, tp, bw, bh, anchor } = item;
+          const anchorOffsetX = anchor === "start" ? bw / 2 : anchor === "end" ? -bw / 2 : 0;
+          let chosenPos: [number, number] = [tp[0], tp[1]];
+          let resolved = false;
+          for (const checkSeg of [true, false]) {
+            for (const [dxShift, dyShift] of textShiftOffsets) {
+              const candPos: [number, number] = [tp[0] + dxShift, tp[1] + dyShift];
+              const boxX = candPos[0] + anchorOffsetX;
+              const boxY = candPos[1];
+              const checkView = Math.abs(tp[1]) < 5.5 ? "reference" : el.view;
+              if (!collides(boxX, boxY, bw, bh, checkView, false, checkSeg)) {
+                chosenPos = candPos;
+                resolved = true;
+                break;
+              }
+            }
+            if (resolved) break;
+          }
+          if (!resolved) {
+            chosenPos = [tp[0], tp[1] + (deferTextEls.indexOf(item) % 2 === 0 ? 7.5 : -7.5)];
+          }
+          placedTexts.set(el, chosenPos);
+          placedBoxes.push({ x: chosenPos[0] + anchorOffsetX, y: chosenPos[1], w: bw, h: bh });
+        }
+
         // Compute exact bounding box over ALL rendered geometry + labels + dimension offsets
         let minX = Infinity;
         let maxX = -Infinity;
@@ -760,7 +832,7 @@ export const Projection2DViewer = React.memo(
             expand(c[0] - r, c[1] - r);
             expand(c[0] + r, c[1] + r);
           } else if (el.kind === "text") {
-            const tp = mapPt(d.pos as number[], el.view);
+            const tp = placedTexts.get(el) ?? mapPt(d.pos as number[], el.view);
             const txt = (d.text as string) || "";
             const fullW = Math.max(10, txt.length * 3.4);
             const halfW = fullW / 2;
@@ -910,6 +982,7 @@ export const Projection2DViewer = React.memo(
           nonPointElements: visibleNonPoints,
           placedAnnotations: annotations.filter((a) => a.step <= currentStep),
           placedCallouts: calloutAnnotations,
+          placedTexts,
           stepAnimMap: animOrder,
           stepAnimTotal: animCount,
           padTopReserved: padTop,
@@ -986,7 +1059,7 @@ export const Projection2DViewer = React.memo(
 
     const totalSteps = solution.steps?.length || 1;
     const stepAnimating = isPlaying || currentStep < totalSteps;
-    const stepWindowMs = 1300 / Math.max(0.25, playbackSpeed);
+    const stepWindowMs = 2400 / Math.max(0.25, playbackSpeed);
 
     const renderNonPointElement = (el: Projection2DElement, idx: number) => {
       const d = el.data as Record<string, unknown>;
@@ -1113,7 +1186,7 @@ export const Projection2DViewer = React.memo(
       }
 
       if (el.kind === "text") {
-        const pos = toSvg(d.pos as number[], el.view);
+        const pos = placedTexts.get(el) ?? toSvg(d.pos as number[], el.view);
         const text = (d.text as string) || "";
         const fillColor = resolveWhite2DColor(d.color as string | undefined, undefined, el.view, inkMode);
         const fontSize =
@@ -1912,27 +1985,28 @@ export const Projection2DViewer = React.memo(
             vectorEffect="non-scaling-stroke"
           />
         </svg>
+        </div>
 
-        {/* Selected Point Inspector Pill */}
+        {/* Dedicated Non-Overlapping Point Inspector Bar (Zero Canvas Overlay) */}
         {selectedPoint && (
           <div
-            className="absolute top-2 right-2 max-w-[calc(100%-1rem)] truncate px-2.5 py-1 rounded-md bg-[#EFF6FF]/95 border border-[#93C5FD] text-[10.5px] sm:text-[11px] font-mono text-[#1D4ED8] shadow-sm flex items-center gap-2"
+            className="shrink-0 border-t border-[#93C5FD] bg-[#EFF6FF] px-2.5 py-1 text-[10.5px] sm:text-[11px] font-mono text-[#1D4ED8] flex items-center justify-between gap-2"
             onPointerDown={(e) => e.stopPropagation()}
           >
             <span className="truncate">
-              Point <strong>{selectedPoint.label}</strong> ({selectedPoint.view.toUpperCase()}): (
+              Selected Point <strong>{selectedPoint.label}</strong> ({selectedPoint.view.toUpperCase()}): (
               {selectedPoint.coords[0].toFixed(1)}, {selectedPoint.coords[1].toFixed(1)}) mm
             </span>
             <button
               type="button"
               onClick={() => setSelectedPoint(null)}
-              className="text-[#475569] hover:text-[#0F172A] shrink-0 px-1"
+              className="text-[#475569] hover:text-[#0F172A] shrink-0 px-1.5 py-0.5 rounded hover:bg-[#DBEAFE]"
+              aria-label="Close Point Inspector"
             >
               ×
             </button>
           </div>
         )}
-        </div>
 
         {/* Dedicated Non-Overlapping CAD Footer: Legend + Touch-Friendly Zoom / Pan / Fit Bar */}
         <div

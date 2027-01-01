@@ -113,6 +113,11 @@ export interface ConstructionStep {
   why_required?: string | null;
   principle?: string | null;
   common_mistake?: string | null;
+  action_label?: string | null;
+  length_mm?: string | null;
+  angle_deg?: string | null;
+  from_point?: string | null;
+  to_point?: string | null;
 }
 
 export interface CalculationResult {

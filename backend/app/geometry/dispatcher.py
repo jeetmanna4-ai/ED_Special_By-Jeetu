@@ -174,16 +174,29 @@ def dispatch_geometry_solver(topic: str, parameters: Dict[str, Any]) -> Geometry
             convention=p.get("convention", "first_angle"),
         )
     elif t == "lines":
+        raw_vt = p.get("vt_dist")
+        raw_ht = p.get("ht_dist")
+        raw_quad = p.get("quadrant")
+        raw_vp = p.get("start_vp_dist")
+        vp_dist_arg = None if (raw_vp is None and raw_vt is not None) else _safe_float(raw_vp, 20.0) * sf
         sol = solve_line_projection(
             label_start=str(p.get("label_start", "A")),
             label_end=str(p.get("label_end", "B")),
             true_length=_safe_float(p.get("true_length"), 70.0) * sf,
             theta_deg=_safe_float(p.get("theta_deg"), 30.0),
             phi_deg=_safe_float(p.get("phi_deg"), 45.0),
+            alpha_deg=_safe_float(p.get("alpha_deg"), 45.0) if p.get("alpha_deg") is not None else None,
+            beta_deg=_safe_float(p.get("beta_deg"), 60.0) if p.get("beta_deg") is not None else None,
+            solve_mode=str(p.get("solve_mode", "true_angles")),
             start_hp_dist=_safe_float(p.get("start_hp_dist"), 15.0) * sf,
-            start_vp_dist=_safe_float(p.get("start_vp_dist"), 20.0) * sf,
+            start_vp_dist=vp_dist_arg,
             start_hp_pos=str(p.get("start_hp_pos", "above")),
             start_vp_pos=str(p.get("start_vp_pos", "in_front")),
+            vt_dist=_safe_float(raw_vt, 0.0) * sf if raw_vt is not None else None,
+            vt_pos=str(p.get("vt_pos")) if p.get("vt_pos") is not None else None,
+            ht_dist=_safe_float(raw_ht, 0.0) * sf if raw_ht is not None else None,
+            ht_pos=str(p.get("ht_pos")) if p.get("ht_pos") is not None else None,
+            quadrant=int(_safe_float(raw_quad, 1)) if raw_quad is not None else None,
             x_start=_safe_float(p.get("x_start"), -30.0) * sf,
             convention=p.get("convention", "first_angle"),
         )

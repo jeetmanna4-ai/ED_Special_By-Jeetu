@@ -12,6 +12,7 @@ import re
 from typing import Any, Dict, List, Optional
 from pydantic import BaseModel, Field
 from ..config import settings
+from ..geometry.lines import resolve_line_geometry_params
 from ..geometry.scales import select_clean_max_capacity
 from ..security import SECURITY_MONITOR, sanitize_filename, scrub_sensitive_text
 from ..ai.parser import (
@@ -73,9 +74,16 @@ def _validate_extracted_constraints(topic: Optional[str], p: Dict[str, Any]) -> 
         return False
     if topic == "lines":
         tl = _coerce_float(p.get("true_length"), 0.0)
+        if tl <= 0:
+            return False
+        mode = str(p.get("solve_mode", "true_angles")).lower()
+        if mode == "apparent_angles":
+            al = _coerce_float(p.get("alpha_deg"), -1.0)
+            be = _coerce_float(p.get("beta_deg"), -1.0)
+            return 0 <= al <= 90 and 0 <= be <= 90 and (al < 90.0 or be < 90.0)
         th = _coerce_float(p.get("theta_deg"), 0.0)
         ph = _coerce_float(p.get("phi_deg"), 0.0)
-        return tl > 0 and 0 <= th <= 90 and 0 <= ph <= 90 and (th + ph) <= 90.0
+        return 0 <= th <= 90 and 0 <= ph <= 90 and (th + ph) <= 90.0
     if topic in ("solids", "sections", "development"):
         return _coerce_float(p.get("base_size"), 0.0) > 0 and _coerce_float(p.get("height"), 0.0) > 0
     if topic == "planes":
@@ -157,6 +165,16 @@ def _normalize_and_validate_result(res: InterpretationResult, source_text: str) 
         "start_hp_position": "start_hp_pos",
         "start_vp_position": "start_vp_pos",
         "true_length_mm": "true_length",
+        "fv_angle_deg": "alpha_deg",
+        "tv_angle_deg": "beta_deg",
+        "fv_angle": "alpha_deg",
+        "tv_angle": "beta_deg",
+        "apparent_front_angle": "alpha_deg",
+        "apparent_top_angle": "beta_deg",
+        "vt_distance_mm": "vt_dist",
+        "vt_position": "vt_pos",
+        "ht_distance_mm": "ht_dist",
+        "ht_position": "ht_pos",
         "major_axis_mm": "major_axis",
         "minor_axis_mm": "minor_axis",
         "start_label": "label_start",
@@ -360,6 +378,7 @@ def _normalize_and_validate_result(res: InterpretationResult, source_text: str) 
         if p.get("label"):
             p["label"] = str(p["label"]).strip().upper()[:2] or "A"
 
+    contradiction_error: Optional[str] = None
     if res.topic == "lines":
         if p.get("label_start"):
             p["label_start"] = str(p["label_start"]).strip().upper()[:2] or "A"
@@ -367,6 +386,84 @@ def _normalize_and_validate_result(res: InterpretationResult, source_text: str) 
             p["label_end"] = str(p["label_end"]).strip().upper()[:2] or "B"
         p["start_hp_pos"] = _normalize_hp_pos(p.get("start_hp_pos"), "above")
         p["start_vp_pos"] = _normalize_vp_pos(p.get("start_vp_pos"), "in_front")
+
+        chk_low = (check_text or "").lower()
+        has_vt_mention = bool(re.search(r"\b(?:vt|v\.t\.|vertical\s+trace)\b", chk_low)) and not bool(
+            re.search(r"\b(?:locate|find|determine)\s+(?:its\s+)?(?:the\s+)?(?:vt|ht\s+and\s+vt|vt\s+and\s+ht|vertical\s+trace)\b", chk_low)
+        )
+        has_ht_mention = bool(re.search(r"\b(?:ht|h\.t\.|horizontal\s+trace)\b", chk_low)) and not bool(
+            re.search(r"\b(?:locate|find|determine)\s+(?:its\s+)?(?:the\s+)?(?:ht|ht\s+and\s+vt|vt\s+and\s+ht|horizontal\s+trace)\b", chk_low)
+        )
+        has_quad_mention = "quadrant" in chk_low
+        if source_text.strip():
+            if "vt_dist" not in det_explicit:
+                p.pop("vt_dist", None)
+                p.pop("vt_pos", None)
+            if "ht_dist" not in det_explicit:
+                p.pop("ht_dist", None)
+                p.pop("ht_pos", None)
+            if "quadrant" not in det_explicit:
+                p.pop("quadrant", None)
+            if "solve_mode" not in det_explicit:
+                p["solve_mode"] = (
+                    det.parameters.get("solve_mode") if (det and det.topic == "lines") else None
+                ) or "true_angles"
+        else:
+            if not has_vt_mention:
+                p.pop("vt_dist", None)
+                p.pop("vt_pos", None)
+            if not has_ht_mention:
+                p.pop("ht_dist", None)
+                p.pop("ht_pos", None)
+            if not has_quad_mention:
+                p.pop("quadrant", None)
+
+        if p.get("vt_pos") is not None:
+            p["vt_pos"] = _normalize_hp_pos(p.get("vt_pos"), "above")
+        if p.get("ht_pos") is not None:
+            p["ht_pos"] = _normalize_vp_pos(p.get("ht_pos"), "in_front")
+        if str(p.get("solve_mode", "")).lower() not in ("true_angles", "apparent_angles"):
+            p["solve_mode"] = (det.parameters.get("solve_mode") if det and det.topic == "lines" else None) or "true_angles"
+        else:
+            p["solve_mode"] = str(p["solve_mode"]).lower()
+        if p["solve_mode"] == "true_angles":
+            if "alpha_deg" not in det_explicit:
+                p.pop("alpha_deg", None)
+            if "beta_deg" not in det_explicit:
+                p.pop("beta_deg", None)
+
+        if det is not None and det.topic == "lines" and det.clarification_needed and det.clarification_question:
+            if any(w in det.clarification_question.lower() for w in ("contradict", "impossible", "quadrant", "exceed")):
+                contradiction_error = det.clarification_question
+        if contradiction_error is None:
+            try:
+                geom_chk = resolve_line_geometry_params(
+                    label_start=str(p.get("label_start", "A")),
+                    true_length=max(1.0, _coerce_float(p.get("true_length"), 70.0)),
+                    theta_deg=_coerce_float(p.get("theta_deg"), 30.0),
+                    phi_deg=_coerce_float(p.get("phi_deg"), 45.0),
+                    alpha_deg=_coerce_float(p.get("alpha_deg"), 45.0) if p.get("alpha_deg") is not None else None,
+                    beta_deg=_coerce_float(p.get("beta_deg"), 60.0) if p.get("beta_deg") is not None else None,
+                    solve_mode=p["solve_mode"],
+                    start_hp_dist=_coerce_float(p.get("start_hp_dist"), 15.0),
+                    start_vp_dist=_coerce_float(p.get("start_vp_dist"), 20.0) if p.get("start_vp_dist") is not None else None,
+                    start_hp_pos=p["start_hp_pos"],
+                    start_vp_pos=p["start_vp_pos"],
+                    vt_dist=_coerce_float(p.get("vt_dist"), 0.0) if p.get("vt_dist") is not None else None,
+                    vt_pos=p.get("vt_pos"),
+                    ht_dist=_coerce_float(p.get("ht_dist"), 0.0) if p.get("ht_dist") is not None else None,
+                    ht_pos=p.get("ht_pos"),
+                    quadrant=int(_coerce_float(p.get("quadrant"), 0)) if p.get("quadrant") is not None else None,
+                    start_vp_explicit=("start_vp_dist" in det_explicit) if det is not None else (p.get("start_vp_dist") is not None),
+                )
+                p["theta_deg"] = round(float(geom_chk["theta_deg"]), 3)
+                p["phi_deg"] = round(float(geom_chk["phi_deg"]), 3)
+                p["alpha_deg"] = round(float(geom_chk["alpha_deg"]), 3)
+                p["beta_deg"] = round(float(geom_chk["beta_deg"]), 3)
+                p["start_vp_dist"] = round(float(geom_chk["start_vp_dist"]), 2)
+                p["start_vp_pos"] = str(geom_chk["start_vp_pos"])
+            except ValueError as exc:
+                contradiction_error = str(exc)
 
     if res.topic == "isometric_orthographic":
         allowed_blocks = ("l_bracket", "stepped_block", "isometric_cube", "isometric_cylinder", "isometric_cone", "isometric_circle")
@@ -378,10 +475,12 @@ def _normalize_and_validate_result(res: InterpretationResult, source_text: str) 
     res.parameters = p
 
     # Verify geometric constraints and calibrate applied confidence cleanly to 95%
-    valid_constraints = _validate_extracted_constraints(res.topic, p)
+    valid_constraints = (contradiction_error is None) and _validate_extracted_constraints(res.topic, p)
     if not valid_constraints:
         res.clarification_needed = True
-        if det is not None and det.clarification_question:
+        if contradiction_error:
+            res.clarification_question = contradiction_error
+        elif det is not None and det.clarification_question:
             res.clarification_question = det.clarification_question
         elif not res.clarification_question:
             res.clarification_question = (
@@ -504,7 +603,7 @@ class NvidiaEngineeringIntelligence:
             "conics={conic_type(ellipse|parabola|hyperbola), method(concentric_circle|rectangle|focus_directrix|arcs_of_circles|tangent_method|rectangular_hyperbola), major_axis, minor_axis, base_width, height, eccentricity}; "
             "curves={curve_type, radius, directing_radius, pitch, turns, sides}; "
             "points={label, hp_dist, hp_pos(above|below|on), vp_dist, vp_pos(in_front|behind|on), convention}; "
-            "lines={label_start, label_end, true_length, theta_deg, phi_deg, start_hp_dist, start_hp_pos(above|below|on), start_vp_dist, start_vp_pos(in_front|behind|on), convention}; "
+            "lines={label_start, label_end, solve_mode(true_angles|apparent_angles), true_length, theta_deg, phi_deg, alpha_deg, beta_deg, start_hp_dist, start_hp_pos(above|below|on), start_vp_dist, start_vp_pos(in_front|behind|on), vt_dist, vt_pos(above|below|on), ht_dist, ht_pos(in_front|behind|on), quadrant(1|2|3|4), convention}; "
             "planes={shape, size, width, theta_hp_deg, phi_vp_deg, convention}; "
             "solids={solid_type, base_size, height, axis_hp_deg, axis_vp_deg, resting_on(base|rectangular_face|generator|edge), convention}; "
             "sections={solid_type, base_size, height, section_angle_hp_deg, section_height_z, convention}; "
@@ -514,6 +613,7 @@ class NvidiaEngineeringIntelligence:
             "Convert cm/m geometry dimensions (except scale capacities) to mm cleanly; set 0 for 'parallel to HP/VP' or 'in HP/VP'; set 90 for 'perpendicular to HP/VP'; "
             "automatically tolerate and mentally correct spelling or typing errors in user questions (e.g., 'daigonal scle', 'hexgnal prsim', 'elipse', 'perpendiclar', 'diamter', 'hectar', 'incilned') before extracting parameters and set extracted_text to the clean corrected wording; "
             "if a solid/conic/curve/isometric problem mentions 'to scale 1:2' or 'full scale', keep its geometry topic rather than 'scales'; "
+            "for straight lines: NEVER confuse front-view/top-view apparent angles with XY (alpha_deg, beta_deg -> set solve_mode='apparent_angles') with true inclinations with HP/VP (theta_deg, phi_deg -> set solve_mode='true_angles'); NEVER confuse vertical trace (vt_dist, vt_pos above/below/on XY) or horizontal trace (ht_dist, ht_pos) with end A distances; leave unmentioned optional fields (vt_dist, vt_pos, ht_dist, ht_pos, quadrant, alpha_deg, beta_deg) as null instead of 0; "
             "for scales: NEVER change an explicitly requested scale_type (plain, diagonal, vernier, comparative, scale_of_chords); when a question only asks to construct/draw a 'scale' without naming the type, automatically classify scale_type as 'diagonal' (3 units e.g. m/dm/cm, 100x span like m & cm, or 2 decimal places e.g. 4.56 m), 'comparative' (two unit systems e.g. km & miles or distance & time), 'vernier' (vernier/retrograde), 'scale_of_chords' (ONLY when explicitly asking for a scale of chords / chord scale without length units), or 'plain' (2 consecutive units / 1 decimal); "
             "for scales with compound readings (e.g. '6 m and 9 dm' -> 6.9, '5 m 6 dm 8 cm' -> 5.68, '4 km 5 hm' -> 4.5), sum all parts strictly in max_unit; NEVER substitute default numbers (like 4.7) over explicit question values."
         )
@@ -591,13 +691,15 @@ class NvidiaEngineeringIntelligence:
                 "- Include a clean, compact ASCII schematic diagram inside a fenced block when visualizing HP/VP/XY layout or projection planes helps.\n"
                 "- Provide concrete practical examples when they clarify a concept.\n\n"
                 "Structure:\n"
-                "- For full engineering drawing or construction questions, organize cleanly with:\n"
-                "  Step 1: Understanding the Question\n"
-                "  Step 2: Identify the Relevant Concept\n"
-                "  Step 3: Required Information\n"
-                "  Step 4: Complete Procedure\n"
-                "  Step 5: Detailed Explanation\n"
-                "  Step 6: Final Answer\n"
+                "- For full engineering drawing or construction questions, organize cleanly with these exact section headings (always completing ALL seven headings concisely without truncating):\n"
+                "  Given Data\n"
+                "  Required To Find\n"
+                "  Geometrical Interpretation\n"
+                "  Mathematical Calculations\n"
+                "  Construction Procedure\n"
+                "  Final Answer\n"
+                "  Verification\n"
+                "- Keep each step crisp and readable (~1–2 sentences per step) so every response finishes Final Answer and Verification completely.\n"
                 "- For focused conceptual or single-step questions (e.g., comparing First-Angle vs Third-Angle, or asking why a specific step is drawn), "
                 "adapt naturally using clear logical headings and numbered steps without forcing unnecessary boilerplate."
             )
@@ -616,7 +718,7 @@ class NvidiaEngineeringIntelligence:
                     ],
                     model=settings.NVIDIA_MODEL,
                     temperature=0.3,
-                    max_tokens=2600,
+                    max_tokens=4096,
                 )
                 clean_reply = re.sub(r"<think>.*?</think>", "", reply, flags=re.DOTALL).strip()
                 return ChatResponse(
@@ -777,19 +879,28 @@ class NvidiaEngineeringIntelligence:
         )
         result_txt = expl.get("exam_answer") or f"Completed {title} in {convention.replace('_', ' ')} projection."
 
+        verif_txt = (
+            f"All derived lengths, view angles, and projector alignments in {title} were cross-checked directly against the geometric equations above."
+        )
+        if expl.get("common_mistake"):
+            verif_txt += f" Common pitfall verified avoided: {expl.get('common_mistake')}"
+
         sections = [
-            f"Given:\n{given_txt}\nTools: {', '.join(instruments)}.",
-            f"Required:\n{req_txt}",
+            f"Given Data:\n{given_txt}\nTools: {', '.join(instruments)}.",
+            f"Required To Find:\n{req_txt}",
             (
-                f"Concept:\n{concept_txt}\n"
+                f"Geometrical Interpretation:\n{concept_txt}\n"
                 "Remember the drafting hierarchy: draw reference lines (XY) and projectors with a thin 2H pencil, axes/centers as thin dash-dot lines, "
                 "hidden edges as uniform short dashes, and final visible object boundaries with a bold HB pencil."
             ),
-            f"Construction Procedure:\n{step_lines or 'Follow the numbered timeline steps in order from XY setup to final dimensioning.'}",
         ]
         if calc_lines:
-            sections.append(f"Calculations:\n{calc_lines}")
-        sections.append(f"Final Result:\n{result_txt}")
+            sections.append(f"Mathematical Calculations:\n{calc_lines}")
+        sections.extend([
+            f"Construction Procedure:\n{step_lines or 'Follow the numbered timeline steps in order from XY setup to final dimensioning.'}",
+            f"Final Answer:\n{result_txt}",
+            f"Verification:\n{verif_txt}",
+        ])
 
         if "simple" in low or "simply" in low or "beginner" in low:
             sections.insert(

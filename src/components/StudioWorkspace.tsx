@@ -103,13 +103,19 @@ const TOPIC_DEFAULTS: Record<EDTopic, Record<string, unknown>> = {
   lines: {
     label_start: "A",
     label_end: "B",
+    solve_mode: "true_angles",
     true_length: 70,
     theta_deg: 30,
     phi_deg: 45,
+    alpha_deg: 45,
+    beta_deg: 60,
     start_hp_dist: 15,
     start_hp_pos: "above",
     start_vp_dist: 20,
     start_vp_pos: "in_front",
+    vt_dist: 0,
+    vt_pos: "none",
+    quadrant: "auto",
     convention: "first_angle",
   },
   planes: {
@@ -191,6 +197,26 @@ const VP_POS_LABELS: Record<string, string> = {
   on: "On VP",
 };
 
+const LINE_SOLVE_MODE_LABELS: Record<string, string> = {
+  true_angles: "True Angles (θ, φ)",
+  apparent_angles: "Apparent Angles (α, β)",
+};
+
+const VT_POS_LABELS: Record<string, string> = {
+  none: "Not Fixed",
+  above: "Above XY",
+  below: "Below XY",
+  on: "On XY",
+};
+
+const QUADRANT_LABELS: Record<string, string> = {
+  auto: "Auto (From HP/VP)",
+  "1": "1st Quadrant",
+  "2": "2nd Quadrant",
+  "3": "3rd Quadrant",
+  "4": "4th Quadrant",
+};
+
 function normalizeHpPosValue(raw: unknown, fallback = "above"): string {
   if (typeof raw !== "string") return fallback;
   const s = raw.trim().toLowerCase().replace(/[-_]+/g, " ");
@@ -229,6 +255,24 @@ function normalizeTopicParams(
   } else if (targetTopic === "lines") {
     merged.start_hp_pos = normalizeHpPosValue(merged.start_hp_pos, "above");
     merged.start_vp_pos = normalizeVpPosValue(merged.start_vp_pos, "in_front");
+    merged.solve_mode =
+      String(merged.solve_mode || "").toLowerCase() === "apparent_angles"
+        ? "apparent_angles"
+        : "true_angles";
+    if (merged.vt_pos && merged.vt_pos !== "none") {
+      merged.vt_pos = normalizeHpPosValue(merged.vt_pos, "below");
+    } else {
+      merged.vt_pos = "none";
+    }
+    if (
+      merged.quadrant !== undefined &&
+      merged.quadrant !== null &&
+      merged.quadrant !== "auto"
+    ) {
+      merged.quadrant = String(merged.quadrant);
+    } else {
+      merged.quadrant = "auto";
+    }
   }
   if (typeof merged.convention === "string") {
     merged.convention = merged.convention.toLowerCase().includes("third")
@@ -318,6 +362,7 @@ export function StudioWorkspace({
   const [currentStep, setCurrentStep] = useState<number>(99);
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState<number>(1);
+  const [stepByStep, setStepByStep] = useState<boolean>(false);
 
   const viewportRef = useRef<Viewport3DHandle | null>(null);
   const svg2DRef = useRef<SVGSVGElement | null>(null);
@@ -341,7 +386,22 @@ export function StudioWorkspace({
       setLoading(true);
       setError(null);
       try {
-        const sol = await solveGeometry(t, p, qText || undefined);
+        const cleanParams: Record<string, unknown> = { ...p };
+        if (cleanParams.vt_pos === "none" || cleanParams.vt_pos === undefined) {
+          delete cleanParams.vt_dist;
+          delete cleanParams.vt_pos;
+        }
+        if (cleanParams.quadrant === "auto" || cleanParams.quadrant === undefined) {
+          delete cleanParams.quadrant;
+        } else {
+          const qNum = Number(cleanParams.quadrant);
+          if (Number.isFinite(qNum) && qNum >= 1 && qNum <= 4) {
+            cleanParams.quadrant = qNum;
+          } else {
+            delete cleanParams.quadrant;
+          }
+        }
+        const sol = await solveGeometry(t, cleanParams, qText || undefined);
         if (reqId !== requestSeqRef.current) return;
         setSolution(sol);
         setQuestionId(`q_${reqId}_${Date.now()}`);
@@ -503,7 +563,7 @@ export function StudioWorkspace({
   useEffect(() => {
     if (!playing || !solution) return;
     const maxStep = solution.steps.length;
-    const intervalMs = Math.round(1300 / Math.max(0.25, speed));
+    const intervalMs = Math.round(2400 / Math.max(0.25, speed));
     if (currentStep >= maxStep) {
       const endTimer = setTimeout(() => {
         setPlaying(false);
@@ -512,9 +572,12 @@ export function StudioWorkspace({
     }
     const timer = setTimeout(() => {
       setCurrentStep((s) => Math.min(maxStep, s + 1));
+      if (stepByStep) {
+        setPlaying(false);
+      }
     }, intervalMs);
     return () => clearTimeout(timer);
-  }, [playing, currentStep, speed, solution]);
+  }, [playing, currentStep, speed, stepByStep, solution]);
 
   const handleTopicChange = (newTopic: EDTopic) => {
     const nextParams = { ...TOPIC_DEFAULTS[newTopic] };
@@ -558,11 +621,27 @@ export function StudioWorkspace({
       try {
         const res = await interpretQuestion(activeQ);
         if (reqId !== requestSeqRef.current) return;
-        if (res.clarification_needed && !res.topic) {
+        const isContradiction =
+          res.clarification_needed &&
+          Boolean(res.clarification_question) &&
+          (!res.topic ||
+            /contradict|impossible|conflict|exceed|inconsistent|quadrant/i.test(
+              res.clarification_question || ""
+            ));
+        if (isContradiction) {
+          if (res.topic) {
+            const ctTopic = res.topic as EDTopic;
+            setTopic(ctTopic);
+            setParams(normalizeTopicParams(ctTopic, res.parameters));
+          }
           setSolution(null);
-          setInterpretNotice(null);
+          setInterpretNotice(
+            res.topic
+              ? `Detected ${formatOptionLabel(res.topic as EDTopic)} — Contradiction Flagged`
+              : null
+          );
           setMissingFields(res.missing_fields || []);
-          setError(res.clarification_question || "Question needs clarification.");
+          setError(res.clarification_question || "Question contains contradictory constraints.");
           setLoading(false);
           return;
         }
@@ -726,6 +805,45 @@ export function StudioWorkspace({
 
   const maxSteps = solution?.steps.length || 1;
   const activeStepObj = solution?.steps.find((s) => s.step === currentStep);
+  const activeStepTelemetry = useMemo(() => {
+    if (!solution || !activeStepObj) return null;
+    let lengthMm: string | null | undefined = activeStepObj.length_mm;
+    let angleDeg: string | null | undefined = activeStepObj.angle_deg;
+    let actionLabel: string | null | undefined = activeStepObj.action_label;
+    if (!lengthMm) {
+      let bestLen = 0;
+      let bestAngle: string | undefined;
+      for (const el of solution.projections_2d) {
+        if (el.step !== activeStepObj.step) continue;
+        if (el.kind === "line") {
+          const d = el.data as Record<string, unknown>;
+          const s = (d.start as number[]) || [0, 0];
+          const e = (d.end as number[]) || [0, 0];
+          const segLen = Math.hypot((e[0] ?? 0) - (s[0] ?? 0), (e[1] ?? 0) - (s[1] ?? 0));
+          if (segLen > bestLen) {
+            bestLen = segLen;
+            const rawDeg =
+              (Math.atan2(Math.abs((e[1] ?? 0) - (s[1] ?? 0)), Math.abs((e[0] ?? 0) - (s[0] ?? 0))) *
+                180) /
+              Math.PI;
+            if (rawDeg > 0.2 && rawDeg < 89.8) bestAngle = `${rawDeg.toFixed(2)}°`;
+          }
+        }
+      }
+      if (bestLen > 0.5) lengthMm = `${bestLen.toFixed(2)} mm`;
+      if (!angleDeg && bestAngle) angleDeg = bestAngle;
+    }
+    if (!actionLabel) actionLabel = activeStepObj.title;
+    return {
+      actionLabel,
+      lengthMm,
+      angleDeg,
+      fromPoint: activeStepObj.from_point,
+      toPoint: activeStepObj.to_point,
+      purpose: activeStepObj.why_required || activeStepObj.description,
+      formula: activeStepObj.formula,
+    };
+  }, [solution, activeStepObj]);
 
   const needsExpandedGraph = useMemo(() => {
     if (!solution) return false;
@@ -992,8 +1110,8 @@ export function StudioWorkspace({
           </button>
         </div>
 
-        {/* Visibility toggles (scrollable strip on mobile, inline flex-wrap on desktop) */}
-        <div className="w-full md:w-auto md:order-2 flex items-center gap-1 overflow-x-auto pb-0.5 md:pb-0 md:flex-wrap text-[10px] font-mono pt-1 md:pt-0 border-t border-[#E2E8F0]/70 md:border-t-0">
+        {/* Visibility toggles (wraps cleanly at all phone widths including 320px) */}
+        <div className="w-full md:w-auto md:order-2 flex flex-wrap items-center gap-1 text-[10px] font-mono pt-1 md:pt-0 border-t border-[#E2E8F0]/70 md:border-t-0">
           {(
             [
               ["hp", "HP"],
@@ -1315,9 +1433,29 @@ export function StudioWorkspace({
                 <>
                   <ParamText label="End 1 Label" value={String(params.label_start ?? "A")} onChange={(v) => updateParam("label_start", v.toUpperCase().slice(0, 2) || "A")} />
                   <ParamText label="End 2 Label" value={String(params.label_end ?? "B")} onChange={(v) => updateParam("label_end", v.toUpperCase().slice(0, 2) || "B")} />
+                  <ParamSelect
+                    label="Solve By"
+                    value={String(params.solve_mode ?? "true_angles")}
+                    options={["true_angles", "apparent_angles"]}
+                    optionLabels={LINE_SOLVE_MODE_LABELS}
+                    onChange={(v) => updateParam("solve_mode", v)}
+                  />
                   <ParamNumber label="True Length (mm)" value={Number(params.true_length ?? 70)} onChange={(v) => updateParam("true_length", v)} />
-                  <ParamNumber label="θ to HP (°)" value={Number(params.theta_deg ?? 30)} onChange={(v) => updateParam("theta_deg", v)} />
-                  <ParamNumber label="φ to VP (°)" value={Number(params.phi_deg ?? 45)} onChange={(v) => updateParam("phi_deg", v)} />
+                  {String(params.solve_mode ?? "true_angles") === "apparent_angles" ? (
+                    <>
+                      <ParamNumber label="FV Angle α (°)" value={Number(params.alpha_deg ?? 45)} onChange={(v) => updateParam("alpha_deg", v)} />
+                      <ParamNumber label="TV Angle β (°)" value={Number(params.beta_deg ?? 60)} onChange={(v) => updateParam("beta_deg", v)} />
+                      <div className="col-span-2 px-2 py-1 rounded bg-[#EFF6FF] border border-[#BFDBFE] text-[10px] font-mono text-[#1D4ED8] flex flex-wrap gap-x-3">
+                        <span>Derived θ = {Number(params.theta_deg ?? 0).toFixed(2)}°</span>
+                        <span>φ = {Number(params.phi_deg ?? 0).toFixed(2)}°</span>
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <ParamNumber label="θ to HP (°)" value={Number(params.theta_deg ?? 30)} onChange={(v) => updateParam("theta_deg", v)} />
+                      <ParamNumber label="φ to VP (°)" value={Number(params.phi_deg ?? 45)} onChange={(v) => updateParam("phi_deg", v)} />
+                    </>
+                  )}
                   <ParamNumber label={`${String(params.label_start ?? "A")} HP Dist (mm)`} value={Number(params.start_hp_dist ?? 15)} onChange={(v) => updateParam("start_hp_dist", v)} />
                   <ParamSelect
                     label={`${String(params.label_start ?? "A")} HP Pos`}
@@ -1333,6 +1471,26 @@ export function StudioWorkspace({
                     options={["in_front", "behind", "on"]}
                     optionLabels={VP_POS_LABELS}
                     onChange={(v) => updateParam("start_vp_pos", v)}
+                  />
+                  <ParamSelect
+                    label="VT Pos"
+                    value={String(params.vt_pos ?? "none")}
+                    options={["none", "above", "below", "on"]}
+                    optionLabels={VT_POS_LABELS}
+                    onChange={(v) => {
+                      updateParam("vt_pos", v);
+                      if (v === "on") updateParam("vt_dist", 0);
+                    }}
+                  />
+                  {(params.vt_pos === "above" || params.vt_pos === "below") && (
+                    <ParamNumber label="VT Dist XY (mm)" value={Number(params.vt_dist ?? 20)} onChange={(v) => updateParam("vt_dist", v)} />
+                  )}
+                  <ParamSelect
+                    label="Quadrant"
+                    value={String(params.quadrant ?? "auto")}
+                    options={["auto", "1", "2", "3", "4"]}
+                    optionLabels={QUADRANT_LABELS}
+                    onChange={(v) => updateParam("quadrant", v)}
                   />
                 </>
               )}
@@ -1605,11 +1763,11 @@ export function StudioWorkspace({
                     needsExpandedGraph ? "min-h-[340px] sm:min-h-[380px]" : "min-h-[260px]"
                   } min-w-0 bg-white`}
                 >
-                  <div className="h-8 px-3 bg-[#F8FAFC] border-b border-[#E2E8F0] flex items-center justify-between text-[10px] font-mono text-[#0F172A] shrink-0">
+                  <div className="min-h-8 px-2.5 py-1 bg-[#F8FAFC] border-b border-[#E2E8F0] flex flex-wrap items-center justify-between gap-1 text-[10px] font-mono text-[#0F172A] shrink-0">
                     <span className="font-semibold text-[#1D4ED8]">
                       2D Orthographic ({solution?.projection_convention === "third_angle" ? "3rd Angle" : "1st Angle"})
                     </span>
-                    <div className="flex items-center gap-0.5">
+                    <div className="flex flex-wrap items-center gap-0.5">
                       {(
                         [
                           ["combined", "FV+TV"],
@@ -1824,19 +1982,20 @@ export function StudioWorkspace({
           </div>
 
           {/* Step-by-Step Construction Timeline */}
-          <div className="border-t border-[#E2E8F0] bg-[#F8FAFC] px-3 sm:px-4 py-2 flex flex-col gap-2 shrink-0">
-            <div className="flex items-center justify-between gap-3 flex-wrap">
-              <div className="flex items-center gap-1.5">
+          <div className="border-t border-[#E2E8F0] bg-[#F8FAFC] px-2.5 sm:px-4 py-2 flex flex-col gap-1.5 shrink-0">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div className="flex items-center gap-1 flex-wrap">
                 <button
                   type="button"
                   onClick={() => {
                     setCurrentStep(1);
                     setPlaying(true);
                   }}
-                  className="p-1.5 rounded-md bg-white hover:bg-[#EFF6FF] border border-[#E2E8F0] text-[#334155] hover:text-[#2563EB] transition-colors"
+                  className="min-h-[30px] px-2 py-1 rounded-md bg-white hover:bg-[#EFF6FF] border border-[#E2E8F0] text-[#334155] hover:text-[#2563EB] text-[11px] font-medium inline-flex items-center gap-1 transition-colors"
                   title="Restart Animation"
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Restart</span>
                 </button>
                 <button
                   type="button"
@@ -1844,8 +2003,10 @@ export function StudioWorkspace({
                     setPlaying(false);
                     setCurrentStep((s) => Math.max(1, s - 1));
                   }}
-                  className="p-1.5 rounded-md bg-white hover:bg-[#EFF6FF] border border-[#E2E8F0] text-[#334155] hover:text-[#2563EB] transition-colors"
+                  disabled={currentStep <= 1}
+                  className="min-h-[30px] p-1.5 rounded-md bg-white hover:bg-[#EFF6FF] disabled:opacity-45 border border-[#E2E8F0] text-[#334155] hover:text-[#2563EB] transition-colors"
                   title="Previous Step"
+                  aria-label="Previous Step"
                 >
                   <SkipBack className="w-3.5 h-3.5" />
                 </button>
@@ -1855,10 +2016,10 @@ export function StudioWorkspace({
                     if (!playing && currentStep >= maxSteps) setCurrentStep(1);
                     setPlaying((p) => !p);
                   }}
-                  className="px-3.5 py-1.5 rounded-md bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-medium flex items-center gap-1.5 transition-colors shadow-2xs"
+                  className="min-h-[30px] px-3 py-1 rounded-md bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-medium inline-flex items-center gap-1.5 transition-colors shadow-2xs"
                 >
                   {playing ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
-                  {playing ? "Pause" : "Play"}
+                  {playing ? "Pause" : currentStep > 1 && currentStep < maxSteps ? "Resume" : "Play"}
                 </button>
                 <button
                   type="button"
@@ -1866,23 +2027,52 @@ export function StudioWorkspace({
                     setPlaying(false);
                     setCurrentStep((s) => Math.min(maxSteps, s + 1));
                   }}
-                  className="p-1.5 rounded-md bg-white hover:bg-[#EFF6FF] border border-[#E2E8F0] text-[#334155] hover:text-[#2563EB] transition-colors"
+                  disabled={currentStep >= maxSteps}
+                  className="min-h-[30px] p-1.5 rounded-md bg-white hover:bg-[#EFF6FF] disabled:opacity-45 border border-[#E2E8F0] text-[#334155] hover:text-[#2563EB] transition-colors"
                   title="Next Step"
+                  aria-label="Next Step"
                 >
                   <SkipForward className="w-3.5 h-3.5" />
                 </button>
                 <select
+                  aria-label="Playback Speed"
                   value={speed}
                   onChange={(e) => setSpeed(Number(e.target.value))}
-                  className="ml-1 rounded-md bg-white border border-[#E2E8F0] px-2 py-1 text-[11px] font-mono text-[#0F172A]"
+                  className="min-h-[30px] rounded-md bg-white border border-[#E2E8F0] px-1.5 py-1 text-[11px] font-mono text-[#0F172A]"
                 >
+                  <option value={0.25}>0.25x</option>
                   <option value={0.5}>0.5x</option>
                   <option value={1}>1x</option>
+                  <option value={1.5}>1.5x</option>
                   <option value={2}>2x</option>
                 </select>
+                <button
+                  type="button"
+                  onClick={() => setSpeed((s) => (s <= 0.5 ? 1 : 0.5))}
+                  className={`min-h-[30px] px-2 py-1 rounded-md border text-[11px] font-mono transition-colors ${
+                    speed <= 0.5
+                      ? "bg-[#EFF6FF] border-[#93C5FD] text-[#1D4ED8] font-semibold"
+                      : "bg-white border-[#E2E8F0] text-[#475569] hover:text-[#0F172A]"
+                  }`}
+                  title="Toggle Slow Motion (0.5x)"
+                >
+                  Slow-Mo
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setStepByStep((m) => !m)}
+                  className={`min-h-[30px] px-2 py-1 rounded-md border text-[11px] font-mono transition-colors ${
+                    stepByStep
+                      ? "bg-[#ECFDF5] border-[#6EE7B7] text-[#047857] font-semibold"
+                      : "bg-white border-[#E2E8F0] text-[#475569] hover:text-[#0F172A]"
+                  }`}
+                  title="Pause automatically after each step"
+                >
+                  Step-by-Step
+                </button>
               </div>
 
-              <div className="flex-1 min-w-[130px] flex items-center gap-2 sm:gap-3">
+              <div className="flex-1 min-w-[140px] flex items-center gap-2 sm:gap-3">
                 <input
                   type="range"
                   min={1}
@@ -1901,20 +2091,53 @@ export function StudioWorkspace({
             </div>
 
             {activeStepObj && (
-              <div className="flex items-start sm:items-center justify-between gap-2 text-xs text-[#0F172A]">
-                <div className="min-w-0 flex-1 line-clamp-2 sm:truncate">
-                  <span className="font-mono font-semibold text-[#2563EB] mr-2">
-                    Step {activeStepObj.step}: {activeStepObj.title}
-                  </span>
-                  <span className="text-[#475569]">{activeStepObj.description}</span>
+              <div className="flex flex-col gap-1 text-xs text-[#0F172A]">
+                <div className="flex items-start sm:items-center justify-between gap-2">
+                  <div className="min-w-0 flex-1">
+                    <span className="font-mono font-semibold text-[#2563EB] mr-2">
+                      Step {activeStepObj.step}: {activeStepObj.title}
+                    </span>
+                    <span className="text-[#475569]">{activeStepObj.description}</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowWhyStep((w) => !w)}
+                    className="px-2.5 py-1 sm:py-0.5 rounded bg-[#FFFBEB] hover:bg-[#FEF3C7] border border-[#FDE68A] text-[#B45309] text-[10px] font-mono shrink-0 transition-colors"
+                  >
+                    {showWhyStep ? "Hide Why" : "Why This Step?"}
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setShowWhyStep((w) => !w)}
-                  className="px-2.5 py-1 sm:py-0.5 rounded bg-[#FFFBEB] hover:bg-[#FEF3C7] border border-[#FDE68A] text-[#B45309] text-[10px] font-mono shrink-0 transition-colors"
-                >
-                  {showWhyStep ? "Hide Why" : "Why This Step?"}
-                </button>
+                {activeStepTelemetry && (
+                  <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 px-2 py-1 rounded bg-white border border-[#E2E8F0] text-[10.5px] font-mono text-[#334155]">
+                    <span>
+                      <strong className="text-[#0F172A]">Action:</strong>{" "}
+                      {activeStepTelemetry.actionLabel}
+                    </span>
+                    {activeStepTelemetry.lengthMm && (
+                        <span>
+                          <strong className="text-[#0F172A]">Length:</strong>{" "}
+                          {activeStepTelemetry.lengthMm}
+                        </span>
+                      )}
+                    {activeStepTelemetry.angleDeg && (
+                        <span>
+                          <strong className="text-[#0F172A]">Angle:</strong>{" "}
+                          {activeStepTelemetry.angleDeg}
+                        </span>
+                      )}
+                    {activeStepTelemetry.fromPoint && activeStepTelemetry.toPoint && (
+                      <span>
+                        <strong className="text-[#0F172A]">Points:</strong>{" "}
+                        {activeStepTelemetry.fromPoint} → {activeStepTelemetry.toPoint}
+                      </span>
+                    )}
+                    {activeStepTelemetry.formula && (
+                      <span className="text-[#1D4ED8]">
+                        <strong>Formula:</strong> {activeStepTelemetry.formula}
+                      </span>
+                    )}
+                  </div>
+                )}
               </div>
             )}
             {showWhyStep && activeStepObj && (
@@ -2233,7 +2456,7 @@ const AssistantMessageBody = React.memo(function AssistantMessageBody({
                 .replace(/^#{1,4}\s*/, "")
                 .replace(/\*\*/g, "");
               const headingMatch = normalized.match(
-                /^(Given|Required|Concept|Construction Procedure|Calculations|Final Result|Why This Step Is Required|Principle|Avoid Common Mistake|Important Tip|First-Angle Vs\.? Third-Angle Projection)(?:\:\s*(.*)|\s*)$/i
+                /^(Given Data|Given|Required To Find|Required|Geometrical Interpretation|Concept|Mathematical Calculations|Calculations|Construction Procedure|Final Answer|Final Result|Verification|What Happens Here|Why This Step Is Required|Governing Formula|Connection From Previous Step(?:\s*\([^)]+\))?|What This Enables Next(?:\s*\([^)]+\))?|Common Mistake to Avoid|Relevant Calculated Values|Principle|Avoid Common Mistake|Important Tip|First-Angle Vs\.? Third-Angle Projection)(?:\:\s*(.*)|\s*)$/i
               );
               if (headingMatch) {
                 return (

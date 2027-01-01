@@ -1,5 +1,6 @@
 import math
 import pytest
+from app.geometry.lines import resolve_line_geometry_params
 from app.geometry import (
     solve_intro_construction,
     solve_scale_construction,
@@ -352,4 +353,72 @@ def test_point_same_side_dimensions_separated_and_callouts():
     assert vp_dim.data["offset"] > 0
     callouts = [e.data["text"] for e in sol.projections_2d if e.kind == "callout"]
     assert {"Front View (c')", "Top View (c)", "XY Reference Line", "40 mm Above HP", "20 mm Behind VP"}.issubset(set(callouts))
+
+
+def test_line_apparent_angles_vt_problem_10():
+    # Problem 10 mandatory test case: TL=75, alpha=45 deg, beta=60 deg, A 15 mm above HP, VT 20 mm below XY, Q1
+    sol = solve_line_projection(
+        label_start="A",
+        label_end="B",
+        true_length=75.0,
+        alpha_deg=45.0,
+        beta_deg=60.0,
+        solve_mode="apparent_angles",
+        start_hp_dist=15.0,
+        start_vp_dist=None,
+        start_hp_pos="above",
+        start_vp_pos="in_front",
+        vt_dist=20.0,
+        vt_pos="below",
+        quadrant=1,
+    )
+    assert sol.validated is True
+    calcs = {c.label: c.value for c in sol.calculations}
+    assert math.isclose(float(calcs["Horizontal Component (Δx)"]), 33.541, rel_tol=1e-2)
+    assert math.isclose(float(calcs["Front View Length (FV)"]), 47.434, rel_tol=1e-2)
+    assert math.isclose(float(calcs["Top View Length (TV)"]), 67.082, rel_tol=1e-2)
+    assert math.isclose(float(calcs["Inclination to HP (θ)"]), 26.565, rel_tol=1e-2)
+    assert math.isclose(float(calcs["Inclination to VP (φ)"]), 50.768, rel_tol=1e-2)
+    assert "60.62" in calcs["End A from VP"]
+    pts = {p.id: p.position for p in sol.points}
+    assert math.isclose(pts["pt_A"][2], 15.0, abs_tol=0.1)
+    assert math.isclose(pts["pt_A"][1], 60.62, abs_tol=0.1)
+    assert "pt_HT" in pts and "pt_VT" in pts
+    assert math.isclose(pts["pt_VT"][2], -20.0, abs_tol=0.1)
+    assert pts["pt_HT"][1] > 0.0 and math.isclose(pts["pt_HT"][2], 0.0, abs_tol=0.1)
+    # Check telemetry populated on construction steps
+    assert len(sol.steps) >= 5
+    assert any(s.action_label and s.length_mm is not None and s.angle_deg is not None for s in sol.steps)
+
+
+def test_line_contradiction_validation():
+    # Contradictory explicit y_A != trace-derived y_A
+    with pytest.raises(ValueError, match="(?i)contradict|conflict"):
+        resolve_line_geometry_params(
+            true_length=75.0,
+            alpha_deg=45.0,
+            beta_deg=60.0,
+            solve_mode="apparent_angles",
+            start_hp_dist=15.0,
+            start_vp_dist=20.0,
+            start_hp_pos="above",
+            start_vp_pos="in_front",
+            vt_dist=20.0,
+            vt_pos="below",
+            quadrant=1,
+            start_vp_explicit=True,
+        )
+    # Impossible angle sum theta + phi > 90
+    with pytest.raises(ValueError, match="(?i)90"):
+        resolve_line_geometry_params(true_length=75.0, theta_deg=60.0, phi_deg=45.0, solve_mode="true_angles")
+    # Quadrant mismatch
+    with pytest.raises(ValueError, match="(?i)quadrant"):
+        resolve_line_geometry_params(
+            true_length=75.0,
+            theta_deg=30.0,
+            phi_deg=45.0,
+            start_hp_pos="below",
+            start_vp_pos="in_front",
+            quadrant=1,
+        )
 

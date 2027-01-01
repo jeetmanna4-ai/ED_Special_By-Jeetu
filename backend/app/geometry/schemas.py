@@ -108,6 +108,11 @@ class ConstructionStep(BaseModel):
     why_required: Optional[str] = None
     principle: Optional[str] = None
     common_mistake: Optional[str] = None
+    action_label: Optional[str] = None
+    length_mm: Optional[str] = None
+    angle_deg: Optional[str] = None
+    from_point: Optional[str] = None
+    to_point: Optional[str] = None
 
 
 class CalculationResult(BaseModel):
