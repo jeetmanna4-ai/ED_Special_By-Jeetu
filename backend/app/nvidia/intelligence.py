@@ -121,6 +121,10 @@ def _normalize_and_validate_result(res: InterpretationResult, source_text: str) 
         "true_length_mm": "true_length",
         "major_axis_mm": "major_axis",
         "minor_axis_mm": "minor_axis",
+        "start_label": "label_start",
+        "end_label": "label_end",
+        "point_start": "label_start",
+        "point_end": "label_end",
     }
     for alias, canonical in alias_map.items():
         if alias in p and canonical not in p:
@@ -280,11 +284,47 @@ def _normalize_and_validate_result(res: InterpretationResult, source_text: str) 
         ):
             norm_method = (det.parameters.get("method") if det and det.topic == "conics" else None) or "concentric_circle"
         p["method"] = norm_method
+    if res.topic == "curves":
+        allowed_curves = (
+            "cycloid",
+            "epicycloid",
+            "hypocycloid",
+            "involute_circle",
+            "involute_polygon",
+            "archimedean_spiral",
+            "logarithmic_spiral",
+            "helix",
+            "conical_helix",
+        )
+        if p.get("curve_type") not in allowed_curves:
+            p["curve_type"] = (det.parameters.get("curve_type") if det and det.topic == "curves" else None) or "cycloid"
+        det_p = det.parameters if (det and det.topic == "curves") else {}
+        for pos_k, fallback_v in (("radius", 25.0), ("directing_radius", 75.0), ("pitch", 60.0), ("turns", 1.0)):
+            if _coerce_float(p.get(pos_k), 0.0) <= 0.0:
+                p[pos_k] = _coerce_float(det_p.get(pos_k), fallback_v)
+        if _coerce_float(p.get("sides"), 0.0) < 3.0:
+            p["sides"] = int(_coerce_float(det_p.get("sides"), 4.0))
+
     if res.topic == "points":
         if p.get("hp_pos") not in ("above", "below", "on"):
             p["hp_pos"] = "above"
         if p.get("vp_pos") not in ("in_front", "behind", "on"):
             p["vp_pos"] = "in_front"
+        if p.get("label"):
+            p["label"] = str(p["label"]).strip().upper()[:2] or "A"
+
+    if res.topic == "lines":
+        if p.get("label_start"):
+            p["label_start"] = str(p["label_start"]).strip().upper()[:2] or "A"
+        if p.get("label_end"):
+            p["label_end"] = str(p["label_end"]).strip().upper()[:2] or "B"
+
+    if res.topic == "isometric_orthographic":
+        allowed_blocks = ("l_bracket", "stepped_block", "isometric_cube", "isometric_cylinder", "isometric_cone", "isometric_circle")
+        if p.get("block_type") not in allowed_blocks:
+            p["block_type"] = (det.parameters.get("block_type") if det and det.topic == "isometric_orthographic" else None) or "l_bracket"
+        if p.get("isometric_mode") not in ("isometric_view", "isometric_projection", "orthographic_views"):
+            p["isometric_mode"] = (det.parameters.get("isometric_mode") if det and det.topic == "isometric_orthographic" else None) or "isometric_view"
 
     res.parameters = p
 
@@ -309,9 +349,17 @@ def _normalize_and_validate_result(res: InterpretationResult, source_text: str) 
         if not source_text.strip() or (det is not None and not det.clarification_needed):
             res.clarification_needed = False
             res.clarification_question = None
-            res.missing_fields = []
+            res.missing_fields = (
+                list(det.missing_fields)
+                if (det is not None and det.topic == res.topic and det.missing_fields)
+                else []
+            )
         elif len(p) > 0 and not (det is not None and det.clarification_needed and not res.parameters):
-            res.missing_fields = []
+            res.missing_fields = (
+                list(det.missing_fields)
+                if (det is not None and det.topic == res.topic and det.missing_fields)
+                else []
+            )
         res.confidence = 0.95
     else:
         res.confidence = min(float(res.confidence or 0.65), 0.78)
@@ -405,14 +453,15 @@ class NvidiaEngineeringIntelligence:
             "intro={construction_type, length, sides}; "
             "scales={scale_type(plain|diagonal|vernier|comparative|scale_of_chords), rf_numerator, rf_denominator, rf_derivation, max_length_value, max_unit, target_reading}; "
             "conics={conic_type(ellipse|parabola|hyperbola), method(concentric_circle|rectangle|focus_directrix|arcs_of_circles|tangent_method|rectangular_hyperbola), major_axis, minor_axis, base_width, height, eccentricity}; "
-            "curves={curve_type, radius, directing_radius, pitch}; "
+            "curves={curve_type, radius, directing_radius, pitch, turns, sides}; "
             "points={label, hp_dist, hp_pos(above|below|on), vp_dist, vp_pos(in_front|behind|on)}; "
-            "lines={true_length, theta_deg, phi_deg, start_hp_dist, start_vp_dist, convention}; "
-            "planes={shape, size, theta_hp_deg, phi_vp_deg, convention}; "
+            "lines={label_start, label_end, true_length, theta_deg, phi_deg, start_hp_dist, start_vp_dist, convention}; "
+            "planes={shape, size, width, theta_hp_deg, phi_vp_deg, convention}; "
             "solids={solid_type, base_size, height, axis_hp_deg, axis_vp_deg, resting_on(base|rectangular_face|generator|edge), convention}; "
             "sections={solid_type, base_size, height, section_angle_hp_deg, section_height_z, convention}; "
-            "development={solid_type, base_size, height, convention}; "
-            "isometric_orthographic={block_type, length, width, height, isometric_mode, convention}. "
+            "development={solid_type, base_size, height, cut_angle_deg, cut_height_z, convention}; "
+            "isometric_orthographic={block_type(l_bracket|stepped_block|isometric_cube|isometric_cylinder|isometric_cone|isometric_circle), length, width, height, isometric_mode(isometric_view|isometric_projection|orthographic_views), convention}. "
+            "Optionally set drawing_scale_num and drawing_scale_den (e.g., 1 and 2 for 'scale 1:2') on non-scale geometry questions; NEVER invent unstated dimensions or inclinations (use 0 for omitted phi_deg/phi_vp_deg and list them in missing_fields). "
             "Convert cm/m geometry dimensions (except scale capacities) to mm cleanly; set 0 for 'parallel to HP/VP' or 'in HP/VP'; set 90 for 'perpendicular to HP/VP'; "
             "automatically tolerate and mentally correct spelling or typing errors in user questions (e.g., 'daigonal scle', 'hexgnal prsim', 'elipse', 'perpendiclar', 'diamter', 'hectar', 'incilned') before extracting parameters and set extracted_text to the clean corrected wording; "
             "if a solid/conic/curve/isometric problem mentions 'to scale 1:2' or 'full scale', keep its geometry topic rather than 'scales'; "

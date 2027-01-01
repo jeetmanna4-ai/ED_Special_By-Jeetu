@@ -135,11 +135,11 @@ export const Projection2DViewer = React.memo(
     useEffect(() => {
       const el = containerRef.current;
       if (!el) return;
-      const onNativeWheel = (e: WheelEvent) => {
+    const onNativeWheel = (e: WheelEvent) => {
         e.preventDefault();
         e.stopPropagation();
         const factor = e.deltaY < 0 ? 1.14 : 0.88;
-        setZoom((z) => Math.min(6, Math.max(0.35, Number((z * factor).toFixed(3)))));
+        setZoom((z) => Math.min(8, Math.max(0.25, Number((z * factor).toFixed(3)))));
       };
       el.addEventListener("wheel", onNativeWheel, { passive: false });
       return () => {
@@ -273,14 +273,20 @@ export const Projection2DViewer = React.memo(
           }
         }
 
-        const collides = (bx: number, by: number, bw: number, bh: number, view: string) => {
-          if ((view === "front" || view === "top") && by - bh / 2 < 5 && by + bh / 2 > -5) {
+        const collides = (bx: number, by: number, bw: number, bh: number, view: string, requireOutside = false) => {
+          if ((view === "front" || view === "top") && by - bh / 2 < 4.5 && by + bh / 2 > -4.5) {
             return true;
+          }
+          if (requireOutside && solution.topic !== "scales") {
+            const vs = viewStats[view];
+            if (vs && bx > vs.minX + 1.5 && bx < vs.maxX - 1.5 && by > vs.minY + 1.5 && by < vs.maxY - 1.5) {
+              return true;
+            }
           }
           for (const ob of placedBoxes) {
             if (
-              Math.abs(bx - ob.x) * 2 < bw + ob.w + 3 &&
-              Math.abs(by - ob.y) * 2 < bh + ob.h + 2.5
+              Math.abs(bx - ob.x) * 2 < bw + ob.w + 2.8 &&
+              Math.abs(by - ob.y) * 2 < bh + ob.h + 2.4
             ) {
               return true;
             }
@@ -289,6 +295,12 @@ export const Projection2DViewer = React.memo(
         };
 
         const pointEls = allInView.filter((el) => el.kind === "point");
+        // Reserve vertex dot footprints first so neighboring labels never cover points
+        for (const ptEl of pointEls) {
+          const pd = ptEl.data as Record<string, unknown>;
+          const pMapped = mapPt(pd.pos as number[], ptEl.view);
+          placedBoxes.push({ x: pMapped[0], y: pMapped[1], w: 3.4, h: 3.4 });
+        }
         pointEls.forEach((el, idx) => {
           const d = el.data as Record<string, unknown>;
           const orig = d.pos as number[];
@@ -312,24 +324,27 @@ export const Projection2DViewer = React.memo(
             dy = el.view === "top" ? 1.0 : -1.0;
           }
           const baseAng = Math.atan2(dy, dx);
-          const bw = Math.max(7, label.length * 2.7);
-          const bh = 5.4;
+          const bw = Math.max(5.5, label.length * 2.2);
+          const bh = 4.4;
 
-          let chosenPos: [number, number] = [pos[0] + 11 * Math.cos(baseAng), pos[1] + 11 * Math.sin(baseAng)];
-          const angleOffsets = [0, 0.35, -0.35, 0.7, -0.7, 1.1, -1.1, Math.PI / 2, -Math.PI / 2];
-          const radii = solution.topic === "scales" ? [4.5, 6.5, 9.0, 12.0] : [10, 14.5, 19.5, 25];
+          let chosenPos: [number, number] = [pos[0] + 10 * Math.cos(baseAng), pos[1] + 10 * Math.sin(baseAng)];
+          const angleOffsets = [0, 0.35, -0.35, 0.7, -0.7, 1.15, -1.15, Math.PI / 2, -Math.PI / 2];
+          const radii = solution.topic === "scales" ? [4.2, 6.2, 8.8, 11.5] : [10, 14.5, 19.5, 25];
 
           let found = false;
-          for (const r of radii) {
-            for (const ao of angleOffsets) {
-              const ang = baseAng + ao;
-              const cx = pos[0] + r * Math.cos(ang);
-              const cy = pos[1] + r * Math.sin(ang);
-              if (!collides(cx, cy, bw, bh, el.view)) {
-                chosenPos = [cx, cy];
-                found = true;
-                break;
+          for (const requireOut of solution.topic === "scales" ? [false] : [true, false]) {
+            for (const r of radii) {
+              for (const ao of angleOffsets) {
+                const ang = baseAng + ao;
+                const cx = pos[0] + r * Math.cos(ang);
+                const cy = pos[1] + r * Math.sin(ang);
+                if (!collides(cx, cy, bw, bh, el.view, requireOut)) {
+                  chosenPos = [cx, cy];
+                  found = true;
+                  break;
+                }
               }
+              if (found) break;
             }
             if (found) break;
           }
@@ -455,37 +470,37 @@ export const Projection2DViewer = React.memo(
           titleLow.includes("hyperbola");
         const boundsMm = solution.bounds_mm || 110;
 
-        // Generous margins around geometry scaled to the question & construction method
+        // Generous margins and expansive professional drawing sheet proportions
         const padX = isExpandedGraphTopic
-          ? Math.max(34, geomW * 0.21)
-          : Math.max(22, geomW * 0.14);
+          ? Math.max(46, geomW * 0.28)
+          : Math.max(32, geomW * 0.22);
         const padTop = isScalesTopic
-          ? Math.max(36, geomH * 0.28 + 14)
+          ? Math.max(42, geomH * 0.32 + 16)
           : isExpandedGraphTopic
-          ? Math.max(26, geomH * 0.21)
+          ? Math.max(36, geomH * 0.26)
           : showXY
-          ? Math.max(26, geomH * 0.2)
-          : Math.max(18, geomH * 0.14);
+          ? Math.max(34, geomH * 0.26)
+          : Math.max(26, geomH * 0.2);
         const padBottom = isExpandedGraphTopic
-          ? Math.max(24, geomH * 0.19)
+          ? Math.max(32, geomH * 0.24)
           : showXY
-          ? Math.max(24, geomH * 0.18)
-          : Math.max(16, geomH * 0.12);
+          ? Math.max(30, geomH * 0.24)
+          : Math.max(24, geomH * 0.18);
 
         const minSheetW = isExpandedGraphTopic
-          ? Math.max(205, boundsMm * 1.55)
+          ? Math.max(320, boundsMm * 1.9)
           : isScalesTopic
-          ? Math.max(195, boundsMm * 1.30)
+          ? Math.max(290, boundsMm * 1.65)
           : solution.topic === "points"
-          ? 130
-          : Math.max(165, boundsMm * 1.25);
+          ? 210
+          : Math.max(275, boundsMm * 1.65);
         const minSheetH = isExpandedGraphTopic
-          ? Math.max(150, boundsMm * 1.12)
+          ? Math.max(225, boundsMm * 1.35)
           : isScalesTopic
-          ? 115
+          ? 180
           : solution.topic === "points"
-          ? 110
-          : Math.max(135, boundsMm * 1.00);
+          ? 160
+          : Math.max(205, boundsMm * 1.25);
 
         const naturalW = geomW + 2 * padX;
         const naturalH = geomH + padTop + padBottom;
@@ -584,16 +599,19 @@ export const Projection2DViewer = React.memo(
         const pts = Array.from(activePointersRef.current.values());
         const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
         const ratio = dist / pinchStartDistRef.current;
-        setZoom(Math.min(6, Math.max(0.35, Number((pinchStartZoomRef.current * ratio).toFixed(2)))));
+        setZoom(Math.min(8, Math.max(0.25, Number((pinchStartZoomRef.current * ratio).toFixed(2)))));
         return;
       }
       if (!draggingRef.current.active) return;
       const dxPx = e.clientX - draggingRef.current.startX;
       const dyPx = e.clientY - draggingRef.current.startY;
-      const scale = vbW / 500;
+      const rect = containerRef.current?.getBoundingClientRect();
+      const pxPerUnitInv = rect && rect.width > 0 && rect.height > 0
+        ? Math.max(vbW / rect.width, vbH / rect.height)
+        : vbW / 650;
       setPan({
-        x: draggingRef.current.origPanX + dxPx * scale,
-        y: draggingRef.current.origPanY + dyPx * scale,
+        x: draggingRef.current.origPanX + dxPx * pxPerUnitInv,
+        y: draggingRef.current.origPanY + dyPx * pxPerUnitInv,
       });
     };
 
@@ -628,25 +646,25 @@ export const Projection2DViewer = React.memo(
         const strokeColor = resolveWhite2DColor(d.color as string | undefined, style, el.view);
         const strokeDasharray =
           style === "dashed"
-            ? "2.4 1.6"
+            ? "2.3 1.5"
             : style === "projector"
-            ? "1.2 1.2"
+            ? "1.1 1.1"
             : style === "dash_dot" || style === "section_plane"
-            ? "5.0 1.6 1.1 1.6"
+            ? "5.4 1.4 1.0 1.4"
             : undefined;
 
         const strokeWidth =
           style === "construction"
-            ? 0.22
+            ? 0.21
             : style === "projector"
-            ? 0.19
+            ? 0.17
             : style === "dashed"
-            ? 0.34
+            ? 0.42
             : style === "dash_dot"
-            ? 0.26
+            ? 0.28
             : style === "section_plane"
-            ? 0.72
-            : 0.6;
+            ? 0.95
+            : 0.85;
 
         const isDashed = Boolean(strokeDasharray);
         const animStyle = isCurrent
@@ -714,7 +732,8 @@ export const Projection2DViewer = React.memo(
             key={`p_${idx}_${animEpoch}`}
             points={ptsStr}
             stroke={strokeColor}
-            strokeWidth={0.58}
+            strokeWidth={0.82}
+            strokeLinejoin="round"
             fill={fill}
             pathLength={isCurrent && el.kind === "polygon" ? 100 : undefined}
             style={polyAnimStyle}
@@ -735,8 +754,8 @@ export const Projection2DViewer = React.memo(
         const fillColor = resolveWhite2DColor(d.color as string | undefined, undefined, el.view);
         const fontSize =
           typeof d.fontSize === "number"
-            ? Math.max(3.1, Math.min(4.4, d.fontSize * 0.48))
-            : 3.7;
+            ? Math.max(2.75, Math.min(3.75, d.fontSize * 0.41))
+            : 3.25;
         const anchor = (d.textAnchor as "start" | "middle" | "end") || "middle";
         return (
           <text
@@ -744,9 +763,13 @@ export const Projection2DViewer = React.memo(
             x={pos[0]}
             y={pos[1]}
             fill={fillColor}
+            stroke={fillColor}
+            strokeWidth={0.13}
+            strokeLinejoin="round"
+            paintOrder="stroke"
             fontSize={fontSize}
             fontFamily="monospace"
-            fontWeight="600"
+            fontWeight="400"
             textAnchor={anchor}
             dominantBaseline="central"
           >
@@ -796,7 +819,7 @@ export const Projection2DViewer = React.memo(
                   x2={s2[0]}
                   y2={s2[1]}
                   stroke={extColor}
-                  strokeWidth={isSolidExt ? 0.42 : 0.2}
+                  strokeWidth={isSolidExt ? 0.34 : 0.18}
                   strokeDasharray={isSolidExt ? undefined : "1.4 1.4"}
                 />
                 <line
@@ -805,7 +828,7 @@ export const Projection2DViewer = React.memo(
                   x2={e2[0]}
                   y2={e2[1]}
                   stroke={extColor}
-                  strokeWidth={isSolidExt ? 0.42 : 0.2}
+                  strokeWidth={isSolidExt ? 0.34 : 0.18}
                   strokeDasharray={isSolidExt ? undefined : "1.4 1.4"}
                 />
               </>
@@ -816,17 +839,21 @@ export const Projection2DViewer = React.memo(
               x2={e2[0]}
               y2={e2[1]}
               stroke={dimColor}
-              strokeWidth={customColor ? 0.48 : 0.3}
+              strokeWidth={customColor ? 0.38 : 0.24}
               markerStart={`url(#${dimMarkerId})`}
               markerEnd={`url(#${dimMarkerId})`}
             />
             <text
               x={mid[0]}
-              y={mid[1] - 2.8}
+              y={mid[1] - 2.3}
               fill={customColor ? dimColor : "#92400E"}
-              fontSize={customColor ? 4.1 : 3.9}
+              stroke={customColor ? dimColor : "#92400E"}
+              strokeWidth={0.14}
+              strokeLinejoin="round"
+              paintOrder="stroke"
+              fontSize={customColor ? 3.45 : 3.3}
               fontFamily="monospace"
-              fontWeight="700"
+              fontWeight="400"
               textAnchor="middle"
             >
               {label}
@@ -978,42 +1005,48 @@ export const Projection2DViewer = React.memo(
             </marker>
           </defs>
 
-          {/* Pure white drafting sheet & grid */}
-          <rect x={vbX - 500} y={vbY - 500} width={vbW + 1000} height={vbH + 1000} fill="#ffffff" />
+          {/* Pure white drafting sheet & continuous large graph paper grid */}
+          <rect x={vbX - 800} y={vbY - 800} width={vbW + 1600} height={vbH + 1600} fill="#ffffff" />
           <rect
-            x={sheetFrame.x}
-            y={sheetFrame.y}
-            width={sheetFrame.w}
-            height={sheetFrame.h}
+            x={Math.min(sheetFrame.x, vbX - 300)}
+            y={Math.min(sheetFrame.y, vbY - 300)}
+            width={Math.max(sheetFrame.w, vbW + 600)}
+            height={Math.max(sheetFrame.h, vbH + 600)}
             fill="url(#cadGrid2D)"
           />
 
           {/* XY Reference Line + Well-Separated Corner HP, VP & Projection Symbol */}
           {showXY && currentStep >= 1 && (
             <g>
-              <line x1={xyLeft} y1={0} x2={xyRight} y2={0} stroke="#0F172A" strokeWidth={0.55} />
+              <line x1={xyLeft} y1={0} x2={xyRight} y2={0} stroke="#0F172A" strokeWidth={0.48} />
               {showLabels && (
                 <>
                   {/* X and Y endpoints clearly flanking XY line */}
                   <text
-                    x={xyLeft - 3.5}
+                    x={xyLeft - 3.2}
                     y={0}
                     fill="#0F172A"
-                    fontSize={4.4}
+                    stroke="#0F172A"
+                    strokeWidth={0.14}
+                    paintOrder="stroke"
+                    fontSize={3.6}
                     fontFamily="monospace"
-                    fontWeight="700"
+                    fontWeight="400"
                     textAnchor="end"
                     dominantBaseline="central"
                   >
                     X
                   </text>
                   <text
-                    x={xyRight + 3.5}
+                    x={xyRight + 3.2}
                     y={0}
                     fill="#0F172A"
-                    fontSize={4.4}
+                    stroke="#0F172A"
+                    strokeWidth={0.14}
+                    paintOrder="stroke"
+                    fontSize={3.6}
                     fontFamily="monospace"
-                    fontWeight="700"
+                    fontWeight="400"
                     textAnchor="start"
                     dominantBaseline="central"
                   >
@@ -1025,9 +1058,12 @@ export const Projection2DViewer = React.memo(
                     x={sheetFrame.x + 5.5}
                     y={sheetFrame.y + 7.5}
                     fill="#BE185D"
-                    fontSize={4.0}
+                    stroke="#BE185D"
+                    strokeWidth={0.12}
+                    paintOrder="stroke"
+                    fontSize={3.45}
                     fontFamily="monospace"
-                    fontWeight="700"
+                    fontWeight="400"
                     textAnchor="start"
                     dominantBaseline="central"
                   >
@@ -1039,9 +1075,12 @@ export const Projection2DViewer = React.memo(
                     x={sheetFrame.x + 5.5}
                     y={sheetFrame.y + sheetFrame.h - 6.5}
                     fill="#047857"
-                    fontSize={4.0}
+                    stroke="#047857"
+                    strokeWidth={0.12}
+                    paintOrder="stroke"
+                    fontSize={3.45}
                     fontFamily="monospace"
-                    fontWeight="700"
+                    fontWeight="400"
                     textAnchor="start"
                     dominantBaseline="central"
                   >
@@ -1054,9 +1093,12 @@ export const Projection2DViewer = React.memo(
                       x={symTrapX - 8}
                       y={symY}
                       fill="#334155"
-                      fontSize={3.9}
+                      stroke="#334155"
+                      strokeWidth={0.12}
+                      paintOrder="stroke"
+                      fontSize={3.4}
                       fontFamily="monospace"
-                      fontWeight="700"
+                      fontWeight="400"
                       textAnchor="end"
                       dominantBaseline="central"
                     >
@@ -1115,9 +1157,12 @@ export const Projection2DViewer = React.memo(
                         x={sideOffsetX - 21}
                         y={sheetFrame.y + 17}
                         fill="#1D4ED8"
-                        fontSize={4.0}
+                        stroke="#1D4ED8"
+                        strokeWidth={0.12}
+                        paintOrder="stroke"
+                        fontSize={3.45}
                         fontFamily="monospace"
-                        fontWeight="600"
+                        fontWeight="400"
                       >
                         X1
                       </text>
@@ -1125,9 +1170,12 @@ export const Projection2DViewer = React.memo(
                         x={sideOffsetX - 21}
                         y={sheetFrame.y + sheetFrame.h - 12}
                         fill="#1D4ED8"
-                        fontSize={4.0}
+                        stroke="#1D4ED8"
+                        strokeWidth={0.12}
+                        paintOrder="stroke"
+                        fontSize={3.45}
                         fontFamily="monospace"
-                        fontWeight="600"
+                        fontWeight="400"
                       >
                         Y1
                       </text>
@@ -1135,9 +1183,12 @@ export const Projection2DViewer = React.memo(
                         x={sideOffsetX - 11}
                         y={sheetFrame.y + 17}
                         fill="#1D4ED8"
-                        fontSize={4.0}
+                        stroke="#1D4ED8"
+                        strokeWidth={0.12}
+                        paintOrder="stroke"
+                        fontSize={3.45}
                         fontFamily="monospace"
-                        fontWeight="600"
+                        fontWeight="400"
                       >
                         Side View (Profile)
                       </text>
@@ -1211,13 +1262,17 @@ export const Projection2DViewer = React.memo(
                     <text
                       x={
                         ann.labelPos[0] +
-                        (ann.textAnchor === "start" ? 1.5 : ann.textAnchor === "end" ? -1.5 : 0)
+                        (ann.textAnchor === "start" ? 1.4 : ann.textAnchor === "end" ? -1.4 : 0)
                       }
-                      y={ann.labelPos[1] + 1.3}
+                      y={ann.labelPos[1] + 1.0}
                       fill={isHighlighted ? "#2563EB" : ann.color}
-                      fontSize={isHighlighted ? 4.6 : 4.0}
+                      stroke={isHighlighted ? "#2563EB" : ann.color}
+                      strokeWidth={0.15}
+                      strokeLinejoin="round"
+                      paintOrder="stroke"
+                      fontSize={isHighlighted ? 3.85 : 3.25}
                       fontFamily="monospace"
-                      fontWeight="600"
+                      fontWeight="400"
                       textAnchor={ann.textAnchor}
                     >
                       {ann.label}
@@ -1344,9 +1399,12 @@ export const Projection2DViewer = React.memo(
                     x={boxX + padInsideX}
                     y={boxY + effPadY}
                     fill="#0F172A"
+                    stroke="#0F172A"
+                    strokeWidth={0.1}
+                    paintOrder="stroke"
                     fontSize={Number((effFont * 0.94).toFixed(2))}
                     fontFamily="monospace"
-                    fontWeight="700"
+                    fontWeight="400"
                     textAnchor="start"
                     dominantBaseline="hanging"
                   >
@@ -1366,9 +1424,12 @@ export const Projection2DViewer = React.memo(
                       x={boxX + padInsideX}
                       y={boxY + effPadY + effHeaderH + rIdx * effStep}
                       fill={row.color}
+                      stroke={row.color}
+                      strokeWidth={row.bold ? 0.11 : 0.06}
+                      paintOrder="stroke"
                       fontSize={effFont}
                       fontFamily="monospace"
-                      fontWeight={row.bold ? "700" : "500"}
+                      fontWeight="400"
                       textAnchor="start"
                       dominantBaseline="hanging"
                     >
@@ -1441,7 +1502,7 @@ export const Projection2DViewer = React.memo(
         >
           <button
             type="button"
-            onClick={() => setZoom((z) => Math.min(6, Number((z * 1.25).toFixed(2))))}
+            onClick={() => setZoom((z) => Math.min(8, Number((z * 1.25).toFixed(2))))}
             className="p-1.5 rounded hover:bg-[#EFF6FF] hover:text-[#2563EB] transition-colors"
             title="Zoom In"
           >
@@ -1449,7 +1510,7 @@ export const Projection2DViewer = React.memo(
           </button>
           <button
             type="button"
-            onClick={() => setZoom((z) => Math.max(0.35, Number((z * 0.8).toFixed(2))))}
+            onClick={() => setZoom((z) => Math.max(0.25, Number((z * 0.8).toFixed(2))))}
             className="p-1.5 rounded hover:bg-[#EFF6FF] hover:text-[#2563EB] transition-colors"
             title="Zoom Out"
           >

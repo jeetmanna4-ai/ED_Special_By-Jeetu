@@ -67,17 +67,27 @@ def _extrude_profile_y(profile: List[tuple], width: float):
 
 
 def solve_isometric_orthographic(
-    block_type: Literal["l_bracket", "stepped_block", "isometric_cylinder", "isometric_cone", "isometric_circle"] = "l_bracket",
+    block_type: Literal[
+        "l_bracket",
+        "stepped_block",
+        "isometric_cube",
+        "isometric_cylinder",
+        "isometric_cone",
+        "isometric_circle",
+    ] = "l_bracket",
     length: float = 60.0,
     width: float = 40.0,
     height: float = 45.0,
-    isometric_mode: Literal["isometric_view", "isometric_projection"] = "isometric_view",
+    isometric_mode: Literal["isometric_view", "isometric_projection", "orthographic_views"] = "isometric_view",
     convention: Literal["first_angle", "third_angle"] = "first_angle",
 ) -> GeometrySolution:
     if block_type == "stepped_block":
         verts, faces, edges = _build_stepped_block(length, width, height)
         cx = length / 2.0
         verts = [v - np.array([cx, 0.0, 0.0]) for v in verts]
+    elif block_type == "isometric_cube":
+        verts, faces, edges, _, _ = build_solid_mesh("cuboid", length, height, width)
+        verts = [v + np.array([0.0, 20.0 + width / 2.0, 0.0]) for v in verts]
     elif block_type in ("isometric_cylinder", "isometric_cone", "isometric_circle"):
         solid_name = "cone" if block_type == "isometric_cone" else "cylinder"
         h_val = 2.0 if block_type == "isometric_circle" else height
@@ -154,6 +164,12 @@ def solve_isometric_orthographic(
         CalculationResult(label="Projection Convention", value=convention.replace("_", " ").title(), unit=""),
     ]
 
+    title_prefix = (
+        "Orthographic Views"
+        if isometric_mode == "orthographic_views"
+        else ("Isometric Projection" if isometric_mode == "isometric_projection" else "Isometric & Orthographic")
+    )
+
     explanation = {
         "interpretation": f"Generate {convention.replace('_', ' ')} orthographic projections and {isometric_mode.replace('_', ' ')} of a {block_type.replace('_', ' ')}.",
         "given": f"Length = {length} mm, Width = {width} mm, Height = {height} mm.",
@@ -164,7 +180,7 @@ def solve_isometric_orthographic(
 
     return GeometrySolution(
         topic="isometric_orthographic",
-        title=f"Isometric & Orthographic: {block_type.replace('_', ' ').title()}",
+        title=f"{title_prefix}: {block_type.replace('_', ' ').title()}",
         projection_convention=convention,
         bounds_mm=max(100.0, length + 40.0, width + 50.0, height + 40.0),
         solids=[solid_obj],

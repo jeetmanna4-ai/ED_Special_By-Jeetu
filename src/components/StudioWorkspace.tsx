@@ -191,6 +191,7 @@ const VISIBILITY_ACTIVE_CLASSES: Record<keyof ViewportVisibility, string> = {
 interface StudioWorkspaceProps {
   initialTopic?: EDTopic;
   initialParams?: Record<string, unknown>;
+  initialMissingFields?: string[];
   initialQuestion?: string;
   initialViewMode?: "2d" | "3d" | "split";
   memoryId?: string;
@@ -200,6 +201,7 @@ interface StudioWorkspaceProps {
 export function StudioWorkspace({
   initialTopic = "points",
   initialParams,
+  initialMissingFields = [],
   initialQuestion = "",
   initialViewMode = "2d",
   memoryId,
@@ -212,6 +214,7 @@ export function StudioWorkspace({
   );
   const [originalQuestion, setOriginalQuestion] = useState(initialQuestion);
   const [interpretNotice, setInterpretNotice] = useState<string | null>(null);
+  const [missingFields, setMissingFields] = useState<string[]>(initialMissingFields);
   const [solution, setSolution] = useState<GeometrySolution | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -262,6 +265,7 @@ export function StudioWorkspace({
   const savedToLibraryRef = useRef<boolean>(false);
   const memoryReadyRef = useRef<boolean>(false);
   const questionEditedRef = useRef<boolean>(false);
+  const lastAnalyzedQuestionRef = useRef<string>(initialQuestion.trim());
   const [questionId, setQuestionId] = useState<string>(() => `q_${Date.now()}`);
 
   const runSolve = useCallback(
@@ -376,6 +380,7 @@ export function StudioWorkspace({
       memoryReadyRef.current = true;
     }
 
+    lastAnalyzedQuestionRef.current = targetQuestion.trim();
     runSolve(targetTopic, resolvedParams, undefined, targetQuestion, restoreOpts);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -463,55 +468,39 @@ export function StudioWorkspace({
   };
 
   const handleInterpretOnly = async () => {
-    if (!originalQuestion.trim()) {
-      setError("Please enter an Engineering Graphics question first.");
-      return;
-    }
-    const reqId = ++requestSeqRef.current;
-    setInterpretNotice(null);
-    setLoading(true);
-    setError(null);
-    try {
-      const res = await interpretQuestion(originalQuestion);
-      if (reqId !== requestSeqRef.current) return;
-      savedToLibraryRef.current = false;
-      if (res.clarification_needed) {
-        setError(res.clarification_question || "Question needs clarification.");
-      }
-      if (res.topic) {
-        questionEditedRef.current = false;
-        setTopic(res.topic);
-        setParams({ ...TOPIC_DEFAULTS[res.topic], ...res.parameters });
-        setInterpretNotice(
-          `Applied To Controls (${Math.round(res.confidence * 100)}% Confidence)`
-        );
-      }
-    } catch (e: unknown) {
-      if (reqId !== requestSeqRef.current) return;
-      setInterpretNotice(null);
-      setError(e instanceof Error ? e.message : "Interpretation error");
-    } finally {
-      if (reqId === requestSeqRef.current) {
-        setLoading(false);
-      }
-    }
+    await handleGenerateSolution(originalQuestion, true);
   };
 
-  const handleGenerateSolution = async (overrideQuestion?: string) => {
+  const handleGenerateSolution = async (
+    overrideQuestion?: string,
+    forceReinterpret = false
+  ) => {
     const activeQ =
       typeof overrideQuestion === "string" ? overrideQuestion : originalQuestion;
+    const trimmedQ = activeQ.trim();
     const reqId = ++requestSeqRef.current;
     savedToLibraryRef.current = false;
     setChatMessages([]);
     setPlaying(false);
     setError(null);
 
-    if (activeQ.trim() && (!interpretNotice || typeof overrideQuestion === "string")) {
+    const needsAnalysis =
+      Boolean(trimmedQ) &&
+      (forceReinterpret ||
+        questionEditedRef.current ||
+        !interpretNotice ||
+        trimmedQ !== lastAnalyzedQuestionRef.current ||
+        typeof overrideQuestion === "string");
+
+    if (needsAnalysis) {
       setLoading(true);
       try {
         const res = await interpretQuestion(activeQ);
         if (reqId !== requestSeqRef.current) return;
         if (res.clarification_needed && !res.topic) {
+          setSolution(null);
+          setInterpretNotice(null);
+          setMissingFields(res.missing_fields || []);
           setError(res.clarification_question || "Question needs clarification.");
           setLoading(false);
           return;
@@ -519,13 +508,23 @@ export function StudioWorkspace({
         const targetTopic = (res.topic || topic) as EDTopic;
         const targetParams = res.topic
           ? { ...TOPIC_DEFAULTS[targetTopic], ...res.parameters }
-          : params;
+          : { ...params };
+        if (trimmedQ !== lastAnalyzedQuestionRef.current) {
+          memoryEntryIdRef.current = `mem_${Date.now()}_${Math.random()
+            .toString(36)
+            .slice(2, 7)}`;
+          setActiveMemorySessionId(null);
+        }
+        lastAnalyzedQuestionRef.current = trimmedQ;
         questionEditedRef.current = false;
         setTopic(targetTopic);
         setParams(targetParams);
+        setMissingFields(res.missing_fields || []);
         if (res.topic) {
           setInterpretNotice(
-            `Applied To Controls (${Math.round(res.confidence * 100)}% Confidence)`
+            `Detected ${formatOptionLabel(targetTopic)} (${Math.round(
+              res.confidence * 100
+            )}% Confidence)`
           );
         }
         await runSolve(targetTopic, targetParams, reqId, activeQ);
@@ -542,23 +541,37 @@ export function StudioWorkspace({
     await runSolve(topic, params, reqId, activeQ);
   };
 
+  useEffect(() => {
+    const trimmed = originalQuestion.trim();
+    if (!questionEditedRef.current || trimmed.length < 18 || loading) return;
+    const timer = setTimeout(() => {
+      if (questionEditedRef.current && originalQuestion.trim().length >= 18) {
+        void handleGenerateSolution(originalQuestion, true);
+      }
+    }, 1150);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [originalQuestion]);
+
   const handleResetAll = () => {
-    if (
-      originalQuestion.trim() &&
-      typeof window !== "undefined" &&
-      !window.confirm("Clear the current question and start a fresh draft?")
-    ) {
-      return;
+    if (solution && originalQuestion.trim()) {
+      persistActiveSession();
     }
     ++requestSeqRef.current;
     memoryEntryIdRef.current = `mem_${Date.now()}_${Math.random()
       .toString(36)
       .slice(2, 7)}`;
     savedToLibraryRef.current = false;
+    questionEditedRef.current = false;
+    lastAnalyzedQuestionRef.current = "";
     setActiveMemorySessionId(null);
     setOriginalQuestion("");
     setInterpretNotice(null);
+    setMissingFields([]);
+    setTopic("points");
+    setParams({ ...TOPIC_DEFAULTS.points });
     setSolution(null);
+    setQuestionId(`q_reset_${Date.now()}`);
     setChatMessages([]);
     setError(null);
     setPlaying(false);
@@ -986,7 +999,7 @@ export function StudioWorkspace({
             mobileTab === "controls" ? "flex" : "hidden"
           } ${
             leftOpen && !fullscreen3D ? "lg:flex" : "lg:hidden"
-          } w-full lg:w-80 xl:w-[340px] lg:h-full lg:min-h-0 border-b lg:border-b-0 lg:border-r border-[#E2E8F0] bg-[#F8FAFC] flex-col overflow-y-auto shrink-0`}
+          } w-full lg:w-[292px] xl:w-[310px] lg:h-full lg:min-h-0 border-b lg:border-b-0 lg:border-r border-[#E2E8F0] bg-[#F8FAFC] flex-col overflow-y-auto shrink-0`}
         >
           {/* Section A: Original Question */}
           <div className="p-3.5 border-b border-[#E2E8F0] space-y-2.5">
@@ -1026,9 +1039,16 @@ export function StudioWorkspace({
                 questionEditedRef.current = true;
                 setOriginalQuestion(e.target.value);
                 setInterpretNotice(null);
+                setMissingFields([]);
                 setError(null);
               }}
-              placeholder="Type or click Mic to speak an Engineering Graphics question..."
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.shiftKey) {
+                  e.preventDefault();
+                  void handleGenerateSolution(originalQuestion, true);
+                }
+              }}
+              placeholder="Type, paste, or click Mic for any Engineering Drawing question (Press Enter to auto-detect & draft)..."
               className="w-full rounded-md border px-3 py-2 text-xs leading-relaxed focus:outline-none transition-colors bg-white border-[#CBD5E1] text-[#0F172A] focus:border-[#2563EB]"
             />
             <div className="grid grid-cols-2 gap-2">
@@ -1039,11 +1059,11 @@ export function StudioWorkspace({
                 className="py-2 rounded-md bg-[#EFF6FF] hover:bg-[#DBEAFE] text-[#1D4ED8] border border-[#BFDBFE] text-xs font-medium flex items-center justify-center gap-1.5 transition-colors"
               >
                 <Sparkles className="w-3.5 h-3.5" />
-                {loading ? "Analyzing..." : "Interpret"}
+                {loading ? "Analyzing..." : "Auto-Detect"}
               </button>
               <button
                 type="button"
-                onClick={() => handleGenerateSolution()}
+                onClick={() => handleGenerateSolution(originalQuestion, true)}
                 disabled={loading}
                 className="py-2 rounded-md bg-[#059669] hover:bg-[#047857] text-white text-xs font-medium flex items-center justify-center gap-1.5 transition-colors"
               >
@@ -1188,11 +1208,16 @@ export function StudioWorkspace({
                   <ParamNumber label="Radius (mm)" value={Number(params.radius ?? 25)} onChange={(v) => updateParam("radius", v)} />
                   <ParamNumber label="Directing R (mm)" value={Number(params.directing_radius ?? 75)} onChange={(v) => updateParam("directing_radius", v)} />
                   <ParamNumber label="Pitch (mm)" value={Number(params.pitch ?? 60)} onChange={(v) => updateParam("pitch", v)} />
+                  <ParamNumber label="Turns" value={Number(params.turns ?? 1)} onChange={(v) => updateParam("turns", v)} />
+                  {String(params.curve_type ?? "") === "involute_polygon" && (
+                    <ParamNumber label="Polygon Sides" value={Number(params.sides ?? 4)} onChange={(v) => updateParam("sides", v)} />
+                  )}
                 </>
               )}
 
               {topic === "points" && (
                 <>
+                  <ParamText label="Point Label" value={String(params.label ?? "A")} onChange={(v) => updateParam("label", v.toUpperCase().slice(0, 2) || "A")} />
                   <ParamNumber label="HP Dist (mm)" value={Number(params.hp_dist ?? 30)} onChange={(v) => updateParam("hp_dist", v)} />
                   <ParamSelect label="HP Pos" value={String(params.hp_pos ?? "above")} options={["above", "below", "on"]} onChange={(v) => updateParam("hp_pos", v)} />
                   <ParamNumber label="VP Dist (mm)" value={Number(params.vp_dist ?? 40)} onChange={(v) => updateParam("vp_dist", v)} />
@@ -1202,11 +1227,13 @@ export function StudioWorkspace({
 
               {topic === "lines" && (
                 <>
+                  <ParamText label="End 1 Label" value={String(params.label_start ?? "A")} onChange={(v) => updateParam("label_start", v.toUpperCase().slice(0, 2) || "A")} />
+                  <ParamText label="End 2 Label" value={String(params.label_end ?? "B")} onChange={(v) => updateParam("label_end", v.toUpperCase().slice(0, 2) || "B")} />
                   <ParamNumber label="True Length (mm)" value={Number(params.true_length ?? 70)} onChange={(v) => updateParam("true_length", v)} />
                   <ParamNumber label="θ to HP (°)" value={Number(params.theta_deg ?? 30)} onChange={(v) => updateParam("theta_deg", v)} />
                   <ParamNumber label="φ to VP (°)" value={Number(params.phi_deg ?? 45)} onChange={(v) => updateParam("phi_deg", v)} />
-                  <ParamNumber label="A above HP (mm)" value={Number(params.start_hp_dist ?? 15)} onChange={(v) => updateParam("start_hp_dist", v)} />
-                  <ParamNumber label="A in front VP (mm)" value={Number(params.start_vp_dist ?? 20)} onChange={(v) => updateParam("start_vp_dist", v)} />
+                  <ParamNumber label={`${String(params.label_start ?? "A")} above HP (mm)`} value={Number(params.start_hp_dist ?? 15)} onChange={(v) => updateParam("start_hp_dist", v)} />
+                  <ParamNumber label={`${String(params.label_start ?? "A")} in front VP (mm)`} value={Number(params.start_vp_dist ?? 20)} onChange={(v) => updateParam("start_vp_dist", v)} />
                 </>
               )}
 
@@ -1214,6 +1241,9 @@ export function StudioWorkspace({
                 <>
                   <ParamSelect label="Shape" value={String(params.shape ?? "pentagon")} options={["triangle", "square", "rectangle", "circle", "pentagon", "hexagon"]} onChange={(v) => updateParam("shape", v)} />
                   <ParamNumber label="Side/Dia (mm)" value={Number(params.size ?? 35)} onChange={(v) => updateParam("size", v)} />
+                  {String(params.shape ?? "") === "rectangle" && (
+                    <ParamNumber label="Width (mm)" value={Number(params.width ?? 50)} onChange={(v) => updateParam("width", v)} />
+                  )}
                   <ParamNumber label="θ to HP (°)" value={Number(params.theta_hp_deg ?? 40)} onChange={(v) => updateParam("theta_hp_deg", v)} />
                   <ParamNumber label="φ to VP (°)" value={Number(params.phi_vp_deg ?? 30)} onChange={(v) => updateParam("phi_vp_deg", v)} />
                 </>
@@ -1262,8 +1292,8 @@ export function StudioWorkspace({
 
               {topic === "isometric_orthographic" && (
                 <>
-                  <ParamSelect label="Block" value={String(params.block_type ?? "l_bracket")} options={["l_bracket", "stepped_block", "isometric_cylinder", "isometric_cone", "isometric_circle"]} onChange={(v) => updateParam("block_type", v)} />
-                  <ParamSelect label="Mode" value={String(params.isometric_mode ?? "isometric_view")} options={["isometric_view", "isometric_projection"]} onChange={(v) => updateParam("isometric_mode", v)} />
+                  <ParamSelect label="Block" value={String(params.block_type ?? "l_bracket")} options={["l_bracket", "stepped_block", "isometric_cube", "isometric_cylinder", "isometric_cone", "isometric_circle"]} onChange={(v) => updateParam("block_type", v)} />
+                  <ParamSelect label="Mode" value={String(params.isometric_mode ?? "isometric_view")} options={["isometric_view", "isometric_projection", "orthographic_views"]} onChange={(v) => updateParam("isometric_mode", v)} />
                   <ParamNumber label="Length (mm)" value={Number(params.length ?? 60)} onChange={(v) => updateParam("length", v)} />
                   <ParamNumber label="Width (mm)" value={Number(params.width ?? 40)} onChange={(v) => updateParam("width", v)} />
                   <ParamNumber label="Height (mm)" value={Number(params.height ?? 45)} onChange={(v) => updateParam("height", v)} />
@@ -1309,9 +1339,9 @@ export function StudioWorkspace({
               type="button"
               onClick={() => {
                 if (questionEditedRef.current && originalQuestion.trim()) {
-                  handleGenerateSolution();
+                  void handleGenerateSolution(originalQuestion, true);
                 } else {
-                  runSolve(topic, params, undefined, originalQuestion);
+                  void runSolve(topic, params, undefined, originalQuestion);
                 }
               }}
               disabled={loading}
@@ -1588,7 +1618,7 @@ export function StudioWorkspace({
                 </div>
                 <div
                   className={`flex-1 ${
-                    needsExpandedGraph ? "min-h-[360px] sm:min-h-[420px]" : "min-h-[300px] sm:min-h-[340px]"
+                    needsExpandedGraph ? "min-h-[440px] sm:min-h-[540px]" : "min-h-[380px] sm:min-h-[480px]"
                   } bg-white`}
                 >
                   {solution && !solution.validated ? (
@@ -1808,7 +1838,7 @@ export function StudioWorkspace({
             mobileTab === "steps" ? "flex" : "hidden"
           } ${
             rightOpen && !fullscreen3D ? "lg:flex" : "lg:hidden"
-          } w-full lg:w-80 xl:w-[370px] lg:h-full lg:min-h-0 border-t lg:border-t-0 lg:border-l border-[#E2E8F0] bg-[#F8FAFC] flex-col lg:overflow-hidden shrink-0`}
+          } w-full lg:w-[305px] xl:w-[348px] lg:h-full lg:min-h-0 border-t lg:border-t-0 lg:border-l border-[#E2E8F0] bg-[#F8FAFC] flex-col lg:overflow-hidden shrink-0`}
         >
           {isDesktop && viewMode !== "split" && (
             <div className="shrink-0">
@@ -1876,26 +1906,58 @@ export function StudioWorkspace({
             </div>
           )}
 
-          {/* Independently Scrollable Calculations & Construction Procedure */}
+          {/* Independently Scrollable Compact Measurements & Construction Procedure */}
           <div className="flex-1 min-h-0 overflow-y-auto">
-            {/* Given Data Summary (No Derived Calculations) */}
+            {/* Compact Construction Measurements Panel */}
             {solution && (
-              <div className="p-3.5 border-b border-[#E2E8F0]">
-                <div className="text-[11px] font-mono uppercase tracking-wider text-[#475569] mb-2">
-                  Given Data
-                </div>
-                <div className="space-y-1.5">
-                  {buildGivenDataRows(topic, params).map((row, idx) => (
-                    <div
-                      key={idx}
-                      className="flex items-center justify-between gap-2 text-xs bg-white px-3 py-2 rounded-md border border-[#E2E8F0]"
-                    >
-                      <span className="text-[#475569]">{row.label}</span>
-                      <span className="font-mono font-semibold text-[#1D4ED8] text-right">
-                        {row.value}
-                      </span>
+              <div className="p-2.5 border-b border-[#E2E8F0] space-y-2">
+                {solution.calculations && solution.calculations.length > 0 && (
+                  <div>
+                    <div className="text-[10px] font-mono uppercase tracking-wider text-[#475569] mb-1">
+                      Measurements
                     </div>
-                  ))}
+                    <div className="space-y-1">
+                      {solution.calculations.map((calc, idx) => (
+                        <div
+                          key={`calc_${idx}`}
+                          className="flex items-center justify-between gap-2 text-[10.5px] bg-white px-2.5 py-1 rounded border border-[#E2E8F0]"
+                          title={calc.formula || calc.label}
+                        >
+                          <span className="text-[#475569]">{calc.label}</span>
+                          <span className="font-mono text-[#047857] text-right shrink-0">
+                            {calc.value}
+                            {calc.unit ? ` ${calc.unit}` : ""}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {missingFields.length > 0 && (
+                  <div className="px-2.5 py-1.5 rounded bg-[#FFFBEB] border border-[#FDE68A] text-[10px] font-mono text-[#92400E]">
+                    Missing (Defaulted): {missingFields.join(", ")}
+                  </div>
+                )}
+
+                <div>
+                  <div className="text-[10px] font-mono uppercase tracking-wider text-[#475569] mb-1">
+                    Given Parameters
+                  </div>
+                  <div className="grid grid-cols-2 gap-1">
+                    {buildGivenDataRows(topic, params).map((row, idx) => (
+                      <div
+                        key={idx}
+                        className="flex items-center justify-between gap-1 text-[10.5px] bg-white px-2 py-1 rounded border border-[#E2E8F0]"
+                        title={`${row.label}: ${row.value}`}
+                      >
+                        <span className="text-[#475569] truncate">{row.label}</span>
+                        <span className="font-mono text-[#1D4ED8] shrink-0">
+                          {row.value}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
                 </div>
               </div>
             )}
@@ -1971,8 +2033,33 @@ function buildGivenDataRows(
   const rows: { label: string; value: string }[] = [
     { label: "Topic", value: formatOptionLabel(topic) },
   ];
+  if (topic === "lines" && (params.label_start || params.label_end)) {
+    rows.push({
+      label: "Points",
+      value: `${String(params.label_start ?? "A")}-${String(params.label_end ?? "B")}`,
+    });
+  }
+  if (params.drawing_scale_num && params.drawing_scale_den) {
+    rows.push({
+      label: "Scale",
+      value: `${params.drawing_scale_num}:${params.drawing_scale_den}`,
+    });
+  }
   for (const [key, raw] of Object.entries(params)) {
-    if (raw === undefined || raw === null || raw === "" || key === "rf_derivation") continue;
+    if (
+      raw === undefined ||
+      raw === null ||
+      raw === "" ||
+      [
+        "rf_derivation",
+        "label_start",
+        "label_end",
+        "drawing_scale_num",
+        "drawing_scale_den",
+      ].includes(key)
+    ) {
+      continue;
+    }
     const unit =
       key.endsWith("_deg")
         ? "°"
@@ -2136,6 +2223,30 @@ function ParamNumber({
         }}
         onChange={handleChange}
         onBlur={handleBlur}
+        className="w-full rounded-md bg-white border border-[#CBD5E1] px-2.5 py-1.5 text-xs font-mono text-[#0F172A] focus:outline-none focus:border-[#2563EB]"
+      />
+    </div>
+  );
+}
+
+function ParamText({
+  label,
+  value,
+  onChange,
+}: {
+  label: string;
+  value: string;
+  onChange: (v: string) => void;
+}) {
+  return (
+    <div>
+      <label className="text-[10px] font-mono text-[#475569] block mb-1">
+        {label}
+      </label>
+      <input
+        type="text"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
         className="w-full rounded-md bg-white border border-[#CBD5E1] px-2.5 py-1.5 text-xs font-mono text-[#0F172A] focus:outline-none focus:border-[#2563EB]"
       />
     </div>

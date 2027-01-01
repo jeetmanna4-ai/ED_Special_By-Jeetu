@@ -20,20 +20,7 @@ from pydantic import BaseModel, Field
 
 from ..ai.parser import InterpretationResult, parse_ed_text_deterministic
 from ..geometry.multi_case import extract_sub_parts, compose_multi_case_solutions
-from ..geometry import (
-    GeometrySolution,
-    solve_intro_construction,
-    solve_scale_construction,
-    solve_conic_section,
-    solve_engineering_curve,
-    solve_point_projection,
-    solve_line_projection,
-    solve_plane_projection,
-    solve_solid_projection,
-    solve_section_of_solid,
-    solve_development,
-    solve_isometric_orthographic,
-)
+from ..geometry import GeometrySolution, dispatch_geometry_solver
 from .intelligence import NVIDIA_ENGINEERING_INTELLIGENCE
 
 
@@ -64,125 +51,7 @@ class EgConstructionAgent:
         if key in self._cache:
             return self._cache[key], True
 
-        t = topic.lower()
-        if t == "intro":
-            sol = solve_intro_construction(
-                construction_type=p.get("construction_type", "bisect_line"),
-                length=float(p.get("length", 80.0)),
-                angle_deg=float(p.get("angle_deg", 60.0)),
-                sides=int(p.get("sides", 6)),
-                radius1=float(p.get("radius1", 25.0)),
-                radius2=float(p.get("radius2", 15.0)),
-            )
-        elif t == "scales":
-            def _sf(val: Any, default: float) -> float:
-                try:
-                    return default if val is None else float(val)
-                except (TypeError, ValueError):
-                    return default
-
-            sol = solve_scale_construction(
-                scale_type=p.get("scale_type") or "plain",
-                rf_numerator=_sf(p.get("rf_numerator"), 1.0),
-                rf_denominator=_sf(p.get("rf_denominator"), 50.0),
-                max_length_value=_sf(p.get("max_length_value"), 6.0),
-                max_unit=str(p.get("max_unit") or "m"),
-                sub_divisions=int(_sf(p.get("sub_divisions"), 10)),
-                target_reading=_sf(p.get("target_reading"), 0.0),
-                rf_derivation=str(p.get("rf_derivation") or ""),
-            )
-        elif t == "conics":
-            sol = solve_conic_section(
-                conic_type=p.get("conic_type", "ellipse"),
-                method=p.get("method", "concentric_circle"),
-                major_axis=float(p.get("major_axis", 100.0)),
-                minor_axis=float(p.get("minor_axis", 60.0)),
-                focus_directrix_dist=float(p.get("focus_directrix_dist", 50.0)),
-                eccentricity=float(p.get("eccentricity", 0.75)),
-                base_width=float(p.get("base_width", 80.0)),
-                height=float(p.get("height", 60.0)),
-            )
-        elif t == "curves":
-            sol = solve_engineering_curve(
-                curve_type=p.get("curve_type", "cycloid"),
-                radius=float(p.get("radius", 25.0)),
-                directing_radius=float(p.get("directing_radius", 75.0)),
-                pitch=float(p.get("pitch", 60.0)),
-                turns=float(p.get("turns", 1.0)),
-                sides=int(p.get("sides", 4)),
-            )
-        elif t == "points":
-            sol = solve_point_projection(
-                label=str(p.get("label", "A")),
-                hp_dist=float(p.get("hp_dist", 30.0)),
-                hp_pos=p.get("hp_pos", "above"),
-                vp_dist=float(p.get("vp_dist", 40.0)),
-                vp_pos=p.get("vp_pos", "in_front"),
-                x_pos=float(p.get("x_pos", 0.0)),
-                convention=p.get("convention", "first_angle"),
-            )
-        elif t == "lines":
-            sol = solve_line_projection(
-                label_start=str(p.get("label_start", "A")),
-                label_end=str(p.get("label_end", "B")),
-                true_length=float(p.get("true_length", 70.0)),
-                theta_deg=float(p.get("theta_deg", 30.0)),
-                phi_deg=float(p.get("phi_deg", 45.0)),
-                start_hp_dist=float(p.get("start_hp_dist", 15.0)),
-                start_vp_dist=float(p.get("start_vp_dist", 20.0)),
-                x_start=float(p.get("x_start", -30.0)),
-                convention=p.get("convention", "first_angle"),
-            )
-        elif t == "planes":
-            sol = solve_plane_projection(
-                shape=p.get("shape", "pentagon"),
-                size=float(p.get("size", 35.0)),
-                width=float(p.get("width", 50.0)),
-                theta_hp_deg=float(p.get("theta_hp_deg", 40.0)),
-                phi_vp_deg=float(p.get("phi_vp_deg", 30.0)),
-                convention=p.get("convention", "first_angle"),
-            )
-        elif t == "solids":
-            sol = solve_solid_projection(
-                solid_type=str(p.get("solid_type", "hexagonal_prism")),
-                base_size=float(p.get("base_size", 25.0)),
-                height=float(p.get("height", 60.0)),
-                width=float(p.get("width", 35.0)),
-                axis_hp_deg=float(p.get("axis_hp_deg", 45.0)),
-                axis_vp_deg=float(p.get("axis_vp_deg", 30.0)),
-                resting_on=p.get("resting_on", "base"),
-                face_vp_orientation=str(p.get("face_vp_orientation", "auto")),
-                convention=p.get("convention", "first_angle"),
-            )
-        elif t == "sections":
-            sol = solve_section_of_solid(
-                solid_type=str(p.get("solid_type", "square_pyramid")),
-                base_size=float(p.get("base_size", 35.0)),
-                height=float(p.get("height", 65.0)),
-                section_angle_hp_deg=float(p.get("section_angle_hp_deg", 45.0)),
-                section_height_z=float(p.get("section_height_z", 30.0)),
-                convention=p.get("convention", "first_angle"),
-            )
-        elif t == "development":
-            sol = solve_development(
-                solid_type=str(p.get("solid_type", "cone")),
-                base_size=float(p.get("base_size", 40.0)),
-                height=float(p.get("height", 60.0)),
-                cut_angle_deg=float(p.get("cut_angle_deg", 0.0)),
-                cut_height_z=float(p.get("cut_height_z", 40.0)),
-                convention=p.get("convention", "first_angle"),
-            )
-        elif t == "isometric_orthographic":
-            sol = solve_isometric_orthographic(
-                block_type=p.get("block_type", "l_bracket"),
-                length=float(p.get("length", 60.0)),
-                width=float(p.get("width", 40.0)),
-                height=float(p.get("height", 45.0)),
-                isometric_mode=p.get("isometric_mode", "isometric_view"),
-                convention=p.get("convention", "first_angle"),
-            )
-        else:
-            raise ValueError(f"Unsupported topic: {topic}")
+        sol = dispatch_geometry_solver(topic, p)
 
         if len(self._cache) > 200:
             self._cache.clear()

@@ -20,24 +20,7 @@ from .ai.parser import InterpretationResult
 from .config import settings
 from .db.models import SavedSolution
 from .db.session import ensure_schema_migrations, get_db
-from .geometry import (
-    GeometrySolution,
-    solve_auxiliary_projection,
-    solve_conic_section,
-    solve_development,
-    solve_engineering_curve,
-    solve_intersection_of_solids,
-    solve_intro_construction,
-    solve_isometric_orthographic,
-    solve_line_projection,
-    solve_mechanism_cam_gear,
-    solve_oblique_projection,
-    solve_plane_projection,
-    solve_point_projection,
-    solve_scale_construction,
-    solve_section_of_solid,
-    solve_solid_projection,
-)
+from .geometry import GeometrySolution
 from .nvidia import EG_CONSTRUCTION_AGENT, NVIDIA_ENGINEERING_INTELLIGENCE, nim_client
 from .nvidia.agents import AgentPipelineResult
 from .nvidia.intelligence import ChatResponse
@@ -248,189 +231,33 @@ def security_events(request: Request, limit: int = 50):
 
 @app.post("/api/solve", response_model=GeometrySolution)
 def solve_geometry(req: SolveRequest):
+    from .geometry import dispatch_geometry_solver
+    from .geometry.multi_case import extract_sub_parts, compose_multi_case_solutions
+
     p = req.parameters
     t = req.topic
     try:
-        if t == "intro":
-            return solve_intro_construction(
-                construction_type=p.get("construction_type", "bisect_line"),
-                length=float(p.get("length", 80.0)),
-                angle_deg=float(p.get("angle_deg", 60.0)),
-                sides=int(p.get("sides", 6)),
-                radius1=float(p.get("radius1", 25.0)),
-                radius2=float(p.get("radius2", 15.0)),
-                parts=int(p.get("parts", 5)),
-                side_b=float(p.get("side_b", 65.0)),
-                side_c=float(p.get("side_c", 55.0)),
-            )
-        elif t == "scales":
-            def _sf(val, default: float) -> float:
-                try:
-                    return default if val is None else float(val)
-                except (TypeError, ValueError):
-                    return default
-
-            return solve_scale_construction(
-                scale_type=p.get("scale_type") or "plain",
-                rf_numerator=_sf(p.get("rf_numerator"), 1.0),
-                rf_denominator=_sf(p.get("rf_denominator"), 50.0),
-                max_length_value=_sf(p.get("max_length_value"), 6.0),
-                max_unit=str(p.get("max_unit") or "m"),
-                sub_divisions=int(_sf(p.get("sub_divisions"), 10)),
-                target_reading=_sf(p.get("target_reading"), 0.0),
-                rf_derivation=str(p.get("rf_derivation") or ""),
-            )
-        elif t == "conics":
-            return solve_conic_section(
-                conic_type=p.get("conic_type", "ellipse"),
-                method=p.get("method", "concentric_circle"),
-                major_axis=float(p.get("major_axis", 100.0)),
-                minor_axis=float(p.get("minor_axis", 60.0)),
-                focus_directrix_dist=float(p.get("focus_directrix_dist", 50.0)),
-                eccentricity=float(p.get("eccentricity", 0.75)),
-                base_width=float(p.get("base_width", 80.0)),
-                height=float(p.get("height", 60.0)),
-            )
-        elif t == "curves":
-            return solve_engineering_curve(
-                curve_type=p.get("curve_type", "cycloid"),
-                radius=float(p.get("radius", 25.0)),
-                directing_radius=float(p.get("directing_radius", 75.0)),
-                pitch=float(p.get("pitch", 60.0)),
-                turns=float(p.get("turns", 1.0)),
-                sides=int(p.get("sides", 4)),
-            )
-        elif t == "points":
-            return solve_point_projection(
-                label=str(p.get("label", "A")),
-                hp_dist=float(p.get("hp_dist", 30.0)),
-                hp_pos=p.get("hp_pos", "above"),
-                vp_dist=float(p.get("vp_dist", 40.0)),
-                vp_pos=p.get("vp_pos", "in_front"),
-                x_pos=float(p.get("x_pos", 0.0)),
-                convention=p.get("convention", "first_angle"),
-            )
-        elif t == "lines":
-            return solve_line_projection(
-                label_start=str(p.get("label_start", "A")),
-                label_end=str(p.get("label_end", "B")),
-                true_length=float(p.get("true_length", 70.0)),
-                theta_deg=float(p.get("theta_deg", 30.0)),
-                phi_deg=float(p.get("phi_deg", 45.0)),
-                start_hp_dist=float(p.get("start_hp_dist", 15.0)),
-                start_vp_dist=float(p.get("start_vp_dist", 20.0)),
-                x_start=float(p.get("x_start", -30.0)),
-                convention=p.get("convention", "first_angle"),
-            )
-        elif t == "planes":
-            return solve_plane_projection(
-                shape=p.get("shape", "pentagon"),
-                size=float(p.get("size", 35.0)),
-                width=float(p.get("width", 50.0)),
-                theta_hp_deg=float(p.get("theta_hp_deg", 40.0)),
-                phi_vp_deg=float(p.get("phi_vp_deg", 30.0)),
-                convention=p.get("convention", "first_angle"),
-            )
-        elif t == "solids":
-            from .geometry.multi_case import extract_sub_parts, compose_multi_case_solutions
-            if req.question_text:
-                sub_split = extract_sub_parts(req.question_text)
-                if sub_split:
-                    _, parts = sub_split
-                    case_sols = []
-                    for marker, body in parts:
-                        low_b = body.lower()
-                        sub_p = dict(p)
-                        if "perpendicular to vp" in low_b:
-                            sub_p["face_vp_orientation"] = "perpendicular_vp"
-                        elif "parallel to vp" in low_b:
-                            sub_p["face_vp_orientation"] = "parallel_vp"
-                        else:
-                            sub_p["face_vp_orientation"] = "auto"
-                        if "rectangular face" in low_b:
-                            sub_p["resting_on"] = "rectangular_face"
-                            sub_p["axis_hp_deg"] = 0.0
-                        c_sol, _ = EG_CONSTRUCTION_AGENT.execute_geometry_solver("solids", sub_p)
-                        case_sols.append((marker, body, c_sol))
-                    return compose_multi_case_solutions(case_sols[0][2].title, case_sols)
-            return solve_solid_projection(
-                solid_type=str(p.get("solid_type", "hexagonal_prism")),
-                base_size=float(p.get("base_size", 25.0)),
-                height=float(p.get("height", 60.0)),
-                width=float(p.get("width", 35.0)),
-                axis_hp_deg=float(p.get("axis_hp_deg", 45.0)),
-                axis_vp_deg=float(p.get("axis_vp_deg", 30.0)),
-                resting_on=p.get("resting_on", "base"),
-                face_vp_orientation=str(p.get("face_vp_orientation", "auto")),
-                convention=p.get("convention", "first_angle"),
-            )
-        elif t == "sections":
-            return solve_section_of_solid(
-                solid_type=str(p.get("solid_type", "square_pyramid")),
-                base_size=float(p.get("base_size", 35.0)),
-                height=float(p.get("height", 65.0)),
-                section_angle_hp_deg=float(p.get("section_angle_hp_deg", 45.0)),
-                section_height_z=float(p.get("section_height_z", 30.0)),
-                convention=p.get("convention", "first_angle"),
-            )
-        elif t == "development":
-            return solve_development(
-                solid_type=str(p.get("solid_type", "cone")),
-                base_size=float(p.get("base_size", 40.0)),
-                height=float(p.get("height", 60.0)),
-                cut_angle_deg=float(p.get("cut_angle_deg", 0.0)),
-                cut_height_z=float(p.get("cut_height_z", 40.0)),
-                convention=p.get("convention", "first_angle"),
-            )
-        elif t == "isometric_orthographic":
-            return solve_isometric_orthographic(
-                block_type=p.get("block_type", "l_bracket"),
-                length=float(p.get("length", 60.0)),
-                width=float(p.get("width", 40.0)),
-                height=float(p.get("height", 45.0)),
-                isometric_mode=p.get("isometric_mode", "isometric_view"),
-                convention=p.get("convention", "first_angle"),
-            )
-        elif t == "oblique_auxiliary":
-            if p.get("mode") == "auxiliary":
-                return solve_auxiliary_projection(
-                    length=float(p.get("length", 50.0)),
-                    width=float(p.get("width", 35.0)),
-                    height=float(p.get("height", 45.0)),
-                    aux_angle_deg=float(p.get("aux_angle_deg", 35.0)),
-                )
-            return solve_oblique_projection(
-                projection_type=p.get("projection_type", "cabinet"),
-                length=float(p.get("length", 60.0)),
-                width=float(p.get("width", 40.0)),
-                height=float(p.get("height", 45.0)),
-                recede_angle_deg=float(p.get("recede_angle_deg", 45.0)),
-            )
-        elif t == "intersections":
-            return solve_intersection_of_solids(
-                intersection_type=p.get("intersection_type", "cylinder_cylinder"),
-                main_size=float(p.get("main_size", 50.0)),
-                branch_size=float(p.get("branch_size", 32.0)),
-                main_height=float(p.get("main_height", 80.0)),
-                branch_length=float(p.get("branch_length", 55.0)),
-            )
-        elif t == "mechanisms_gears":
-            return solve_mechanism_cam_gear(
-                mode=p.get("mode", "cam_profile"),
-                motion_type=p.get("motion_type", "simple_harmonic"),
-                base_radius=float(p.get("base_radius", 35.0)),
-                lift=float(p.get("lift", 24.0)),
-                outstroke_deg=float(p.get("outstroke_deg", 120.0)),
-                dwell_deg=float(p.get("dwell_deg", 60.0)),
-                instroke_deg=float(p.get("instroke_deg", 120.0)),
-                module=float(p.get("module", 5.0)),
-                teeth=int(p.get("teeth", 16)),
-                pressure_angle_deg=float(p.get("pressure_angle_deg", 20.0)),
-                crank_radius=float(p.get("crank_radius", 22.0)),
-                rod_length=float(p.get("rod_length", 70.0)),
-            )
-        else:
-            raise HTTPException(status_code=400, detail=f"Unsupported topic: {req.topic}")
+        if t.lower() == "solids" and req.question_text:
+            sub_split = extract_sub_parts(req.question_text)
+            if sub_split:
+                _, parts = sub_split
+                case_sols = []
+                for marker, body in parts:
+                    low_b = body.lower()
+                    sub_p = dict(p)
+                    if "perpendicular to vp" in low_b:
+                        sub_p["face_vp_orientation"] = "perpendicular_vp"
+                    elif "parallel to vp" in low_b:
+                        sub_p["face_vp_orientation"] = "parallel_vp"
+                    else:
+                        sub_p["face_vp_orientation"] = "auto"
+                    if "rectangular face" in low_b:
+                        sub_p["resting_on"] = "rectangular_face"
+                        sub_p["axis_hp_deg"] = 0.0
+                    c_sol, _ = EG_CONSTRUCTION_AGENT.execute_geometry_solver("solids", sub_p)
+                    case_sols.append((marker, body, c_sol))
+                return compose_multi_case_solutions(case_sols[0][2].title, case_sols)
+        return dispatch_geometry_solver(t, p)
     except ValueError as ve:
         raise HTTPException(status_code=422, detail=scrub_sensitive_text(str(ve), max_len=160))
 

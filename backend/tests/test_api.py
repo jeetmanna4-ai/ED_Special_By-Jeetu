@@ -871,6 +871,69 @@ def test_interpret_and_explain_parabola_tangent_method():
     assert "1-1'" in reply
 
 
+def test_all_ten_ed_categories_and_measurements_complete():
+    # 1. Line AB with only HP inclination stated (never invent 45 deg VP inclination; extract A/B + Actual/Drawing Length + Scale)
+    line_r = client.post(
+        "/api/interpret",
+        data={"text": "A line AB of 70 mm length is inclined at 30° to HP."},
+    )
+    assert line_r.status_code == 200
+    line_d = line_r.json()
+    assert line_d["topic"] == "lines"
+    lp = line_d["parameters"]
+    assert lp["label_start"] == "A"
+    assert lp["label_end"] == "B"
+    assert lp["true_length"] == 70.0
+    assert lp["theta_deg"] == 30.0
+    assert lp["phi_deg"] == 0.0
+    assert any("phi_deg" in m for m in line_d["missing_fields"])
+
+    line_sol = client.post("/api/solve", json={"topic": "lines", "parameters": lp}).json()
+    line_calcs = {c["label"]: c for c in line_sol["calculations"]}
+    assert line_calcs["Actual Length"]["value"] == "70.00"
+    assert line_calcs["Drawing Length"]["value"] == "70.00"
+    assert line_calcs["Scale (RF)"]["value"] == "1:1"
+
+    # Non-scale geometry scaled to 1:2 calculates exact scaled Drawing Length
+    scaled_r = client.post(
+        "/api/interpret",
+        data={"text": "A line PQ of 80 mm length is inclined at 30° to HP and 45° to VP drawn to scale 1:2."},
+    ).json()
+    assert scaled_r["topic"] == "lines"
+    assert scaled_r["parameters"]["label_start"] == "P"
+    assert scaled_r["parameters"]["label_end"] == "Q"
+    assert scaled_r["parameters"]["drawing_scale_den"] == 2.0
+    scaled_sol = client.post("/api/solve", json={"topic": "lines", "parameters": scaled_r["parameters"]}).json()
+    sc_calcs = {c["label"]: c for c in scaled_sol["calculations"]}
+    assert sc_calcs["Actual Length"]["value"] == "80.00"
+    assert sc_calcs["Drawing Length"]["value"] == "40.00"
+    assert sc_calcs["Scale (RF)"]["value"] == "1:2"
+
+    # 2. All major categories route cleanly without crosstalk / hijacking
+    category_cases = [
+        ("Construct a diagonal scale of RF 1:4000 to show metres up to 500 m and mark 374 m.", "scales", lambda d: d["parameters"]["scale_type"] == "diagonal"),
+        ("A point P is 25 mm above HP and 35 mm in front of VP.", "points", lambda d: d["parameters"]["label"] == "P" and d["parameters"]["hp_dist"] == 25.0),
+        ("A regular rectangular lamina of 60 mm x 40 mm is inclined at 40 deg to HP and 30 deg to VP.", "planes", lambda d: d["parameters"]["shape"] == "rectangle" and d["parameters"]["size"] == 60.0 and d["parameters"]["width"] == 40.0),
+        ("Draw the orthographic projections of a hexagonal prism of base 25 mm and height 60 mm resting on HP with axis inclined at 45 deg to HP.", "solids", lambda d: d["parameters"]["solid_type"] == "hexagonal_prism"),
+        ("A square pyramid of base 35 mm and axis 65 mm is cut by a section plane at 45 deg to HP at 30 mm height.", "sections", lambda d: d["parameters"]["solid_type"] == "square_pyramid"),
+        ("Draw the development of a truncated cone of base diameter 50 mm and height 60 mm cut at 30 deg.", "development", lambda d: d["parameters"]["solid_type"] == "cone" and d["parameters"]["cut_angle_deg"] == 30.0),
+        ("Draw isometric view of a cube of 40 mm side.", "isometric_orthographic", lambda d: d["parameters"]["block_type"] == "isometric_cube" and d["parameters"]["length"] == 40.0),
+        ("Draw the orthographic views of a stepped block 80 x 50 x 40 mm in first angle projection.", "isometric_orthographic", lambda d: d["parameters"]["block_type"] == "stepped_block" and d["parameters"]["isometric_mode"] == "orthographic_views"),
+        ("Draw an involute of a square of side 30 mm.", "curves", lambda d: d["parameters"]["curve_type"] == "involute_polygon" and d["parameters"]["radius"] == 30.0),
+        ("Construct a conical helix of radius 35 mm and height 70 mm with 2 turns.", "curves", lambda d: d["parameters"]["curve_type"] == "conical_helix" and d["parameters"]["turns"] == 2.0),
+    ]
+    for q_txt, exp_topic, chk in category_cases:
+        resp = client.post("/api/interpret", data={"text": q_txt})
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["topic"] == exp_topic, f"Failed topic for '{q_txt}': {body}"
+        assert chk(body), f"Failed params check for '{q_txt}': {body['parameters']}"
+        sol_resp = client.post("/api/solve", json={"topic": body["topic"], "parameters": body["parameters"], "question_text": q_txt})
+        assert sol_resp.status_code == 200
+        assert sol_resp.json()["validated"] is True
+
+
+
 
 
 

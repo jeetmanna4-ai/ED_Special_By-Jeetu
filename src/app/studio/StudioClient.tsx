@@ -42,6 +42,7 @@ export function StudioClient() {
       ? (topicParam as EDTopic)
       : "points";
   const rawParams = sp.get("params");
+  const rawMissing = sp.get("missing");
   const q = (sp.get("q") || "").slice(0, 4000);
   const memoryId = (sp.get("memoryId") || "").slice(0, 128) || undefined;
   const rawView = sp.get("view");
@@ -59,6 +60,18 @@ export function StudioClient() {
     }
   }
 
+  let parsedMissing: string[] | undefined = undefined;
+  if (rawMissing && rawMissing.length <= 4000) {
+    try {
+      const m = JSON.parse(rawMissing);
+      if (Array.isArray(m)) {
+        parsedMissing = m.filter((x): x is string => typeof x === "string").slice(0, 12);
+      }
+    } catch {
+      parsedMissing = undefined;
+    }
+  }
+
   const instanceKey = `${memoryId || ""}:${topic}:${rawParams || ""}:${q}:${initialViewMode}`;
 
   return (
@@ -66,6 +79,7 @@ export function StudioClient() {
       key={instanceKey}
       initialTopic={topic}
       initialParams={parsedParams}
+      initialMissingFields={parsedMissing}
       initialQuestion={q}
       initialViewMode={initialViewMode}
       memoryId={memoryId}

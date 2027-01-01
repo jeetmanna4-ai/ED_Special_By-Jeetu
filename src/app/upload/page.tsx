@@ -80,10 +80,14 @@ function UploadContent() {
 
       const preservedOriginal = questionInput.trim() || res.extracted_text;
       clearUploadDraft();
+      const missingParam =
+        res.missing_fields && res.missing_fields.length > 0
+          ? `&missing=${encodeURIComponent(JSON.stringify(res.missing_fields))}`
+          : "";
       router.push(
         `/studio?topic=${encodeURIComponent(res.topic)}&params=${encodeURIComponent(
           JSON.stringify(res.parameters)
-        )}&q=${encodeURIComponent(preservedOriginal)}&view=2d`
+        )}&q=${encodeURIComponent(preservedOriginal)}${missingParam}&view=2d`
       );
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "Failed to analyze question.");
