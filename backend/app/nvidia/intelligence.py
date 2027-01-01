@@ -1029,8 +1029,11 @@ class NvidiaEngineeringIntelligence:
                 from ..geometry.dispatcher import dispatch_geometry_solver
                 re_sol = dispatch_geometry_solver(eff_topic, eff_params)
                 eff_summary = re_sol.model_dump()
-            except Exception:
-                pass
+            except (ValueError, TypeError, ArithmeticError) as exc:
+                eff_summary = {
+                    **eff_summary,
+                    "recompute_warning": scrub_sensitive_text(str(exc), max_len=120),
+                }
             wants_deep_essay = bool(
                 re.search(r"\b(?:explain|why|how|guide|steps?|concept|derive|proof|full)\b", user_message.lower())
             )
