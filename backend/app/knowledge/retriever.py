@@ -131,7 +131,7 @@ class EngineeringKnowledgeRetriever:
         return ranked_entries[:top_k] + ranked_chunks[: max(2, top_k)]
 
     def format_rag_context(self, query: str, topic: Optional[str] = None, max_chars: int = 3400) -> str:
-        hits = self.search_entries(query=query, topic=topic, top_k=2)
+        hits = self.search_entries(query=query, topic=topic, top_k=3)
         if not hits:
             return ""
         parts: List[str] = []

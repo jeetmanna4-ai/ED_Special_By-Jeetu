@@ -16,6 +16,12 @@ sys.path.insert(0, str(BACKEND_DIR))
 from app.db.session import ensure_schema_migrations  # noqa: E402
 from app.knowledge.extractor import ingest_pdf_into_repository  # noqa: E402
 from app.knowledge.pdf1_curated import get_pdf1_curated_entries  # noqa: E402
+from app.knowledge.pdf2_curated import get_pdf2_curated_entries  # noqa: E402
+
+
+PDF2_VISUAL_INSPECTION_NOTES = {
+    202: "Ch. 8 Fig. 8-26 [Answer to Exercise (9), Fig. 8-21]: Six dimensioned/numbered multi-view orthographic solution grids (cases 25-30).",
+}
 
 
 PDF1_VISUAL_INSPECTION_NOTES = {
@@ -53,6 +59,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Ingest an Engineering Drawing PDF into unified knowledge storage.")
     parser.add_argument("pdf_path", help="Absolute or relative path to the PDF file.")
     parser.add_argument("--pdf1-bootstrap", action="store_true", help="Attach verified PDF 1 curated structures and full visual page notes.")
+    parser.add_argument("--pdf2-bootstrap", action="store_true", help="Attach verified PDF 2 (N. D. Bhatt Part 1) curated structures and visual page notes.")
     args = parser.parse_args()
 
     ensure_schema_migrations()
@@ -73,6 +80,21 @@ def main() -> None:
                 "Pages 348-355 are blank practice grid sheets without printed problem statements.",
                 "Pages 316-347 (Worksheets Figs. 1-96) and 174-175 (Figs. 6.53-6.58) contain scanned line-art drawings indexed visually with diagram descriptions.",
                 "Printed textbook typos spotted during page-by-page verification: p.49 'Obatin', p.102 R=100 vs eq R=75, p.103 '700' for 70 deg, p.149 Fig 6.12 duplicate caption, p.171 ref '5.49' for '6.49'.",
+            ],
+        )
+    elif args.pdf2_bootstrap:
+        report = ingest_pdf_into_repository(
+            pdf_bytes=pdf_bytes,
+            filename=pdf_file.name,
+            title_override="Engineering Drawing (Plane and Solid Geometry), 50th Ed. — Part 1",
+            author_override="N. D. Bhatt, V. M. Panchal, Pramod R. Ingle",
+            curated_entries=get_pdf2_curated_entries(),
+            visual_notes=PDF2_VISUAL_INSPECTION_NOTES,
+            visual_inspected=True,
+            limitations_override=[
+                "This PDF covers Part 1 of N. D. Bhatt 50th Ed. (PDF pp. 1-369; textbook pp. 1-355), ending inside Chapter 15 Development of Surfaces (Problem 15-5/15-6).",
+                "PDF p. 202 (book p. 188, Fig. 8-26 Answers) is an image-heavy orthographic answer plate (88 OCR chars) inspected visually.",
+                "Minor print/OCR typos observed during visual audit: p.1 OCR artifact, p.148 'Archemedian' variant spelling, p.174 'slidng'.",
             ],
         )
     else:

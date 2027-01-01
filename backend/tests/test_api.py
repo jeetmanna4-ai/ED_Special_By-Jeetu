@@ -1120,19 +1120,30 @@ def test_chat_professor_7_section_structure():
         assert heading.lower() in reply.lower(), f"Missing heading '{heading}' in chat reply:\n{reply}"
 
 
-def test_knowledge_repository_pdf1_loaded_and_searchable():
+def test_knowledge_repository_pdf1_and_pdf2_unified():
     st = client.get("/api/knowledge/status")
     assert st.status_code == 200
     data = st.json()
-    assert data["total_pdfs"] >= 1
-    assert data["total_pages_indexed"] >= 377
+    assert data["total_pdfs"] >= 2
+    assert data["total_pages_indexed"] >= 746
     assert any(d["pdf_number"] == 1 and d["analyzed_pages"] == 377 for d in data["documents"])
+    assert any(d["pdf_number"] == 2 and d["analyzed_pages"] == 369 for d in data["documents"])
 
-    sr = client.get("/api/knowledge/search", params={"q": "apparent angle vertical trace collinearity", "topic": "lines", "top_k": 3})
-    assert sr.status_code == 200
-    results = sr.json()["results"]
-    assert len(results) >= 1
+    sr_lines = client.get(
+        "/api/knowledge/search",
+        params={"q": "apparent angle vertical trace trapezoidal collinearity", "topic": "lines", "top_k": 4},
+    )
+    assert sr_lines.status_code == 200
+    results = sr_lines.json()["results"]
     assert any("K. Venkata Reddy" in r["source_pdf"] for r in results)
+    assert any("N. D. Bhatt" in r["source_pdf"] for r in results)
+
+    sr_mech = client.get(
+        "/api/knowledge/search",
+        params={"q": "offset slider crank dead center", "topic": "mechanisms_gears", "top_k": 3},
+    )
+    assert sr_mech.status_code == 200
+    assert any(r["pdf_number"] == 2 for r in sr_mech.json()["results"])
 
 
 def test_sequential_pdf2_integration_never_erases_pdf1(tmp_path):
