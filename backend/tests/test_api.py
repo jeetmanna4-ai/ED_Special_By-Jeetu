@@ -1146,6 +1146,47 @@ def test_knowledge_repository_pdf1_and_pdf2_unified():
     assert any(r["pdf_number"] == 2 for r in sr_mech.json()["results"])
 
 
+def test_knowledge_repository_pdf3_integrated_unified():
+    st = client.get("/api/knowledge/status")
+    assert st.status_code == 200
+    data = st.json()
+    assert data["total_pdfs"] >= 3
+    assert data["total_pages_indexed"] >= 1115
+    assert any(d["pdf_number"] == 1 and d["analyzed_pages"] == 377 for d in data["documents"])
+    assert any(d["pdf_number"] == 2 and d["analyzed_pages"] == 369 for d in data["documents"])
+    assert any(d["pdf_number"] == 3 and d["analyzed_pages"] == 369 for d in data["documents"])
+
+    sr_inter = client.get(
+        "/api/knowledge/search",
+        params={"q": "cone cylinder cutting plane interpenetration", "topic": "intersections", "top_k": 4},
+    )
+    assert sr_inter.status_code == 200
+    results_inter = sr_inter.json()["results"]
+    assert any("K. Venkata Reddy" in r["source_pdf"] for r in results_inter)
+    assert any(r["pdf_number"] == 3 for r in results_inter)
+
+    sr_dev = client.get(
+        "/api/knowledge/search",
+        params={"q": "transition piece triangulation zone lune sphere", "topic": "development", "top_k": 4},
+    )
+    assert sr_dev.status_code == 200
+    assert any(r["pdf_number"] == 3 for r in sr_dev.json()["results"])
+
+    sr_persp = client.get(
+        "/api/knowledge/search",
+        params={"q": "perspective vanishing point picture plane line of heights", "topic": "oblique_auxiliary", "top_k": 4},
+    )
+    assert sr_persp.status_code == 200
+    assert any(r["pdf_number"] == 3 for r in sr_persp.json()["results"])
+
+    sr_fast = client.get(
+        "/api/knowledge/search",
+        params={"q": "unwin formula riveted joint hexagonal nut", "topic": "fasteners_threads_joints", "top_k": 4},
+    )
+    assert sr_fast.status_code == 200
+    assert any(r["pdf_number"] == 3 for r in sr_fast.json()["results"])
+
+
 def test_sequential_pdf2_integration_never_erases_pdf1(tmp_path):
     import io
     from pypdf import PdfWriter
@@ -1196,6 +1237,72 @@ def test_sequential_pdf2_integration_never_erases_pdf1(tmp_path):
     assert status["total_pdfs"] == 2
     assert {d["pdf_number"] for d in status["documents"]} == {1, 2}
     assert any(e.pdf_number == 1 and e.topic == "lines" for e in reloaded.entries)
+
+
+def test_sequential_pdf3_integration_never_erases_pdf1_and_pdf2(tmp_path):
+    import io
+    from pypdf import PdfWriter
+    from app.knowledge.extractor import UnifiedKnowledgeRepository, ingest_pdf_into_repository
+    from app.knowledge.pdf1_curated import get_pdf1_curated_entries
+    from app.knowledge.pdf2_curated import get_pdf2_curated_entries
+    from app.knowledge.pdf3_curated import get_pdf3_curated_entries
+
+    def _make_sample_pdf() -> bytes:
+        w = PdfWriter()
+        w.add_blank_page(width=400, height=400)
+        buf = io.BytesIO()
+        w.write(buf)
+        return buf.getvalue()
+
+    repo_file = tmp_path / "repo_3pdf.json"
+    repo = UnifiedKnowledgeRepository(json_path=repo_file)
+    base_bytes = _make_sample_pdf()
+
+    ingest_pdf_into_repository(
+        pdf_bytes=base_bytes + b"\n% PDF1 marker",
+        filename="pdf1.pdf",
+        title_override="Textbook of Engineering Drawing",
+        author_override="K. Venkata Reddy",
+        curated_entries=get_pdf1_curated_entries(),
+        sync_db=False,
+        persist_json=True,
+        repo=repo,
+    )
+    ingest_pdf_into_repository(
+        pdf_bytes=base_bytes + b"\n% PDF2 marker",
+        filename="pdf2.pdf",
+        title_override="Engineering Drawing Part 1",
+        author_override="N. D. Bhatt",
+        curated_entries=get_pdf2_curated_entries(),
+        sync_db=False,
+        persist_json=True,
+        repo=repo,
+    )
+    r3 = ingest_pdf_into_repository(
+        pdf_bytes=base_bytes + b"\n% PDF3 marker",
+        filename="pdf3.pdf",
+        title_override="Engineering Drawing Part 2",
+        author_override="N. D. Bhatt, V. M. Panchal, Pramod R. Ingle",
+        curated_entries=get_pdf3_curated_entries(),
+        sync_db=False,
+        persist_json=True,
+        repo=repo,
+    )
+    assert r3.pdf_number == 3
+    assert (
+        r3.status_banner
+        == "PDF 3 SUCCESSFULLY ANALYSED. KNOWLEDGE INTEGRATED WITH PDF 1, PDF 2. THE UNIFIED ENGINEERING DRAWING KNOWLEDGE BASE HAS BEEN UPDATED."
+    )
+    assert r3.total_documents_in_repository == 3
+
+    reloaded = UnifiedKnowledgeRepository(json_path=repo_file)
+    status = reloaded.get_status()
+    assert status["total_pdfs"] == 3
+    assert {d["pdf_number"] for d in status["documents"]} == {1, 2, 3}
+    assert any(e.pdf_number == 1 and e.topic == "lines" for e in reloaded.entries)
+    assert any(e.pdf_number == 2 and e.topic == "mechanisms_gears" for e in reloaded.entries)
+    assert any(e.pdf_number == 3 and e.topic == "intersections" for e in reloaded.entries)
+    assert any(e.pdf_number == 3 and e.topic == "cad_drafting" for e in reloaded.entries)
 
 
 def test_interpret_comma_grouped_indian_rf():

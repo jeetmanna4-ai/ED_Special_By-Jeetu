@@ -45,6 +45,10 @@ TOPIC_CLASSIFICATION_RULES: List[Tuple[str, Tuple[str, ...]]] = [
     ("isometric_orthographic", ("isometric", "orthographic", "four-centre", "miter line", "conversion of isometric")),
     ("oblique_auxiliary", ("oblique projection", "cavalier", "cabinet", "perspective", "vanishing point", "station point", "picture plane")),
     ("intersections", ("intersection of", "penetration", "interpenetration", "curve of intersection")),
+    ("mechanics_graphics", ("centre of gravity", "center of gravity", "moment of inertia", "funicular polygon", "link polygon")),
+    ("nomography", ("nomography", "nomograph", "functional modulus", "scale modulus", "z-type nomograph", "pivot line")),
+    ("fasteners_threads_joints", ("screw thread", "metric thread", "whitworth", "acme thread", "hexagonal nut", "bolt-head", "riveted joint", "unwin", "welded joint", "weld symbol")),
+    ("cad_drafting", ("autocad", "computer-aided drafting", "vpoint", "extrude", "revolve", "isoplane", "isocircle", "osnap", "3darray")),
     ("mechanisms_gears", ("cam", "gear", "involute tooth", "follower", "slider crank")),
     ("intro", ("instrument", "lettering", "dimensioning", "bisect", "polygon", "title block", "line precedence", "bis sp")),
 ]
