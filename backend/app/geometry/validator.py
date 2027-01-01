@@ -213,9 +213,99 @@ def validate_geometry_solution(
 
     elif topic == "conics":
         calcs = {c.label.lower(): c.value for c in sol.calculations}
+        pts_3d = {pt.id: pt.position for pt in sol.points}
         checks += 1
-        if any("eccentricity" in k for k in calcs):
+        if "conic_a" in pts_3d and "conic_b" in pts_3d and "conic_c" in pts_3d and "conic_d" in pts_3d:
+            got_maj = abs(pts_3d["conic_b"][0] - pts_3d["conic_a"][0])
+            got_min = abs(pts_3d["conic_c"][2] - pts_3d["conic_d"][2])
+            if got_maj < got_min - 1e-3:
+                errors.append(f"Ellipse semi-major span ({got_maj:.2f}) smaller than minor span ({got_min:.2f})")
+            if "conic_f1" in pts_3d and "conic_f2" in pts_3d:
+                got_foci = abs(pts_3d["conic_f2"][0] - pts_3d["conic_f1"][0]) / 2.0
+                exp_foci = math.sqrt(max(0.0, (got_maj / 2.0) ** 2 - (got_min / 2.0) ** 2))
+                _record_err(got_foci - exp_foci, 0.25, "Ellipse focal distance c = sqrt(a^2 - b^2) mismatch")
+            laws_verified.append("Ellipse axes (AB, CD) & focal identity c = sqrt(a^2 - b^2) verified")
+        elif "par_d" in pts_3d and "par_v" in pts_3d and "par_f" in pts_3d:
+            vd = abs(pts_3d["par_v"][0] - pts_3d["par_d"][0])
+            vf = abs(pts_3d["par_f"][0] - pts_3d["par_v"][0])
+            _record_err(vf - vd, 0.15, "Parabola vertex property VF = VD (e = 1) mismatch")
+            laws_verified.append("Parabola eccentricity identity VF = VD (e = 1.0) verified")
+        elif any("eccentricity" in k for k in calcs):
             laws_verified.append("Conic eccentricity equation verified")
+
+    elif topic == "points":
+        pts_3d = {pt.id: pt.position for pt in sol.points}
+        if "pt_3d" in pts_3d:
+            _, y_v, z_v = pts_3d["pt_3d"]
+            hp_pos = str(raw_params.get("hp_pos", "above")).lower()
+            vp_pos = str(raw_params.get("vp_pos", "in_front")).lower()
+            if hp_pos == "above" and z_v < -1e-4:
+                errors.append("Point above HP has negative Z coordinate")
+            elif hp_pos == "below" and z_v > 1e-4:
+                errors.append("Point below HP has positive Z coordinate")
+            if vp_pos == "in_front" and y_v < -1e-4:
+                errors.append("Point in front of VP has negative Y coordinate")
+            elif vp_pos == "behind" and y_v > 1e-4:
+                errors.append("Point behind VP has positive Y coordinate")
+            laws_verified.append(f"3D point quadrant sign consistency ({hp_pos} HP, {vp_pos} VP) verified")
+        pt_2d = [el.data.get("pos") for el in sol.projections_2d if el.kind == "point" and el.view in ("front", "top")]
+        if len(pt_2d) >= 2:
+            _record_err(float(pt_2d[0][0]) - float(pt_2d[1][0]), 0.15, "Point Front/Top projector x-alignment failed")
+            laws_verified.append("Point Front/Top orthographic alignment verified")
+
+    elif topic == "planes":
+        calcs = {c.label.lower(): c.value for c in sol.calculations}
+        checks += 1
+        try:
+            a_true = float(calcs.get("true surface area", "0"))
+            a_fv = float(calcs.get("front view projected area", "0"))
+            a_tv = float(calcs.get("top view projected area", "0"))
+            if a_true > 0 and (a_fv > a_true + 0.25 or a_tv > a_true + 0.25):
+                errors.append(f"Projected area exceeds True Surface Area ({a_true:.2f} mm^2)")
+            laws_verified.append("Orthographic plane area cosine conservation (A_proj <= A_true) verified")
+        except ValueError:
+            pass
+        if not any(el.kind == "polygon" for el in sol.projections_2d):
+            errors.append("Plane solution missing 2D polygon views")
+
+    elif topic == "solids":
+        checks += 1
+        if not sol.solids:
+            errors.append("Solid projection missing 3D solid primitive")
+        fv_els = [el for el in sol.projections_2d if el.view == "front"]
+        tv_els = [el for el in sol.projections_2d if el.view == "top"]
+        if not fv_els or not tv_els:
+            errors.append("Solid projection missing Front View or Top View elements")
+        laws_verified.append("Solid 3D geometry & Front/Top orthographic views verified")
+
+    elif topic == "sections":
+        checks += 1
+        h_s = float(raw_params.get("height") or 65.0) * scale_factor
+        z_s = float(raw_params.get("section_height_z") or 30.0) * scale_factor
+        if z_s < -1e-3 or z_s > h_s + 0.5:
+            errors.append(f"Section height z={z_s:.2f} exceeds solid height {h_s:.2f}")
+        if not any(el.kind == "hatch_polygon" for el in sol.projections_2d):
+            errors.append("Section of solid missing hatched true-shape/sectional polygon")
+        laws_verified.append("Section plane bounds & hatched true-shape cut geometry verified")
+
+    elif topic == "development":
+        checks += 1
+        calcs = {c.label.lower(): c.value for c in sol.calculations}
+        if "sector angle (θ)" in calcs and "base radius (r)" in calcs and "slant height (l)" in calcs:
+            r_b = float(calcs["base radius (r)"])
+            l_s = float(calcs["slant height (l)"])
+            got_sec = float(calcs["sector angle (θ)"])
+            if l_s > 1e-6:
+                _record_err(got_sec - (r_b / l_s) * 360.0, 0.25, "Cone development sector angle formula mismatch")
+                laws_verified.append(f"Cone sector angle theta = (R/L)*360 = {got_sec:.2f} deg verified")
+        if not any(el.view == "development" for el in sol.projections_2d):
+            errors.append("Development of surfaces missing unfolded 2D view")
+
+    elif topic in ("isometric_orthographic", "oblique_auxiliary", "intersections", "mechanisms_gears", "intro"):
+        checks += 1
+        if len(sol.projections_2d) == 0:
+            errors.append(f"{topic} produced no 2D projection elements")
+        laws_verified.append(f"{topic.replace('_', ' ').title()} geometric elements & finiteness verified")
 
     if errors:
         raise ValueError("Mathematical Validation Failed: " + "; ".join(errors))

@@ -125,19 +125,27 @@ def _enrich_measurements(
 
     sol.calculations = calcs
     expl = dict(sol.explanation or {})
+    expl.setdefault(
+        "interpretation",
+        f"Identified {sol.title} ({topic.replace('_', ' ').title()}) using {sol.projection_convention.replace('_', '-')} projection convention.",
+    )
     expl.setdefault("given", f"Topic: {topic}; Title: {sol.title}")
     expl.setdefault("required", f"Construct {sol.title} following exact BIS/N.D. Bhatt projection rules.")
     expl.setdefault("method", sol.method or "Mathematical Descriptive Geometry Construction")
     expl.setdefault("concept", expl.get("concept") or "Orthographic & locus geometry governed by exact coordinate equations.")
     expl.setdefault("intermediate_points", "See numbered construction steps 1..N for auxiliary projectors, divisions, and loci.")
     expl.setdefault("dimensions_labels", "; ".join(f"{c.label}: {c.value} {c.unit}".strip() for c in sol.calculations[:6]))
-    expl.setdefault("verification", f"Validated {len(sol.projections_2d)} 2D elements within ±{sol.bounds_mm:g} mm workspace.")
     expl.setdefault("common_mistake", "Verify input units, projection angle convention, and locus orientation match the problem statement.")
     expl.setdefault("exam_answer", sol.title)
     sol.explanation = expl
     _verify_solution_consistency(sol)
     val_report = validate_geometry_solution(sol, topic, raw_params, scale_factor=scale_factor)
     expl["verification_report"] = val_report
+    laws_txt = "; ".join(val_report.get("laws_verified", [])[:3])
+    expl.setdefault(
+        "verification",
+        f"Passed {val_report['checks_passed']} independent mathematical/geometrical checks ({laws_txt}).",
+    )
     sol.explanation = expl
     return sol
 

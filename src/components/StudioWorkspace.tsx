@@ -663,7 +663,7 @@ export function StudioWorkspace({
           res.clarification_needed &&
           Boolean(res.clarification_question) &&
           (!res.topic ||
-            /contradict|impossible|conflict|exceed|inconsistent|quadrant|specify|missing/i.test(
+            /contradict|impossible|conflict|exceed|inconsistent|quadrant|specify|missing|unspecified|not specified|rolling surface/i.test(
               res.clarification_question || ""
             ));
         if (isContradiction) {
@@ -675,7 +675,7 @@ export function StudioWorkspace({
           setSolution(null);
           setInterpretNotice(
             res.topic
-              ? `Detected ${formatOptionLabel(res.topic as EDTopic)} — Clarification Needed`
+              ? `Detected ${res.detected_construction || formatOptionLabel(res.topic as EDTopic)} — Clarification Needed`
               : null
           );
           setMissingFields(res.missing_fields || []);
@@ -699,10 +699,10 @@ export function StudioWorkspace({
         setParams(targetParams);
         setMissingFields(res.missing_fields || []);
         if (res.topic) {
+          const subtypeLabel = res.detected_construction || formatOptionLabel(targetTopic);
+          const tierTag = res.confidence_tier ? ` · ${res.confidence_tier.toUpperCase()}` : "";
           setInterpretNotice(
-            `Detected ${formatOptionLabel(targetTopic)} (${Math.round(
-              res.confidence * 100
-            )}% Confidence)`
+            `Detected ${subtypeLabel} (${Math.round(res.confidence * 100)}%${tierTag})`
           );
         }
         await runSolve(targetTopic, targetParams, reqId, activeQ, { signal: ac.signal });

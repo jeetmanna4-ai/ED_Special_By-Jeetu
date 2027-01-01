@@ -172,8 +172,10 @@ export interface ParameterProvenanceItem {
 export interface InterpretationResult {
   extracted_text: string;
   topic?: EDTopic | null;
+  detected_construction?: string | null;
   parameters: Record<string, unknown>;
   confidence: number;
+  confidence_tier?: "high" | "medium" | "low";
   clarification_needed: boolean;
   clarification_question?: string | null;
   missing_fields: string[];

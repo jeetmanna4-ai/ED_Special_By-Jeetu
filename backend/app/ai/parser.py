@@ -12,7 +12,7 @@ import io
 import json
 import math
 import re
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Dict, List, Literal, Optional, Set, Tuple
 import httpx
 from fastapi import HTTPException
 from pypdf import PdfReader
@@ -33,8 +33,10 @@ from ..security import scrub_sensitive_text
 class InterpretationResult(BaseModel):
     extracted_text: str
     topic: Optional[str] = None
+    detected_construction: Optional[str] = None
     parameters: Dict[str, Any] = Field(default_factory=dict)
     confidence: float = 0.0
+    confidence_tier: Literal["high", "medium", "low"] = "high"
     clarification_needed: bool = False
     clarification_question: Optional[str] = None
     missing_fields: List[str] = Field(default_factory=list)
@@ -652,8 +654,10 @@ def normalize_ed_text(text: str) -> str:
     s = re.sub(r"\byards?\b|\byds?\b", "yd", s)
     s = re.sub(r"\bfeet\b|\bfoot\b|\bfts\b", "ft", s)
     s = re.sub(r"\binches\b|\binch\b|\bins\b", "inch", s)
-    # Trailing area/volume words ("5 cm square" -> "5 sq cm")
-    s = re.sub(r"\b(mm|cm|dm|dam|hm|km|m|mi|yd|ft|inch)\s+(?:sq|square)\b", r"sq \1", s)
+    # Trailing area/volume words ("5 cm sq" or area-context "5 cm square" -> "5 sq cm"; preserve polygon "40 mm square")
+    s = re.sub(r"\b(mm|cm|dm|dam|hm|km|m|mi|yd|ft|inch)\s+sq\b", r"sq \1", s)
+    if any(w in s for w in ("area", "represent", "map", "field", "scale", "land")):
+        s = re.sub(r"\b(mm|cm|dm|dam|hm|km|m|mi|yd|ft|inch)\s+square\b", r"sq \1", s)
     s = re.sub(r"\b(mm|cm|dm|dam|hm|km|m)\s+(?:cu|cubic)\b", r"cu \1", s)
     s = re.sub(r"\bhectares?\b", "hectare", s)
     s = re.sub(r"\bdegrees?\b|\bdegs?\b", "deg", s)
@@ -682,6 +686,12 @@ def normalize_ed_text(text: str) -> str:
     s = re.sub(r"\b2nd\s+quadrant\b|\bquadrant\s*(?:2|ii)\b", "second quadrant", s)
     s = re.sub(r"\b3rd\s+quadrant\b|\bquadrant\s*(?:3|iii)\b", "third quadrant", s)
     s = re.sub(r"\b4th\s+quadrant\b|\bquadrant\s*(?:4|iv)\b", "fourth quadrant", s)
+    # Common student Engineering Drawing terminology aliases
+    s = re.sub(r"\b(?:front|vertical)\s+elevation\b", "front view", s)
+    s = re.sub(r"\btop\s+plan\b", "top view", s)
+    s = re.sub(r"\bgeneratrix\b", "generator", s)
+    s = re.sub(r"\bthin\s+plate\b", "lamina", s)
+    s = re.sub(r"\bcutting[-\s]+plane\b", "cutting plane", s)
     # Collapse excess whitespace
     s = re.sub(r"\s+", " ", s).strip()
     return s
@@ -796,6 +806,69 @@ def _apply_drawing_scale(params: Dict[str, Any], explicit: set[str], low: str) -
         explicit.update({"drawing_scale_num", "drawing_scale_den"})
 
 
+def build_detected_construction_name(topic: Optional[str], params: Dict[str, Any]) -> Optional[str]:
+    """Build a concise human-readable construction subtype label from resolved topic and parameters."""
+    if not topic:
+        return None
+    if topic == "curves":
+        ct = str(params.get("curve_type") or "cycloid").replace("_", " ").title()
+        return ct
+    if topic == "conics":
+        ct = str(params.get("conic_type") or "ellipse").title()
+        m = str(params.get("method") or "focus_directrix").replace("_", " ").title()
+        return f"{ct} ({m})"
+    if topic == "scales":
+        st = str(params.get("scale_type") or "plain").replace("_", " ").title()
+        return f"{st} Scale" if "scale" not in st.lower() else st
+    if topic == "points":
+        return f"Projection of Point {str(params.get('label') or 'A').upper()}"
+    if topic == "lines":
+        ls = str(params.get("label_start") or "A").upper()
+        le = str(params.get("label_end") or "B").upper()
+        return f"Projection of Straight Line {ls}{le}"
+    if topic == "planes":
+        sh = str(params.get("shape") or "pentagon").replace("_", " ").title()
+        return f"Projection of {sh} Plane"
+    if topic == "solids":
+        st = str(params.get("solid_type") or "hexagonal_prism").replace("_", " ").title()
+        return f"Projection of {st}"
+    if topic == "sections":
+        st = str(params.get("solid_type") or "square_pyramid").replace("_", " ").title()
+        return f"Section of {st}"
+    if topic == "development":
+        st = str(params.get("solid_type") or "cone").replace("_", " ").title()
+        return f"Development of {st}"
+    if topic == "isometric_orthographic":
+        bm = str(params.get("isometric_mode") or "isometric_view").replace("_", " ").title()
+        bt = str(params.get("block_type") or "l_bracket").replace("_", " ").title()
+        return f"{bm} ({bt})"
+    if topic == "oblique_auxiliary":
+        if params.get("mode") == "auxiliary":
+            return "Auxiliary Projection"
+        return f"{str(params.get('projection_type') or 'cabinet').title()} Oblique Projection"
+    if topic == "intersections":
+        return f"Intersection of {str(params.get('intersection_type') or 'cylinder_cylinder').replace('_', ' ').title()}"
+    if topic == "mechanisms_gears":
+        return str(params.get("mode") or "cam_profile").replace("_", " ").title()
+    if topic == "intro":
+        return str(params.get("construction_type") or "regular_polygon").replace("_", " ").title()
+    return topic.replace("_", " ").title()
+
+
+def assign_classification_metadata(res: InterpretationResult) -> InterpretationResult:
+    """Assign standardized detected_construction and 3-tier confidence_tier ('high'|'medium'|'low')."""
+    if not res.detected_construction:
+        res.detected_construction = build_detected_construction_name(res.topic, res.parameters or {})
+    conf = float(res.confidence or 0.0)
+    if res.clarification_needed or not res.topic or conf < 0.65:
+        res.confidence_tier = "low"
+    elif conf < 0.90:
+        res.confidence_tier = "medium"
+    else:
+        res.confidence_tier = "high"
+    return res
+
+
 def parse_ed_text_with_explicit(text: str) -> tuple[InterpretationResult, set[str]]:
     """
     High-precision deterministic Engineering Drawing NLP parser returning both the
@@ -818,6 +891,7 @@ def parse_ed_text_with_explicit(text: str) -> tuple[InterpretationResult, set[st
         res.assumed_notes = format_assumed_summary(prov)
         if res.assumed_notes:
             res.parameters["parameter_provenance"] = prov
+    assign_classification_metadata(res)
     return res, explicit
 
 
@@ -844,38 +918,90 @@ def _parse_ed_text_impl(text: str) -> tuple[Any, ...]:
     if any(k in low for k in ["cam ", "cam profile", "follower", "involute gear", "spur gear", "slider-crank", "slider crank"]):
         mode = "involute_gear" if "gear" in low else ("slider_crank" if "slider" in low else "cam_profile")
         motion = "uniform_velocity" if "uniform velocity" in low else ("uniform_acceleration" if "uniform acceleration" in low else "simple_harmonic")
-        base_r = _extract_dimension_mm(low, [r"(?:base\s*(?:circle)?\s*radius|module)\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?"])
-        lift_v = _extract_dimension_mm(low, [r"(?:lift|stroke|teeth)\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?"])
+        base_r = _extract_dimension_mm(low, [r"base\s*(?:circle)?\s*\b(?:radius|r)\b\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?"])
+        mod_v = _extract_dimension_mm(low, [r"module\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?"])
+        lift_v = _extract_dimension_mm(low, [r"(?:lift|stroke)\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?"])
+        teeth_m = re.search(r"(\d{1,3})\s*teeth\b|teeth\s*(?:=|of|is|:)?\s*(\d{1,3})\b", low)
+        crank_v = _extract_dimension_mm(low, [r"crank\s*(?:radius|length)?\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?"])
+        rod_v = _extract_dimension_mm(low, [r"(?:connecting\s+)?rod\s*(?:length)?\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?"])
         params: Dict[str, Any] = {"mode": mode, "motion_type": motion}
-        if base_r:
+        exp_z: set[str] = {"mode"}
+        if base_r is not None:
             params["base_radius"] = base_r
-        if lift_v:
+            exp_z.add("base_radius")
+        if mod_v is not None:
+            params["module"] = mod_v
+            exp_z.add("module")
+        if lift_v is not None:
             params["lift"] = lift_v
+            exp_z.add("lift")
+        if teeth_m:
+            params["teeth"] = int(teeth_m.group(1) or teeth_m.group(2))
+            exp_z.add("teeth")
+        if crank_v is not None:
+            params["crank_radius"] = crank_v
+            exp_z.add("crank_radius")
+        if rod_v is not None:
+            params["rod_length"] = rod_v
+            exp_z.add("rod_length")
         return InterpretationResult(
             extracted_text=raw,
             topic="mechanisms_gears",
             parameters=params,
             confidence=0.95,
-        ), set(params.keys())
+        ), exp_z
 
     if any(k in low for k in ["oblique", "cabinet projection", "cavalier projection", "auxiliary view", "auxiliary elevation", "x1y1"]):
         is_aux = "auxiliary" in low or "x1y1" in low
         proj_type = "cavalier" if "cavalier" in low else "cabinet"
+        l_v = _extract_dimension_mm(low, [r"length\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?"])
+        w_v = _extract_dimension_mm(low, [r"width\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?"])
+        h_v = _extract_dimension_mm(low, [r"height\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?"])
+        ang_m = re.search(r"(\d+(?:\.\d+)?)\s*deg", low)
+        ob_params: Dict[str, Any] = {"mode": "auxiliary" if is_aux else "oblique", "projection_type": proj_type}
+        exp_o: set[str] = {"mode", "projection_type"}
+        if l_v is not None:
+            ob_params["length"] = l_v
+            exp_o.add("length")
+        if w_v is not None:
+            ob_params["width"] = w_v
+            exp_o.add("width")
+        if h_v is not None:
+            ob_params["height"] = h_v
+            exp_o.add("height")
+        if ang_m:
+            k_ang = "aux_angle_deg" if is_aux else "recede_angle_deg"
+            ob_params[k_ang] = float(ang_m.group(1))
+            exp_o.add(k_ang)
         return InterpretationResult(
             extracted_text=raw,
             topic="oblique_auxiliary",
-            parameters={"mode": "auxiliary" if is_aux else "oblique", "projection_type": proj_type},
+            parameters=ob_params,
             confidence=0.95,
-        ), {"mode", "projection_type"}
+        ), exp_o
 
     if any(k in low for k in ["interpenetration", "intersection of", "intersecting cylinder", "intersecting prism", "t-joint"]):
         itype = "prism_prism" if "prism" in low else ("cone_cylinder" if "cone" in low else "cylinder_cylinder")
+        main_v = _extract_dimension_mm(low, [r"(?:main|vertical|larger)\s*(?:cylinder|prism|cone)?\s*(?:diameter|side|size)?\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?"])
+        br_v = _extract_dimension_mm(low, [r"(?:branch|horizontal|penetrating|smaller)\s*(?:cylinder|prism|cone)?\s*(?:diameter|side|size)?\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?"])
+        mh_v = _extract_dimension_mm(low, [r"(?:main\s*)?height\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?"])
+        int_params: Dict[str, Any] = {"intersection_type": itype}
+        exp_i: set[str] = {"intersection_type"}
+        if main_v is not None:
+            int_params["main_size"] = main_v
+            exp_i.add("main_size")
+        if br_v is not None:
+            int_params["branch_size"] = br_v
+            exp_i.add("branch_size")
+        if mh_v is not None:
+            int_params["main_height"] = mh_v
+            exp_i.add("main_height")
         return InterpretationResult(
             extracted_text=raw,
             topic="intersections",
-            parameters={"intersection_type": itype},
+            parameters=int_params,
             confidence=0.95,
-        ), {"intersection_type"}
+        ), exp_i
 
     # 0A. Detect Scales (guard against solids/conics/isometrics that only mention 'scale 1:2' or 'full scale')
     _explicit_scale_phrases = (
@@ -1332,43 +1458,83 @@ def _parse_ed_text_impl(text: str) -> tuple[Any, ...]:
             "lissajous",
         )
     )
-    if not _has_curve_override and any(
-        k in low
-        for k in [
-            "ellipse",
-            "parabola",
-            "hyperbola",
-            "concentric circle",
-            "focus-directrix",
-            "focus and directrix",
-            "eccentricity",
-            "arc of circle",
-            "arc of circles",
-            "arcs of circle",
-            "arcs of circles",
-            "intersecting arc",
-            "oblong method",
-            "trammel",
-            "ordinate method",
-            "tangent method",
-            "tangent-method",
-            "tangent construction",
-            "tangent envelope",
-        ]
+    _parabola_locus_cue = bool(
+        re.search(
+            r"\bdistance\s+from\s+(?:a\s+)?fixed\s+point\b[^.\n]{0,45}\bfixed\s+(?:straight\s+)?line\b[^.\n]{0,30}\b(?:is\s+)?(?:equal|same|unity)\b",
+            low,
+        )
+        or re.search(
+            r"\bequidistant\s+from\s+(?:a\s+)?fixed\s+point\b[^.\n]{0,35}\bfixed\s+(?:straight\s+)?line\b",
+            low,
+        )
+    )
+    _conic_locus_cue = _parabola_locus_cue or bool(
+        re.search(
+            r"\b(?:distance\s+from\s+(?:a\s+)?fixed\s+point|fixed\s+point\s+and\s+(?:a\s+)?fixed\s+(?:straight\s+)?line)\b",
+            low,
+        )
+    )
+    _ellipse_foci_cue = bool(re.search(r"\bsum\s+of\s+(?:its\s+)?distances?\s+from\s+two\s+fixed\s+points?\b", low))
+    _hyperbola_foci_cue = bool(re.search(r"\bdifference\s+of\s+(?:its\s+)?distances?\s+from\s+two\s+fixed\s+points?\b", low))
+
+    if not _has_curve_override and (
+        _conic_locus_cue
+        or _ellipse_foci_cue
+        or _hyperbola_foci_cue
+        or any(
+            k in low
+            for k in [
+                "ellipse",
+                "parabola",
+                "hyperbola",
+                "concentric circle",
+                "focus-directrix",
+                "focus and directrix",
+                "eccentricity",
+                "arc of circle",
+                "arc of circles",
+                "arcs of circle",
+                "arcs of circles",
+                "intersecting arc",
+                "oblong method",
+                "trammel",
+                "ordinate method",
+                "tangent method",
+                "tangent-method",
+                "tangent construction",
+                "tangent envelope",
+            ]
+        )
     ):
+        locus_ratio_m = re.search(r"(?:ratio\s*(?:of|is|=|:)?|eccentricity\s*(?:of|is|=|:)?)\s*(\d+(?:\.\d+)?)\s*(?:/|:|to)\s*(\d+(?:\.\d+)?)", low)
+        locus_ratio_val = (
+            round(float(locus_ratio_m.group(1)) / float(locus_ratio_m.group(2)), 4)
+            if (locus_ratio_m and float(locus_ratio_m.group(2)) > 0)
+            else None
+        )
         conic_type = (
             "parabola"
             if (
                 "parabola" in low
+                or _parabola_locus_cue
+                or (locus_ratio_val is not None and abs(locus_ratio_val - 1.0) < 1e-4)
                 or (
                     any(k in low for k in ("tangent method", "tangent-method", "tangent construction", "tangent envelope", "ordinate method"))
                     and "ellipse" not in low
                     and "hyperbola" not in low
                 )
             )
-            else ("hyperbola" if "hyperbola" in low else "ellipse")
+            else (
+                "hyperbola"
+                if (
+                    "hyperbola" in low
+                    or _hyperbola_foci_cue
+                    or (_conic_locus_cue and ("greater than" in low or (locus_ratio_val is not None and locus_ratio_val > 1.0)))
+                )
+                else "ellipse"
+            )
         )
-        method = "focus_directrix" if conic_type == "hyperbola" else ("rectangle" if conic_type == "parabola" else "concentric_circle")
+        method = "focus_directrix" if (conic_type == "hyperbola" or _conic_locus_cue) else ("rectangle" if conic_type == "parabola" else "concentric_circle")
         if any(
             k in low
             for k in (
@@ -1458,6 +1624,8 @@ def _parse_ed_text_impl(text: str) -> tuple[Any, ...]:
             ecc_m = re.search(r"eccentricity\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)", low)
             if ecc_m:
                 ecc_val = float(ecc_m.group(1))
+        if ecc_val is None and locus_ratio_val is not None:
+            ecc_val = locus_ratio_val
         if conic_type == "parabola":
             ecc_val = 1.0
 
@@ -1468,10 +1636,11 @@ def _parse_ed_text_impl(text: str) -> tuple[Any, ...]:
             maj = round(2.0 * a_fd, 2)
             min_ax = round(2.0 * b_fd, 2)
 
-        # Validate eccentricity vs stated conic & missing key dimensions (Part 2.G)
+        # Validate eccentricity vs stated conic & missing key dimensions (Part 2.G & Section 1 locus definitions)
         clar_needed = False
         clar_q = None
         missing_conic: List[str] = []
+        conic_conf = 0.95
         if conic_type == "ellipse" and ecc_val is not None and ecc_val >= 1.0:
             clar_needed = True
             clar_q = f"Contradiction: An ellipse requires eccentricity e < 1, but e = {ecc_val} was stated (e = 1 is parabola, e > 1 is hyperbola)."
@@ -1479,26 +1648,38 @@ def _parse_ed_text_impl(text: str) -> tuple[Any, ...]:
             clar_needed = True
             clar_q = f"Contradiction: A hyperbola requires eccentricity e > 1, but e = {ecc_val} was stated (e < 1 is ellipse, e = 1 is parabola)."
         elif conic_type == "ellipse" and maj is None and min_ax is None and foci_dist is None and fd_val is None:
-            clar_needed = True
-            missing_conic = ["major_axis (mm)", "minor_axis (mm)"]
-            clar_q = (
-                "Detected ellipse construction, but no axis lengths (major/minor axis) or focus-directrix distance were given. "
-                "Please enter major & minor axes in mm, or focus-directrix distance and eccentricity (e < 1)."
-            )
+            if _ellipse_foci_cue:
+                missing_conic = ["major_axis (mm) [declared 100 mm]", "minor_axis (mm) [declared 60 mm]"]
+                conic_conf = 0.85
+            else:
+                clar_needed = True
+                missing_conic = ["major_axis (mm)", "minor_axis (mm)"]
+                clar_q = (
+                    "Detected ellipse construction, but no axis lengths (major/minor axis) or focus-directrix distance were given. "
+                    "Please enter major & minor axes in mm, or focus-directrix distance and eccentricity (e < 1)."
+                )
         elif conic_type == "parabola" and base_w is None and h_val is None and fd_val is None:
-            clar_needed = True
-            missing_conic = ["base_width / height (mm) or focus_directrix_dist (mm)"]
-            clar_q = (
-                "Detected parabola construction, but no base/height dimensions or focus-directrix distance were given. "
-                "Please specify base width & height in mm, or focus distance from directrix."
-            )
+            if _parabola_locus_cue:
+                missing_conic = ["focus_directrix_dist (mm) [declared 50 mm]"]
+                conic_conf = 0.85
+            else:
+                clar_needed = True
+                missing_conic = ["base_width / height (mm) or focus_directrix_dist (mm)"]
+                clar_q = (
+                    "Detected parabola construction, but no base/height dimensions or focus-directrix distance were given. "
+                    "Please specify base width & height in mm, or focus distance from directrix."
+                )
         elif conic_type == "hyperbola" and fd_val is None and (px_rh is None or py_rh is None):
-            clar_needed = True
-            missing_conic = ["focus_directrix_dist (mm) and eccentricity (> 1), or point coordinates"]
-            clar_q = (
-                "Detected hyperbola construction, but focus-directrix distance / eccentricity (e > 1) or curve point coordinates were not specified. "
-                "Please provide those dimensions."
-            )
+            if _hyperbola_foci_cue:
+                missing_conic = ["focus_directrix_dist (mm) [declared 50 mm]"]
+                conic_conf = 0.85
+            else:
+                clar_needed = True
+                missing_conic = ["focus_directrix_dist (mm) and eccentricity (> 1), or point coordinates"]
+                clar_q = (
+                    "Detected hyperbola construction, but focus-directrix distance / eccentricity (e > 1) or curve point coordinates were not specified. "
+                    "Please provide those dimensions."
+                )
 
         params = {
             "conic_type": conic_type,
@@ -1553,7 +1734,7 @@ def _parse_ed_text_impl(text: str) -> tuple[Any, ...]:
             extracted_text=raw,
             topic="conics",
             parameters=params,
-            confidence=0.6 if clar_needed else 0.95,
+            confidence=0.6 if clar_needed else conic_conf,
             clarification_needed=clar_needed,
             clarification_question=clar_q,
             missing_fields=missing_conic,
@@ -1563,38 +1744,88 @@ def _parse_ed_text_impl(text: str) -> tuple[Any, ...]:
     # 0C. Detect Engineering Curves (Cycloidal, Trochoids, Involutes, Spirals, Helices, Catenary, Evolute, Lissajous)
     _rolling_flat_cue = bool(
         re.search(
-            r"\b(?:is\s+|are\s+)?(?:roll|rolls|rolling)\s+(?:in|along|on|over|across)\s+(?:a\s+|an\s+|the\s+)?(?:[a-z]+\s+){0,2}(?:line|path|table|surface|floor|road|ground|plane)\b",
+            r"\b(?:is\s+|are\s+)?(?:roll|rolls|rolling|move|moves|moving|travel|travels|travelling)\s+(?:in|along|on|over|across)\s+(?:a\s+|an\s+|the\s+)?(?:[a-z]+\s+){0,2}(?:line|path|table|surface|floor|road|ground|plane)\b",
             low,
         )
     )
-    _rolling_curve_cue = bool(
+    _rolling_external_cue = bool(
         re.search(
-            r"\b(?:roll|rolls|rolling)\s+(?:externally|internally|outside|inside)\b",
+            r"\b(?:roll|rolls|rolling|move|moves|moving|rotate|rotates|rotating|revolve|revolves|travel|travels)\s+(?:on\s+the\s+)?(?:externally|outside(?:\s+of)?(?:\s+another|\s+a|\s+the)?\s*(?:circle|wheel|disc|cylinder)?)\b",
+            low,
+        )
+        or any(k in low for k in ("on the outside of", "externally on", "outside another circle", "outside a directing circle"))
+    )
+    _rolling_internal_cue = bool(
+        re.search(
+            r"\b(?:roll|rolls|rolling|move|moves|moving|rotate|rotates|rotating|revolve|revolves|travel|travels)\s+(?:internally|inside(?:\s+of)?(?:\s+another|\s+a|\s+the)?\s*(?:circle|wheel|disc|cylinder)?)\b",
+            low,
+        )
+        or any(k in low for k in ("inside another circle", "inside a directing circle", "internally on", "along the inside of"))
+    )
+    _string_unwind_cue = bool(
+        re.search(
+            r"\b(?:unwind|unwinds|unwinding|unwrap|unwraps|unwrapping|taut\s+string|inelastic\s+thread)\b[^.\n]{0,55}\b(?:circle|square|pentagon|hexagon|triangle|polygon|cylinder)\b",
             low,
         )
     )
-    _curve_keywords_present = _rolling_flat_cue or _rolling_curve_cue or any(
-        kw in low
-        for kw in (
-            "epicycloid",
-            "hypocycloid",
-            "epitrochoid",
-            "hypotrochoid",
-            "cycloid",
-            "trochoid",
-            "involute",
-            "spiral",
-            "helix",
-            "catenary",
-            "evolute",
-            "lissajous",
-            "rolls along a straight",
-            "rolls along straight",
-            "rolls externally",
-            "rolls internally",
-            "rolls outside",
-            "rolls inside",
-            "without slipping",
+    _ambiguous_rolling_circle = (
+        not _rolling_flat_cue
+        and not _rolling_external_cue
+        and not _rolling_internal_cue
+        and not _string_unwind_cue
+        and not any(k in low for k in ("cycloid", "epicycloid", "hypocycloid", "epitrochoid", "hypotrochoid", "trochoid", "involute", "spiral", "helix", "catenary", "evolute", "lissajous", "straight"))
+        and bool(
+            re.search(r"\brolling\s+circle\b|\bcircle\s+(?:is\s+)?(?:rolling|rolls|moving)\b", low)
+        )
+    )
+    if _ambiguous_rolling_circle:
+        return InterpretationResult(
+            extracted_text=raw,
+            topic="curves",
+            detected_construction="Cycloidal Locus (Unspecified Rolling Surface)",
+            parameters={"curve_type": "cycloid", "radius": 25.0, "turns": 1.0, "divisions": 12, "show_tangent_normal": False},
+            confidence=0.45,
+            confidence_tier="low",
+            clarification_needed=True,
+            clarification_question=(
+                "Detected a rolling-circle locus problem, but the directing surface is not specified: "
+                "a circle rolling on a straight line traces a Cycloid, outside another circle traces an Epicycloid, "
+                "and inside another circle traces a Hypocycloid. Please state the rolling surface and circle diameter(s) in mm."
+            ),
+            missing_fields=[
+                "directing_surface (straight line / outside another circle / inside another circle)",
+                "rolling_diameter (mm)",
+            ],
+        ), explicit, derived_reasons
+
+    _curve_keywords_present = (
+        _rolling_flat_cue
+        or _rolling_external_cue
+        or _rolling_internal_cue
+        or _string_unwind_cue
+        or any(
+            kw in low
+            for kw in (
+                "epicycloid",
+                "hypocycloid",
+                "epitrochoid",
+                "hypotrochoid",
+                "cycloid",
+                "trochoid",
+                "involute",
+                "spiral",
+                "helix",
+                "catenary",
+                "evolute",
+                "lissajous",
+                "rolls along a straight",
+                "rolls along straight",
+                "rolls externally",
+                "rolls internally",
+                "rolls outside",
+                "rolls inside",
+                "without slipping",
+            )
         )
     )
     if _curve_keywords_present:
@@ -1630,11 +1861,13 @@ def _parse_ed_text_impl(text: str) -> tuple[Any, ...]:
             c_type = "evolute"
         elif "lissajous" in low:
             c_type = "lissajous"
-        elif any(k in low for k in ("involute of a polygon", "involute of polygon", "involute of a square", "involute of square", "involute of a pentagon", "involute of pentagon", "involute of a hexagon", "involute of hexagon", "involute of a triangle", "involute of triangle")):
+        elif any(k in low for k in ("involute of a polygon", "involute of polygon", "involute of a square", "involute of square", "involute of a pentagon", "involute of pentagon", "involute of a hexagon", "involute of hexagon", "involute of a triangle", "involute of triangle")) or (
+            _string_unwind_cue and any(p in low for p in ("square", "pentagon", "hexagon", "triangle", "polygon"))
+        ):
             c_type = "involute_polygon"
-        elif "involute" in low:
+        elif "involute" in low or _string_unwind_cue:
             c_type = "involute_circle"
-        elif "epicycloid" in low or "epitrochoid" in low or (any(k in low for k in ("rolls outside", "rolls externally", "rolling outside", "rolling externally", "on the outside of", "externally on")) and "hypo" not in low):
+        elif "epicycloid" in low or "epitrochoid" in low or (_rolling_external_cue and "hypo" not in low):
             rolling_cond = "external"
             if is_prolate:
                 c_type = "prolate_epicycloid"
@@ -1642,7 +1875,7 @@ def _parse_ed_text_impl(text: str) -> tuple[Any, ...]:
                 c_type = "curtate_epicycloid"
             else:
                 c_type = "epicycloid"
-        elif "hypocycloid" in low or "hypotrochoid" in low or (any(k in low for k in ("rolls inside", "rolls internally", "rolling inside", "rolling internally", "inside another circle", "inside a directing circle", "internally on")) and "epi" not in low):
+        elif "hypocycloid" in low or "hypotrochoid" in low or (_rolling_internal_cue and "epi" not in low):
             rolling_cond = "internal"
             if is_prolate:
                 c_type = "prolate_hypocycloid"
@@ -1683,6 +1916,7 @@ def _parse_ed_text_impl(text: str) -> tuple[Any, ...]:
                 if not is_epi_or_hypo:
                     gen_d_pats.append(r"(?:base|polygon)?\s*(?:circle\s*)?\b(?:diameter\b|dia\.?|side\b)\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm|dm|m)?\b")
                     gen_d_pats.append(r"(\d+(?:\.\d+)?)\s*(mm|cm|dm|m)\b\s*(?:base|polygon)?\s*(?:circle\s*)?(?:diameter|side)")
+                    gen_d_pats.append(r"(\d+(?:\.\d+)?)\s*(mm|cm|dm|m)\b\s*(?:square|pentagon|hexagon|triangle|polygon)\b")
                 dia = _extract_dimension_mm(low, gen_d_pats)
                 if dia is not None:
                     rad = dia if c_type == "involute_polygon" else dia / 2.0
@@ -1935,14 +2169,15 @@ def _parse_ed_text_impl(text: str) -> tuple[Any, ...]:
             }
 
             _apply_drawing_scale(curve_params, explicit, low)
+            curve_conf = 0.6 if clar_curve else (0.85 if rad is None else 0.95)
             return InterpretationResult(
                 extracted_text=raw,
                 topic="curves",
                 parameters=curve_params,
-                confidence=0.6 if clar_curve else 0.95,
+                confidence=curve_conf,
                 clarification_needed=clar_curve,
                 clarification_question=clar_curve_q,
-                missing_fields=missing_curve_fields,
+                missing_fields=missing_curve_fields if clar_curve else (["radius (mm) [using declared 25 mm]"] if rad is None else []),
                 understanding=understanding,
             ), explicit, derived_reasons
 
@@ -1951,7 +2186,7 @@ def _parse_ed_text_impl(text: str) -> tuple[Any, ...]:
         solid_type = _detect_solid_type(low) or "cone"
         base_v = _extract_dimension_mm(low, [
             r"(?:base\s*(?:side|size|edge|diameter)?|edge\s+of\s+(?:the\s+)?base|side|size|edge|diameter)\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?",
-            r"(\d+(?:\.\d+)?)\s*(mm|cm)\s*(?:base\s*)?(?:side|edge|diameter)",
+            r"(\d+(?:\.\d+)?)\s*(mm|cm)\s*(?:base\s*)?(?:side|edge|diameter|base)\b",
         ])
         if base_v is None and solid_type in ("cone", "cylinder", "sphere"):
             rad_v = _extract_dimension_mm(low, [
@@ -1960,13 +2195,16 @@ def _parse_ed_text_impl(text: str) -> tuple[Any, ...]:
             ])
             if rad_v is not None:
                 base_v = rad_v * 2.0
-        height_v = _extract_dimension_mm(low, [
-            r"(?:axis\s*(?:of\s*)?(?:length|height)?|height|altitude)\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?",
-            r"(\d+(?:\.\d+)?)\s*(mm|cm)\s*(?:high|tall|long|axis|altitude)",
-        ])
         cut_ang_m = re.search(r"(?:cut|section|truncated).*?(\d+(?:\.\d+)?)\s*deg", low)
-        cut_z_v = _extract_dimension_mm(low, [
-            r"(?:cut|section|passing|bisects).*?(?:at\s+(?:a\s+)?height(?:\s+of)?|height\s+of)\s*(\d+(?:\.\d+)?)\s*(mm|cm)?",
+        cut_z_m = re.search(
+            r"(?:cut|section|passing|bisects)[^.\n]{0,45}?(?:at\s+(?:a\s+)?height(?:\s+of)?|height\s+of)\s*(\d+(?:\.\d+)?)\s*(mm|cm)?",
+            low,
+        )
+        cut_z_v = _to_mm(cut_z_m.group(1), cut_z_m.group(2)) if cut_z_m else None
+        low_dev_h = low[:cut_z_m.start()] + " " + low[cut_z_m.end():] if cut_z_m else low
+        height_v = _extract_dimension_mm(low_dev_h, [
+            r"(\d+(?:\.\d+)?)\s*(mm|cm)\s*(?:high|height|tall|long|axis|altitude)\b",
+            r"(?:axis\s*(?:of\s*)?(?:length|height)?|height|altitude)\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?",
         ])
         missing = []
         if base_v is None:
@@ -2016,14 +2254,17 @@ def _parse_ed_text_impl(text: str) -> tuple[Any, ...]:
             ])
             if rad_v is not None:
                 base_v = rad_v * 2.0
-        height_v = _extract_dimension_mm(low, [
-            r"(?:axis\s*(?:of\s*)?(?:length|height)?|height|altitude)\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?",
-            r"(\d+(?:\.\d+)?)\s*(mm|cm)\s*(?:high|tall|long|axis|altitude)",
-        ])
         ang_m = re.search(r"(?:inclined|angle|at)\s*(?:at|to|=)?\s*(\d+(?:\.\d+)?)\s*deg", low)
         apex_dist = _extract_dimension_mm(low, [r"(\d+(?:\.\d+)?)\s*(mm|cm)?\s*from\s*(?:the\s*)?apex"])
-        z_v = _extract_dimension_mm(low, [
-            r"(?:at\s+a\s+height|at\s+height|bisects|passes\s+through|height\s+of)\s*(?:of|=)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?",
+        z_m = re.search(
+            r"(?:at\s+a\s+height|at\s+height|bisects|passes\s+through|cut[^.\n]{0,25}?height\s+of)\s*(?:of|=)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?",
+            low,
+        )
+        z_v = _to_mm(z_m.group(1), z_m.group(2)) if z_m else None
+        low_sec_h = low[:z_m.start()] + " " + low[z_m.end():] if z_m else low
+        height_v = _extract_dimension_mm(low_sec_h, [
+            r"(\d+(?:\.\d+)?)\s*(mm|cm)\s*(?:high|height|tall|long|axis|altitude)\b",
+            r"(?:axis\s*(?:of\s*)?(?:length|height)?|height|altitude)\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?",
         ])
 
         missing = []
@@ -2039,6 +2280,15 @@ def _parse_ed_text_impl(text: str) -> tuple[Any, ...]:
             z_final = z_v
         else:
             z_final = round(h_final * 0.5, 2)
+
+        sec_contradict = False
+        sec_contradict_q: Optional[str] = None
+        if apex_dist is not None and height_v is not None and apex_dist > height_v + 1e-6:
+            sec_contradict = True
+            sec_contradict_q = f"Contradiction: Section plane distance from apex ({apex_dist:g} mm) exceeds solid height ({height_v:g} mm)."
+        elif z_v is not None and height_v is not None and z_v > height_v + 1e-6:
+            sec_contradict = True
+            sec_contradict_q = f"Contradiction: Section cutting plane height ({z_v:g} mm) exceeds solid height ({height_v:g} mm)."
 
         sec_ang = float(ang_m.group(1)) if ang_m else (0.0 if ("section plane" in low and "parallel to hp" in low) else 45.0)
         params = {
@@ -2064,8 +2314,9 @@ def _parse_ed_text_impl(text: str) -> tuple[Any, ...]:
             extracted_text=raw,
             topic="sections",
             parameters=params,
-            confidence=0.95,
-            clarification_needed=False,
+            confidence=0.55 if sec_contradict else 0.95,
+            clarification_needed=sec_contradict,
+            clarification_question=sec_contradict_q,
             missing_fields=missing,
         ), explicit
 
@@ -2148,7 +2399,7 @@ def _parse_ed_text_impl(text: str) -> tuple[Any, ...]:
                 base_v = rad_v * 2.0
         height_v = _extract_dimension_mm(low, [
             r"(?:axis\s*(?:of\s*)?(?:length|height)?|height|altitude)\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?",
-            r"(\d+(?:\.\d+)?)\s*(mm|cm)\s*(?:high|tall|long|axis|altitude)",
+            r"(\d+(?:\.\d+)?)\s*(mm|cm)\s*(?:high|height|tall|long|axis|altitude)",
         ])
         if base_v is None and height_v is None:
             pair_m = re.search(r"(\d+(?:\.\d+)?)\s*(mm|cm)?\s*x\s*(\d+(?:\.\d+)?)\s*(mm|cm)?", low)

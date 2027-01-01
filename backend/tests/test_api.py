@@ -1319,4 +1319,102 @@ def test_interpret_comma_grouped_indian_rf():
     assert d["parameters"]["target_reading"] == 257.0
 
 
+def test_professor_geometric_reasoning_ambiguity_and_cross_topic_validation():
+    # 1. Geometry-first definitions WITHOUT explicit curve/conic names
+    geo_cases = [
+        (
+            "A circle rolls on a straight line and draw the path of a point on its circumference.",
+            "curves",
+            lambda p: p["curve_type"] == "cycloid",
+        ),
+        (
+            "A circle moves outside another circle and find the path of a point.",
+            "curves",
+            lambda p: p["curve_type"] == "epicycloid",
+        ),
+        (
+            "A circle rolls inside another circle. Draw the locus of a point.",
+            "curves",
+            lambda p: p["curve_type"] == "hypocycloid",
+        ),
+        (
+            "Draw a curve whose distance from a fixed point and fixed line is equal.",
+            "conics",
+            lambda p: p["conic_type"] == "parabola" and p["method"] == "focus_directrix" and abs(p["eccentricity"] - 1.0) < 1e-4,
+        ),
+        (
+            "Draw the locus of a point unwinding a taut string from a 40 mm square.",
+            "curves",
+            lambda p: p["curve_type"] == "involute_polygon" and p["sides"] == 4 and p["radius"] == 40.0,
+        ),
+    ]
+    for q_text, exp_topic, chk in geo_cases:
+        r = client.post("/api/interpret", data={"text": q_text})
+        assert r.status_code == 200
+        d = r.json()
+        assert d["topic"] == exp_topic, f"Wrong topic for '{q_text}': {d}"
+        assert d["clarification_needed"] is False
+        assert d["detected_construction"]
+        assert d["confidence_tier"] in ("high", "medium")
+        assert chk(d["parameters"]), f"Wrong parameters for '{q_text}': {d['parameters']}"
+        sol = client.post("/api/solve", json={"topic": d["topic"], "parameters": d["parameters"]}).json()
+        assert sol["validated"] is True
+        assert sol["explanation"]["verification_report"]["status"] == "passed"
+        assert sol["explanation"]["interpretation"]
+
+    # 2. Ambiguous rolling circle without directing surface MUST trigger low-confidence clarification
+    r_amb = client.post("/api/interpret", data={"text": "Draw the locus of a point on a rolling circle."})
+    assert r_amb.status_code == 200
+    d_amb = r_amb.json()
+    assert d_amb["clarification_needed"] is True
+    assert d_amb["confidence_tier"] == "low"
+    assert d_amb["confidence"] < 0.65
+    assert "straight line" in (d_amb["clarification_question"] or "").lower()
+
+    # 3. Impossible section cut height > solid height MUST trigger clarification/contradiction
+    r_sec_bad = client.post(
+        "/api/interpret",
+        data={"text": "A square pyramid of 35 mm base and 60 mm height is cut by a section plane at a height of 75 mm."},
+    )
+    assert r_sec_bad.status_code == 200
+    assert r_sec_bad.json()["clarification_needed"] is True
+    assert r_sec_bad.json()["confidence_tier"] == "low"
+
+    # 4. Terminology aliases ("thin plate" -> lamina, "generatrix" -> generator) + 0Z module parameter extraction
+    r_alias = client.post(
+        "/api/interpret",
+        data={"text": "A pentagonal thin plate of 30 mm side is inclined at 45 deg to HP and 30 deg to VP."},
+    ).json()
+    assert r_alias["topic"] == "planes"
+    assert r_alias["parameters"]["shape"] == "pentagon"
+    assert r_alias["confidence_tier"] == "high"
+
+    r_cam = client.post(
+        "/api/interpret",
+        data={"text": "Draw a cam profile with base circle radius 30 mm and lift 24 mm using simple harmonic motion."},
+    ).json()
+    assert r_cam["topic"] == "mechanisms_gears"
+    assert r_cam["parameters"]["base_radius"] == 30.0
+    assert r_cam["parameters"]["lift"] == 24.0
+    sol_cam = client.post("/api/solve", json={"topic": "mechanisms_gears", "parameters": r_cam["parameters"]}).json()
+    assert sol_cam["explanation"]["verification_report"]["status"] == "passed"
+
+    # 5. Deep mathematical validation reports across planes, solids, sections, development, oblique & intersections
+    for topic_name, params in [
+        ("planes", {"shape": "hexagon", "size": 30.0, "theta_hp_deg": 45.0, "phi_vp_deg": 30.0}),
+        ("solids", {"solid_type": "cone", "base_size": 50.0, "height": 60.0, "axis_hp_deg": 22.62, "resting_on": "generator"}),
+        ("sections", {"solid_type": "square_pyramid", "base_size": 35.0, "height": 65.0, "section_angle_hp_deg": 45.0, "section_height_z": 30.0}),
+        ("development", {"solid_type": "cone", "base_size": 40.0, "height": 60.0}),
+        ("oblique_auxiliary", {"mode": "oblique", "projection_type": "cabinet", "length": 60.0, "width": 40.0, "height": 45.0}),
+        ("intersections", {"intersection_type": "cylinder_cylinder", "main_size": 50.0, "branch_size": 32.0}),
+    ]:
+        s = client.post("/api/solve", json={"topic": topic_name, "parameters": params})
+        assert s.status_code == 200, f"{topic_name} failed: {s.text}"
+        sd = s.json()
+        assert sd["validated"] is True
+        assert sd["explanation"]["verification_report"]["status"] == "passed"
+        assert sd["explanation"]["verification_report"]["checks_passed"] >= 1
+
+
+
 

@@ -23,6 +23,7 @@ from ..ai.defaults import (
 )
 from ..ai.parser import (
     InterpretationResult,
+    assign_classification_metadata,
     extract_text_from_pdf,
     parse_ed_text_deterministic,
     parse_ed_text_with_explicit,
@@ -611,9 +612,30 @@ def _normalize_and_validate_result(res: InterpretationResult, source_text: str) 
         if "method" in det_explicit and det_p.get("method"):
             norm_method = det_p["method"]
         p["method"] = norm_method
-        for extra_k in ("focus_directrix_dist", "point_x", "point_y"):
-            if extra_k not in p and extra_k in det_p:
-                p[extra_k] = det_p[extra_k]
+        if "conic_type" in det_explicit and det_p.get("conic_type"):
+            p["conic_type"] = det_p["conic_type"]
+        conic_fallbacks = {
+            "major_axis": 100.0,
+            "minor_axis": 60.0,
+            "base_width": 80.0,
+            "height": 60.0,
+            "focus_directrix_dist": 50.0,
+        }
+        for k_pos, fb_val in conic_fallbacks.items():
+            if k_pos in det_explicit and det_p.get(k_pos) is not None:
+                p[k_pos] = _coerce_float(det_p[k_pos], fb_val)
+            elif _coerce_float(p.get(k_pos), 0.0) <= 0.0:
+                p[k_pos] = _coerce_float(det_p.get(k_pos), fb_val)
+        if _coerce_float(p.get("eccentricity"), 0.0) <= 0.0 and det_p.get("eccentricity") is not None:
+            p["eccentricity"] = _coerce_float(det_p["eccentricity"], 0.75)
+        for extra_k in ("point_x", "point_y"):
+            if extra_k in det_explicit and det_p.get(extra_k) is not None:
+                p[extra_k] = _coerce_float(det_p[extra_k], 25.0)
+            elif _coerce_float(p.get(extra_k), 0.0) <= 0.0:
+                if extra_k in det_p and _coerce_float(det_p[extra_k], 0.0) > 0.0:
+                    p[extra_k] = _coerce_float(det_p[extra_k], 25.0)
+                else:
+                    p.pop(extra_k, None)
     if res.topic == "curves":
         allowed_curves = (
             "cycloid",
@@ -853,20 +875,22 @@ def _normalize_and_validate_result(res: InterpretationResult, source_text: str) 
         if res.assumed_notes:
             res.parameters["parameter_provenance"] = merged_prov
 
-    # Enforce clarification on under-specified conics / bare polygon when source text omitted key choices
+    # Enforce clarification on under-specified / ambiguous / contradictory deterministic findings
     if (
         source_text.strip()
         and det is not None
-        and det.topic in ("conics", "intro")
+        and det.topic in ("conics", "intro", "curves", "sections")
         and det.clarification_needed
     ):
+        res.topic = det.topic
+        res.detected_construction = det.detected_construction
         res.clarification_needed = True
         res.clarification_question = det.clarification_question
         res.missing_fields = list(det.missing_fields or [])
-        res.confidence = min(float(res.confidence or 0.6), 0.7)
-        return res
+        res.confidence = min(float(res.confidence or det.confidence or 0.6), float(det.confidence or 0.7))
+        return assign_classification_metadata(res)
 
-    # Verify geometric constraints and calibrate applied confidence cleanly to 95%
+    # Verify geometric constraints and calibrate applied confidence cleanly
     valid_constraints = (contradiction_error is None) and _validate_extracted_constraints(res.topic, p)
     if not valid_constraints:
         res.clarification_needed = True
@@ -882,10 +906,9 @@ def _normalize_and_validate_result(res: InterpretationResult, source_text: str) 
         if not res.missing_fields:
             res.missing_fields = ["physical_constraints"]
         res.confidence = min(float(res.confidence or 0.55), 0.75)
-        return res
+        return assign_classification_metadata(res)
 
     if res.topic and valid_constraints:
-        # Image uploads or valid complete extractions apply cleanly at 95% confidence
         if not source_text.strip() or (det is not None and not det.clarification_needed):
             res.clarification_needed = False
             res.clarification_question = None
@@ -900,9 +923,14 @@ def _normalize_and_validate_result(res: InterpretationResult, source_text: str) 
                 if (det is not None and det.topic == res.topic and det.missing_fields)
                 else []
             )
-        res.confidence = 0.95
+        if source_text.strip() and det is not None and det.topic == res.topic and 0.65 <= float(det.confidence or 0.0) < 0.90:
+            res.confidence = float(det.confidence)
+        else:
+            res.confidence = 0.95
     else:
         res.confidence = min(float(res.confidence or 0.65), 0.78)
+    res.detected_construction = None
+    return assign_classification_metadata(res)
 
     return res
 
