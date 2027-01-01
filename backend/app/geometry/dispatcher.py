@@ -8,6 +8,7 @@ non-duplicated Actual Length, Drawing Length, Scale (RF), and angle measurements
 from typing import Any, Dict, List
 
 from .schemas import CalculationResult, GeometrySolution
+from .validator import validate_geometry_solution
 from .intro_constructions import solve_intro_construction
 from .scales import solve_scale_construction
 from .conics import solve_conic_section
@@ -58,6 +59,10 @@ def _enrich_measurements(
             sol.warnings = list(dict.fromkeys([*(sol.warnings or []), *assumed_warns]))
 
     if topic == "scales":
+        val_report = validate_geometry_solution(sol, topic, raw_params, scale_factor=1.0)
+        expl_sc = dict(sol.explanation or {})
+        expl_sc["verification_report"] = val_report
+        sol.explanation = expl_sc
         return sol
 
     scale_str = f"{scale_num:g}:{scale_den:g}"
@@ -131,6 +136,9 @@ def _enrich_measurements(
     expl.setdefault("exam_answer", sol.title)
     sol.explanation = expl
     _verify_solution_consistency(sol)
+    val_report = validate_geometry_solution(sol, topic, raw_params, scale_factor=scale_factor)
+    expl["verification_report"] = val_report
+    sol.explanation = expl
     return sol
 
 
@@ -211,6 +219,7 @@ def dispatch_geometry_solver(topic: str, parameters: Dict[str, Any]) -> Geometry
             rolling_direction="counterclockwise" if str(p.get("rolling_direction", "")).lower() == "counterclockwise" else "clockwise",
             divisions=int(_safe_float(p.get("divisions"), 12)),
             show_tangent_normal=True if raw_tn is None else bool(raw_tn),
+            initial_position=str(p.get("initial_position", "contact")),
         )
     elif t == "points":
         sol = solve_point_projection(

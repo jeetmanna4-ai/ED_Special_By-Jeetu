@@ -94,6 +94,7 @@ const TOPIC_DEFAULTS: Record<EDTopic, Record<string, unknown>> = {
     directing_radius: 75,
     point_offset: 25,
     rolling_direction: "clockwise",
+    initial_position: "contact",
     pitch: 60,
     turns: 1,
     divisions: 12,
@@ -1532,7 +1533,21 @@ export function StudioWorkspace({
                     <ParamNumber label="Point Offset (mm)" value={Number(params.point_offset ?? 35)} onChange={(v) => updateParam("point_offset", v)} />
                   )}
                   {String(params.curve_type ?? "").includes("cycloid") && (
-                    <ParamSelect label="Roll Direction" value={String(params.rolling_direction ?? "clockwise")} options={["clockwise", "counterclockwise"]} onChange={(v) => updateParam("rolling_direction", v)} />
+                    <>
+                      <ParamSelect label="Roll Direction" value={String(params.rolling_direction ?? "clockwise")} options={["clockwise", "counterclockwise"]} onChange={(v) => updateParam("rolling_direction", v)} />
+                      <ParamSelect
+                        label="Initial Point P"
+                        value={String(params.initial_position ?? "contact")}
+                        options={["contact", "top", "left", "right"]}
+                        optionLabels={{
+                          contact: "Bottom (Contact)",
+                          top: "Top (Opposite)",
+                          left: "Left (9 o'clock)",
+                          right: "Right (3 o'clock)",
+                        }}
+                        onChange={(v) => updateParam("initial_position", v)}
+                      />
+                    </>
                   )}
                   {(String(params.curve_type ?? "") === "helix" || String(params.curve_type ?? "") === "conical_helix") && (
                     <ParamNumber label="Pitch / H (mm)" value={Number(params.pitch ?? 60)} onChange={(v) => updateParam("pitch", v)} />

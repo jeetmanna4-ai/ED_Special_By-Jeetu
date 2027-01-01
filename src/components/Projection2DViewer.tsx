@@ -28,6 +28,7 @@ interface PlacedPointAnnotation {
   step: number;
   textAnchor: "start" | "end" | "middle";
   suppressInlineLabel?: boolean;
+  suppressLeader?: boolean;
 }
 
 interface PlacedCalloutAnnotation {
@@ -563,6 +564,7 @@ export const Projection2DViewer = React.memo(
           const pos = mapPt(orig, el.view);
           const label = (d.label as string) || "";
           const suppressInlineLabel = Boolean(d.suppressInlineLabel);
+          const suppressLeader = Boolean(d.suppressLeader);
           const color = resolveWhite2DColor(d.color as string | undefined, undefined, el.view, inkMode);
           const vs = viewStats[el.view] || {
             minX: pos[0] - 20,
@@ -587,11 +589,14 @@ export const Projection2DViewer = React.memo(
           let chosenPos: [number, number] = [pos[0] + 10 * Math.cos(baseAng), pos[1] + 10 * Math.sin(baseAng)];
           if (!suppressInlineLabel && label) {
             const angleOffsets = [0, 0.35, -0.35, 0.7, -0.7, 1.15, -1.15, Math.PI / 2, -Math.PI / 2];
-            const radii = solution.topic === "scales" ? [4.2, 6.2, 8.8, 11.5] : [10, 14.5, 19.5, 25];
+            const radii =
+              solution.topic === "scales" || suppressLeader
+                ? [3.8, 5.4, 7.2, 9.5]
+                : [10, 14.5, 19.5, 25];
 
             let found = false;
             const passes: [boolean, boolean][] =
-              solution.topic === "scales"
+              solution.topic === "scales" || suppressLeader
                 ? [[false, false]]
                 : [
                     [true, true],
@@ -631,6 +636,7 @@ export const Projection2DViewer = React.memo(
             step: el.step,
             textAnchor: anchor,
             suppressInlineLabel,
+            suppressLeader,
           });
         });
 
@@ -1767,19 +1773,21 @@ export const Projection2DViewer = React.memo(
 
                 {showLabels && !ann.suppressInlineLabel && ann.label && (
                   <>
-                    <line
-                      x1={ann.labelPos[0]}
-                      y1={ann.labelPos[1]}
-                      x2={arrowEnd[0]}
-                      y2={arrowEnd[1]}
-                      stroke={isHighlighted ? "#2563EB" : inkMode === "bw" ? "#334155" : "#64748B"}
-                      strokeWidth={isHighlighted ? 0.55 : 0.26}
-                      markerEnd={
-                        inkMode === "bw" && !isHighlighted
-                          ? "url(#leaderArrowBlack)"
-                          : "url(#leaderArrow)"
-                      }
-                    />
+                    {!ann.suppressLeader && (
+                      <line
+                        x1={ann.labelPos[0]}
+                        y1={ann.labelPos[1]}
+                        x2={arrowEnd[0]}
+                        y2={arrowEnd[1]}
+                        stroke={isHighlighted ? "#2563EB" : inkMode === "bw" ? "#334155" : "#64748B"}
+                        strokeWidth={isHighlighted ? 0.55 : 0.26}
+                        markerEnd={
+                          inkMode === "bw" && !isHighlighted
+                            ? "url(#leaderArrowBlack)"
+                            : "url(#leaderArrow)"
+                        }
+                      />
+                    )}
                     <text
                       x={
                         ann.labelPos[0] +

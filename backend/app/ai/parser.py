@@ -1763,6 +1763,52 @@ def _parse_ed_text_impl(text: str) -> tuple[Any, ...]:
             else:
                 roll_dir = default_dir
 
+            # Extract initial position of generating/tracing point P (Type 1 contact/bottom, Type 2 top, Type 3 left, Type 4 right)
+            init_pos = "contact"
+            if any(
+                k in low
+                for k in (
+                    "initially at the top",
+                    "initially at top",
+                    "at the top",
+                    "at top",
+                    "topmost",
+                    "highest point",
+                    "highest position",
+                    "diametrically opposite",
+                    "opposite to the point of contact",
+                    "opposite the point of contact",
+                    "12 o'clock",
+                    "type 2",
+                    "type ii",
+                )
+            ):
+                init_pos = "top"
+                explicit.add("initial_position")
+            elif any(
+                k in low
+                for k in (
+                    "leftmost",
+                    "left end",
+                    "at the left",
+                    "initially left",
+                    "initially at left",
+                    "9 o'clock",
+                    "horizontal diameter",
+                    "horizontal position",
+                    "type 3",
+                    "type iii",
+                )
+            ) and "rightmost" not in low and "right end" not in low:
+                init_pos = "left"
+                explicit.add("initial_position")
+            elif any(k in low for k in ("rightmost", "right end", "initially at the right", "initially at right", "3 o'clock", "type 4", "type iv")):
+                init_pos = "right"
+                explicit.add("initial_position")
+            elif any(k in low for k in ("point of contact", "contact point", "at the bottom", "initially bottom", "6 o'clock", "type 1", "type i")):
+                init_pos = "contact"
+                explicit.add("initial_position")
+
             resolved_r = rad if rad is not None else 25.0
             resolved_dir_r = (
                 dir_r
@@ -1782,6 +1828,7 @@ def _parse_ed_text_impl(text: str) -> tuple[Any, ...]:
                 "divisions": divisions_v,
                 "show_tangent_normal": wants_tn,
                 "rolling_direction": roll_dir,
+                "initial_position": init_pos,
             }
             if resolved_dir_r is not None:
                 curve_params["directing_radius"] = resolved_dir_r

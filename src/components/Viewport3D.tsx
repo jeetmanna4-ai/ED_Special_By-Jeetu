@@ -434,6 +434,7 @@ type PresetAngle = "iso" | "front" | "top" | "side";
 interface CameraRigProps {
   center: [number, number, number];
   fitRadius: number;
+  planarFrontIso?: boolean;
   cameraMode: "perspective" | "orthographic";
   controlsRef: React.MutableRefObject<OrbitControlsImpl | null>;
   pointerNorm: React.MutableRefObject<{ x: number; y: number; active: boolean }>;
@@ -451,16 +452,20 @@ function computeFitDistance(fitRadius: number, aspect: number, fovDeg = 40): num
   const halfFovRad = THREE.MathUtils.degToRad(fovDeg * 0.5);
   const tanHalf = Math.tan(halfFovRad);
   const safeAspect = Math.max(0.45, aspect);
-  const fitFactor = 1.24;
+  const fitFactor = 1.18;
   const dv = (fitRadius * fitFactor) / tanHalf;
   const dh = (fitRadius * fitFactor) / (tanHalf * Math.min(1, safeAspect));
   return Math.max(dv, dh);
 }
 
-function getPresetOffset(preset: PresetAngle, dist: number): THREE.Vector3 {
+function getPresetOffset(preset: PresetAngle, dist: number, planarFrontIso = false): THREE.Vector3 {
   if (preset === "front") return new THREE.Vector3(0, 0, dist);
   if (preset === "top") return new THREE.Vector3(0, dist, 0.01);
   if (preset === "side") return new THREE.Vector3(dist, 0, 0);
+  if (planarFrontIso) {
+    // Showcase 2D-in-VP planar curves/conics/scales upright from a crisp 3/4 front angle
+    return new THREE.Vector3(dist * 0.24, dist * 0.16, dist * 0.96);
+  }
   // Balanced isometric diagonal
   return new THREE.Vector3(dist * 0.62, dist * 0.48, dist * 0.68);
 }
@@ -468,6 +473,7 @@ function getPresetOffset(preset: PresetAngle, dist: number): THREE.Vector3 {
 function CameraAndRigController({
   center,
   fitRadius,
+  planarFrontIso = false,
   cameraMode,
   controlsRef,
   pointerNorm,
@@ -494,7 +500,7 @@ function CameraAndRigController({
   // Trigger smooth fit whenever fitRequest, cameraMode, or container dimensions reset
   useEffect(() => {
     const c = new THREE.Vector3(...center);
-    const offset = getPresetOffset(fitRequest.preset, fitDist);
+    const offset = getPresetOffset(fitRequest.preset, fitDist, planarFrontIso);
     targetPosRef.current.copy(c).add(offset);
     targetLookRef.current.copy(c);
     targetZoomRef.current = computedOrthoZoom;
@@ -509,7 +515,7 @@ function CameraAndRigController({
       pendingSnapRef.current = false;
       isTransitioningRef.current = true;
     }
-  }, [fitRequest, center, fitDist, computedOrthoZoom]);
+  }, [fitRequest, center, fitDist, computedOrthoZoom, planarFrontIso]);
 
   useFrame((state, delta) => {
     const dt = Math.min(delta, 0.05);
@@ -748,8 +754,11 @@ export const Viewport3D = React.memo(
     }, [planeSize]);
 
     const labelScale = Math.max(2.4, Math.min(3.6, bounds * 0.026));
+    const isPlanarVpTopic = Boolean(
+      solution && ["curves", "conics", "scales", "intro"].includes(solution.topic)
+    );
     const initialDist = computeFitDistance(fitRadius, 1.2, 40);
-    const initialOffset = getPresetOffset("iso", initialDist);
+    const initialOffset = getPresetOffset("iso", initialDist, isPlanarVpTopic);
     const initialCamPos: [number, number, number] = [
       center[0] + initialOffset.x,
       center[1] + initialOffset.y,
@@ -820,6 +829,7 @@ export const Viewport3D = React.memo(
           <CameraAndRigController
             center={center}
             fitRadius={fitRadius}
+            planarFrontIso={isPlanarVpTopic}
             cameraMode={cameraMode}
             controlsRef={controlsRef}
             pointerNorm={pointerNorm}

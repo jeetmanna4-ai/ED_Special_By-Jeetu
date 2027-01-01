@@ -71,6 +71,8 @@ def _detect_chat_state_mutation(
             "update ",
             "modify ",
             "turn ",
+            "start ",
+            "move ",
             "show tangent",
             "add tangent",
             "hide tangent",
@@ -152,6 +154,21 @@ def _detect_chat_state_mutation(
     elif re.search(r"\b(?:show|add|draw|include|with)\b.*\b(?:tangent|normal)\b", low):
         p["show_tangent_normal"] = True
         changes.append("Tangent & Normal enabled")
+
+    # 4B. Initial tracing point position ("start at the top", "point at left", "bottom contact")
+    if mutated_topic == "curves":
+        if any(k in low for k in ("top", "highest", "opposite")):
+            p["initial_position"] = "top"
+            changes.append("Initial tracing point moved to Top (opposite contact)")
+        elif "left" in low and "to the left" not in low:
+            p["initial_position"] = "left"
+            changes.append("Initial tracing point moved to Left (9 o'clock)")
+        elif "right" in low and "to the right" not in low:
+            p["initial_position"] = "right"
+            changes.append("Initial tracing point moved to Right (3 o'clock)")
+        elif any(k in low for k in ("bottom", "contact")):
+            p["initial_position"] = "contact"
+            changes.append("Initial tracing point moved to Bottom (contact point)")
 
     # 5. Curve / geometry dimensions ("Change the rolling circle diameter to 60 mm")
     roll_d_m = re.search(
@@ -644,6 +661,10 @@ def _normalize_and_validate_result(res: InterpretationResult, source_text: str) 
             p["point_offset"] = _coerce_float(det_p.get("point_offset"), _coerce_float(p.get("radius"), 25.0))
         if "rolling_direction" not in p or p.get("rolling_direction") not in ("clockwise", "counterclockwise"):
             p["rolling_direction"] = str(det_p.get("rolling_direction") or "clockwise")
+        if p.get("initial_position") not in ("contact", "bottom", "top", "left", "right"):
+            p["initial_position"] = str(det_p.get("initial_position") or "contact")
+        elif "initial_position" in det_explicit and det_p.get("initial_position"):
+            p["initial_position"] = str(det_p["initial_position"])
         if _coerce_float(p.get("sides"), 0.0) < 3.0:
             p["sides"] = int(_coerce_float(det_p.get("sides"), 4.0))
         if source_text.strip() and det and det.topic == "curves":

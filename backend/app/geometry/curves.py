@@ -20,6 +20,7 @@ from .schemas import (
     GeometrySolution,
     GeometryPoint,
     GeometryLine,
+    GeometryPolygon,
     Projection2DElement,
     ConstructionStep,
     CalculationResult,
@@ -194,10 +195,12 @@ def solve_engineering_curve(
     rolling_direction: Literal["clockwise", "counterclockwise"] = "clockwise",
     divisions: int = 12,
     show_tangent_normal: bool = True,
+    initial_position: Literal["contact", "bottom", "top", "left", "right"] = "contact",
 ) -> GeometrySolution:
     instruments = ["Drawing Board & T-Square", "Compass", "Dividers", "French Curve", "Scale (mm)", "2H & HB Pencils"]
     points: List[GeometryPoint] = []
     lines: List[GeometryLine] = []
+    polygons: List[GeometryPolygon] = []
     projections_2d: List[Projection2DElement] = []
     steps: List[ConstructionStep] = []
     calculations: List[CalculationResult] = []
@@ -209,6 +212,7 @@ def solve_engineering_curve(
     pts_3d: List[List[float]] = []
     pts_2d: List[List[float]] = []
     dir_sign = -1.0 if rolling_direction == "counterclockwise" else 1.0
+    init_pos = (initial_position or "contact").lower()
     tangent_normal_step = 4
 
     given_text = ""
@@ -228,47 +232,182 @@ def solve_engineering_curve(
             d_pt = float(point_offset) if (point_offset is not None and 0 < point_offset < r) else round(r * 0.6, 2)
             sub_label = "Curtate Cycloid (Inferior Trochoid — Point Inside Circle)"
 
+        phi0_map = {
+            "contact": -math.pi / 2.0,
+            "bottom": -math.pi / 2.0,
+            "top": math.pi / 2.0,
+            "left": math.pi,
+            "right": 0.0,
+        }
+        phi0 = phi0_map.get(init_pos, -math.pi / 2.0)
+
         circ = 2.0 * math.pi * r * turns_val
         x_shift = -circ / 2.0 if dir_sign > 0 else circ / 2.0
         for i in range(segs + 1):
             t = 2.0 * math.pi * turns_val * (i / segs)
-            x = x_shift + dir_sign * (r * t - d_pt * math.sin(t))
-            y = -d_pt * math.cos(t)
+            phi_t = phi0 - dir_sign * t
+            x = x_shift + dir_sign * (r * t) + d_pt * math.cos(phi_t)
+            y = d_pt * math.sin(phi_t)
             pts_2d.append([round(x, 3), round(y, 3)])
             pts_3d.append([round(x, 3), 0.0, round(y, 3)])
 
-        # Step 1: Rolling circle at initial position, Base tangent line (y = -r), Center locus line (y = 0)
-        _emit_circle_lines(projections_2d, x_shift, 0.0, r, step=1, style="construction", color="#475569")
+        # Step 1: Initial Rolling Circle + Spokes + Base Line + Center Line + Acute-Angle Base Division
+        _emit_circle_lines(projections_2d, x_shift, 0.0, r, step=1, style="construction", color="#DC2626")
         if abs(d_pt - r) > 1e-3:
-            _emit_circle_lines(projections_2d, x_shift, 0.0, d_pt, step=1, style="projector", color="#94a3b8")
+            _emit_circle_lines(projections_2d, x_shift, 0.0, d_pt, step=1, style="projector", color="#2563EB")
+
+        # 3D Rolling wheel & base rails so 3D interactive preview clearly renders the physical setup
+        wheel_segs = 32
+        wheel_verts_3d: List[List[float]] = []
+        for wi in range(wheel_segs):
+            wa1 = 2.0 * math.pi * wi / wheel_segs
+            wa2 = 2.0 * math.pi * (wi + 1) / wheel_segs
+            wp1 = [round(x_shift + r * math.cos(wa1), 3), 0.0, round(r * math.sin(wa1), 3)]
+            wp2 = [round(x_shift + r * math.cos(wa2), 3), 0.0, round(r * math.sin(wa2), 3)]
+            wheel_verts_3d.append(wp1)
+            lines.append(GeometryLine(id=f"c3d_wheel_{wi}", start=wp1, end=wp2, color="#DC2626", thickness=1.4, line_type="construction", step=1))
+        polygons.append(GeometryPolygon(id="rolling_wheel_disk", vertices=wheel_verts_3d, color="#38bdf8", opacity=0.22, label="Rolling Circle", step=1))
+
         base_x0, base_x1 = min(x_shift, x_shift + dir_sign * circ), max(x_shift, x_shift + dir_sign * circ)
-        projections_2d.extend([
-            Projection2DElement(kind="line", view="front", data={"start": [base_x0, -r], "end": [base_x1, -r], "style": "solid", "color": "#475569"}, step=1),
-            Projection2DElement(kind="line", view="front", data={"start": [base_x0, 0.0], "end": [base_x1, 0.0], "style": "dash_dot", "color": "#94a3b8"}, step=1),
-            Projection2DElement(kind="point", view="front", data={"pos": [round(x_shift, 3), 0.0], "label": "C0", "color": "#fbbf24"}, step=1),
-            Projection2DElement(kind="point", view="front", data={"pos": [round(x_shift, 3), round(-d_pt, 3)], "label": "P0", "color": "#34d399"}, step=1),
-            Projection2DElement(kind="dimension", view="front", data={"start": [base_x0, -r], "end": [base_x1, -r], "label": f"L = {circ:.1f} mm", "offset": -(max(r, d_pt) - r + 14.0)}, step=1),
+        end_x_center = x_shift + dir_sign * circ
+        lines.extend([
+            GeometryLine(id="c3d_base", start=[base_x0, 0.0, -r], end=[base_x1, 0.0, -r], color="#0F172A", thickness=1.8, step=1),
+            GeometryLine(id="c3d_center_axis", start=[base_x0, 0.0, 0.0], end=[base_x1, 0.0, 0.0], color="#64748B", line_type="dash_dot", thickness=1.2, step=1),
+        ])
+        points.extend([
+            GeometryPoint(id="C0", label="C0", position=[round(x_shift, 3), 0.0, 0.0], color="#EA580C", step=1),
+            GeometryPoint(id="P0", label="P0", position=[round(x_shift + d_pt * math.cos(phi0), 3), 0.0, round(d_pt * math.sin(phi0), 3)], color="#059669", step=1),
         ])
 
-        # Step 2: Equal divisions along rolling circle and base/center line + horizontal projectors
+        p0x = round(x_shift + d_pt * math.cos(phi0), 3)
+        p0y = round(d_pt * math.sin(phi0), 3)
+        projections_2d.extend([
+            Projection2DElement(kind="line", view="front", data={"start": [base_x0, -r], "end": [base_x1, -r], "style": "solid", "color": "#0F172A"}, step=1),
+            Projection2DElement(kind="line", view="front", data={"start": [base_x0, 0.0], "end": [base_x1, 0.0], "style": "dash_dot", "color": "#64748B"}, step=1),
+            Projection2DElement(kind="point", view="front", data={"pos": [round(x_shift, 3), 0.0], "label": "C0", "color": "#EA580C", "suppressLeader": True}, step=1),
+            Projection2DElement(kind="point", view="front", data={"pos": [p0x, p0y], "label": "P0", "color": "#059669", "suppressLeader": True}, step=1),
+        ])
+
+        # Radial sector spokes & numbered division marks around starting rolling circle
+        for k in range(n_div):
+            ang_k = phi0 - dir_sign * (2.0 * math.pi * k / n_div)
+            sx = round(x_shift + d_pt * math.cos(ang_k), 3)
+            sy = round(d_pt * math.sin(ang_k), 3)
+            projections_2d.append(
+                Projection2DElement(
+                    kind="line",
+                    view="front",
+                    data={"start": [round(x_shift, 3), 0.0], "end": [sx, sy], "style": "construction", "color": "#DC2626"},
+                    step=1,
+                )
+            )
+            if k > 0:
+                lx = round(x_shift + (r + 3.2) * math.cos(ang_k), 3)
+                ly = round((r + 3.2) * math.sin(ang_k), 3)
+                projections_2d.append(
+                    Projection2DElement(
+                        kind="text",
+                        view="front",
+                        data={"pos": [lx, ly], "text": str(k), "color": "#64748B", "fontSize": 6.4, "textAnchor": "middle"},
+                        step=1,
+                    )
+                )
+
+        # Professor Acute-Angle Division Ray downward from base start (x_shift, -r) -> base divisions 1..N
+        ray_angle = math.radians(-26.0) if dir_sign > 0 else math.radians(-154.0)
+        ray_len = circ * 0.72
+        ray_end_x = x_shift + ray_len * math.cos(ray_angle)
+        ray_end_y = -r + ray_len * math.sin(ray_angle)
+        projections_2d.append(
+            Projection2DElement(
+                kind="line",
+                view="front",
+                data={"start": [round(x_shift, 3), -r], "end": [round(ray_end_x, 3), round(ray_end_y, 3)], "style": "construction", "color": "#DC2626"},
+                step=1,
+            )
+        )
+        for k in range(1, n_div + 1):
+            frac = k / n_div
+            rx_k = round(x_shift + frac * (ray_end_x - x_shift), 3)
+            ry_k = round(-r + frac * (ray_end_y - (-r)), 3)
+            bx_k = round(x_shift + dir_sign * circ * frac, 3)
+            projections_2d.append(
+                Projection2DElement(
+                    kind="line",
+                    view="front",
+                    data={"start": [rx_k, ry_k], "end": [bx_k, -r], "style": "construction", "color": "#DC2626"},
+                    step=1,
+                )
+            )
+
+        dim_drop = max(r, d_pt) - r + max(18.0, min(32.0, abs(ray_end_y + r) * 0.45 + 10.0))
+        projections_2d.append(
+            Projection2DElement(
+                kind="dimension",
+                view="front",
+                data={"start": [base_x0, -r], "end": [base_x1, -r], "label": f"L = πD = {circ:.1f} mm", "offset": -dim_drop},
+                step=1,
+            )
+        )
+
+        # Step 2: Deduplicated Full-Width Horizontal Locus Lines + Vertical Center Lines + Compass Arcs Centered at Ck
+        seen_locus_ys: List[float] = []
+        y_span_left = min(base_x0, x_shift - max(r, d_pt))
+        y_span_right = max(base_x1, end_x_center + max(r, d_pt))
+        for k in range(n_div):
+            ang_k = phi0 - dir_sign * (2.0 * math.pi * k / n_div)
+            yk = round(d_pt * math.sin(ang_k), 3)
+            if not any(abs(yk - prev_y) < 0.35 for prev_y in seen_locus_ys):
+                seen_locus_ys.append(yk)
+                if abs(yk) > 0.25 and abs(yk + r) > 0.25:
+                    projections_2d.append(
+                        Projection2DElement(
+                            kind="line",
+                            view="front",
+                            data={"start": [round(y_span_left, 2), yk], "end": [round(y_span_right, 2), yk], "style": "projector", "color": "#2563EB"},
+                            step=2,
+                        )
+                    )
+
+        vert_top = max(r, d_pt)
         for k in range(1, n_div + 1):
             tk = 2.0 * math.pi * turns_val * (k / n_div)
+            phi_k = phi0 - dir_sign * tk
             cx_k = round(x_shift + dir_sign * r * tk, 3)
-            # Corresponding division point on starting point-circle (radius d_pt)
-            px_init = round(x_shift - dir_sign * d_pt * math.sin(tk), 3)
-            py_init = round(-d_pt * math.cos(tk), 3)
-            px_k = round(x_shift + dir_sign * (r * tk - d_pt * math.sin(tk)), 3)
-            py_k = py_init
-            projections_2d.append(Projection2DElement(kind="line", view="front", data={"start": [round(x_shift, 3), 0.0], "end": [px_init, py_init], "style": "projector", "color": "#64748b"}, step=2))
-            projections_2d.append(Projection2DElement(kind="line", view="front", data={"start": [px_init, py_init], "end": [px_k, py_k], "style": "projector", "color": "#475569"}, step=2))
-            projections_2d.append(Projection2DElement(kind="point", view="front", data={"pos": [cx_k, 0.0], "label": f"C{k}", "color": "#94a3b8"}, step=2))
-            projections_2d.append(Projection2DElement(kind="point", view="front", data={"pos": [px_k, py_k], "label": f"P{k}", "color": "#34d399"}, step=2))
+            px_k = round(cx_k + d_pt * math.cos(phi_k), 3)
+            py_k = round(d_pt * math.sin(phi_k), 3)
+
+            # Vertical line from base division k up to center C_k and top locus height
+            projections_2d.append(
+                Projection2DElement(
+                    kind="line",
+                    view="front",
+                    data={"start": [cx_k, -r], "end": [cx_k, vert_top], "style": "projector", "color": "#2563EB"},
+                    step=2,
+                )
+            )
+            # Compass arc centered at C_k with radius d_pt cutting horizontal locus line right at P_k
+            _emit_arc_lines(
+                projections_2d,
+                cx_k,
+                0.0,
+                d_pt,
+                phi_k - 0.32,
+                phi_k + 0.32,
+                step=2,
+                style="construction",
+                color="#DC2626",
+                segs=8,
+            )
+            projections_2d.append(Projection2DElement(kind="point", view="front", data={"pos": [cx_k, 0.0], "label": f"C{k}", "color": "#EA580C", "suppressLeader": True}, step=2))
+            projections_2d.append(Projection2DElement(kind="point", view="front", data={"pos": [px_k, py_k], "label": f"P{k}", "color": "#059669", "suppressLeader": True}, step=2))
 
         if show_tangent_normal:
-            # Step 4: Instantaneous Center Tangent & Normal at t_m = 0.62 * 2*pi*turns
+            # Step 4: Exact Instantaneous Contact Normal & Perpendicular Tangent at t_m = 0.62 * 2*pi*turns
             t_m = 2.0 * math.pi * turns_val * 0.62
-            mx = x_shift + dir_sign * (r * t_m - d_pt * math.sin(t_m))
-            my = -d_pt * math.cos(t_m)
+            phi_m = phi0 - dir_sign * t_m
+            mx = x_shift + dir_sign * (r * t_m) + d_pt * math.cos(phi_m)
+            my = d_pt * math.sin(phi_m)
             ix = x_shift + dir_sign * (r * t_m)
             iy = -r
             _emit_tangent_and_normal(
@@ -279,32 +418,48 @@ def solve_engineering_curve(
                 pt_contact=(ix, iy),
             )
 
+        pos_label_map = {
+            "contact": "Bottom (Point of Contact)",
+            "bottom": "Bottom (Point of Contact)",
+            "top": "Top (Opposite Contact)",
+            "left": "Left Horizontal Diameter End",
+            "right": "Right Horizontal Diameter End",
+        }
+        pos_desc = pos_label_map.get(init_pos, init_pos)
+
         calculations = [
             CalculationResult(label="Generating Circle Radius (r)", value=f"{r:.2f}", unit="mm"),
             CalculationResult(label="Tracing Point Offset (d = CP)", value=f"{d_pt:.2f}", unit="mm"),
+            CalculationResult(label="Initial Tracing Position", value=pos_desc, unit=""),
             CalculationResult(label="Circle Divisions", value=f"{n_div}", unit="parts"),
-            CalculationResult(label="Base Tangent Length", value=f"{circ:.2f}", unit="mm", formula=f"{turns_val:g} × 2πr"),
+            CalculationResult(label="Base Tangent Length", value=f"{circ:.2f}", unit="mm", formula=f"{turns_val:g} × πD"),
             CalculationResult(label="Peak Height Above Base Line", value=f"{r + d_pt:.2f}", unit="mm", formula="r + d"),
-            CalculationResult(label="Parametric Law", value="x = r t - d sin t", unit="", formula="y = r - d cos t (above base)"),
+            CalculationResult(label="Parametric Law", value=f"φ(t) = {math.degrees(phi0):g}° ∓ t", unit="", formula="x = r·t + d·cos φ, y_c = d·sin φ"),
         ]
-        title = f"{sub_label.split(' (')[0]} (r={r:g} mm, d={d_pt:g} mm)"
+        title = f"{sub_label.split(' (')[0]} (r={r:g} mm, d={d_pt:g} mm, Start: {init_pos.title()})"
         steps = [
             ConstructionStep(
                 step=1,
-                title="Draw Rolling Circle, Point Circle & Base Line",
-                description=f"Draw rolling circle of radius {r:g} mm (D = {2 * r:g} mm), tracing radius d = {d_pt:g} mm, horizontal base tangent of length {circ:.2f} mm, and center line C0.",
-                formula=f"L = {turns_val:g} × 2πr = {circ:.2f} mm",
-                why_required="Sets exact rolling path without slipping.",
+                title="Draw Generating Circle, Base Line & Acute Division",
+                description=(
+                    f"Draw rolling circle of diameter {2 * r:g} mm (r = {r:g} mm) with initial tracing point P0 at {pos_desc}. "
+                    f"Draw horizontal base tangent L = πD = {circ:.2f} mm, centerline through C0, and divide both circle and base line into {n_div} equal parts using acute-angle division."
+                ),
+                formula=f"L = {turns_val:g} × πD = {circ:.2f} mm",
+                why_required="Establishes exact rolling circumference without slipping and geometrically divides the straight base into equal arcs.",
                 length_mm=f"{circ:.2f} mm (r = {r:g} mm)",
                 from_point="P0",
                 to_point=f"P{n_div}",
             ),
             ConstructionStep(
                 step=2,
-                title=f"Divide Circle & Center Path into {n_div} Equal Parts",
-                description=f"Divide the rolling circle and center path into {n_div} equal parts (C1..C{n_div}) spaced every {360.0 / n_div:g}° and project horizontal lines from points 1..{n_div}.",
-                formula=f"Δx = {circ / n_div:.2f} mm/div; Δθ = {360.0 / n_div:g}°",
-                why_required=f"Each horizontal projector meets compass arcs centered at C_k radius d at exact locus points P1..P{n_div}.",
+                title=f"Erect Verticals to C1..C{n_div}, Draw Horizontal Loci & Compass Arcs",
+                description=(
+                    f"Erect perpendiculars from base divisions 1..{n_div} up to centerline C1..C{n_div}. "
+                    f"Draw parallel horizontal locus lines across all circle division heights, then strike arcs of compass radius r = {d_pt:g} mm centered at C1..C{n_div} to cut matching horizontal lines at P1..P{n_div}."
+                ),
+                formula=f"Δx = {circ / n_div:.2f} mm/div; Δθ = {360.0 / n_div:g}°; Compass = {d_pt:g} mm",
+                why_required=f"Intersects instantaneous rolling-circle center loci with fixed horizontal point paths for {pos_desc}.",
                 length_mm=f"Arc r = {d_pt:g} mm, step = {circ / n_div:.2f} mm",
                 angle_deg=f"{360.0 / n_div:g}°",
                 from_point="C0",
@@ -312,10 +467,10 @@ def solve_engineering_curve(
             ),
             ConstructionStep(
                 step=3,
-                title=f"Plot & Join {sub_label.split(' (')[0]} Curve",
-                description=f"Draw a smooth continuous HB curve through P0..P{n_div} using a French curve.",
-                why_required="Connects the exact trochoidal locus points.",
-                length_mm=f"Span {circ:.2f} mm, Peak {r + d_pt:.2f} mm",
+                title=f"Join P0..P{n_div} to Complete {sub_label.split(' (')[0]}",
+                description=f"Draw a smooth continuous HB curve passing cleanly through P0..P{n_div} using a French curve.",
+                why_required="Connects all validated locus intersection points.",
+                length_mm=f"Span {circ:.2f} mm, Max height {r + d_pt:.2f} mm",
                 from_point="P0",
                 to_point=f"P{n_div}",
             ),
@@ -333,10 +488,10 @@ def solve_engineering_curve(
                     to_point="M",
                 )
             )
-        given_text = f"Curve: {sub_label}; Rolling radius r = {r:g} mm; Tracing point offset d = {d_pt:g} mm; Revolutions = {turns_val:g}; Divisions = {n_div}; Direction = {rolling_direction}."
-        concept_text = "As a circle of radius r rolls without slipping along a straight datum line, a rigid point at radial distance d traces x = r t - d sin t, y_base = r - d cos t."
-        intermediate_info = f"{n_div} equal divisions around circumference and center locus C0..C{n_div}" + (" with instantaneous contact N." if show_tangent_normal else ".")
-        common_mistake = "Setting d = r on a prolate/curtate problem or cutting off the prolate loop below the datum line."
+        given_text = f"Curve: {sub_label}; Rolling radius r = {r:g} mm; Tracing point offset d = {d_pt:g} mm; Initial position = {pos_desc}; Revolutions = {turns_val:g}; Divisions = {n_div}; Direction = {rolling_direction}."
+        concept_text = f"As a circle of radius r rolls without slipping along a straight datum line with P initially at {pos_desc}, P traces x = r·t + d·cos(φ0 − t), y_center = d·sin(φ0 − t)."
+        intermediate_info = f"Acute-angle {n_div}-division construction on base line, vertical risers to C1..C{n_div}, horizontal loci, compass arcs centered at C_k radius {d_pt:g} mm" + (", plus contact normal N-M." if show_tangent_normal else ".")
+        common_mistake = "Assuming tracing point always starts at bottom contact even when question puts P at top or horizontal diameter end, or skipping acute-angle base division & compass arcs."
 
     # 2. EPICYCLOID / PROLATE EPICYCLOID / CURTATE EPICYCLOID / HYPOCYCLOID / PROLATE & CURTATE HYPOCYCLOID
     elif curve_type in (
@@ -352,7 +507,6 @@ def solve_engineering_curve(
         is_cur = "curtate" in curve_type
         R = max(6.0, float(directing_radius))
         if not is_epi and R <= r:
-            # Ensure physical internal hypocycloid unless user explicitly matched diameters
             R = max(R, r * 2.0)
 
         if is_pro:
@@ -362,23 +516,28 @@ def solve_engineering_curve(
         else:
             d_pt = r
 
+        phase_map = {
+            "contact": 0.0,
+            "bottom": 0.0,
+            "top": math.pi,
+            "left": math.pi / 2.0,
+            "right": -math.pi / 2.0,
+        }
+        phase_rad = phase_map.get(init_pos, 0.0)
+
         theta_rad = 2.0 * math.pi * (r / R) * turns_val
         theta_deg = math.degrees(theta_rad)
         r_center_locus = (R + r) if is_epi else abs(R - r)
 
-        # Symmetrical upward sector centered along +Y (pi/2):
-        # Clockwise roll goes from left (pi/2 + theta/2) -> right (pi/2 - theta/2)
-        # Counterclockwise roll mirrors left-right cleanly.
         rot_angle = math.pi / 2.0 + dir_sign * (theta_rad / 2.0)
 
         def _eval_cyc_polar(phi: float) -> Tuple[float, float, float, float, float, float]:
             if is_epi:
-                x0 = (R + r) * math.cos(phi) - d_pt * math.cos(((R + r) / r) * phi)
-                y0 = (R + r) * math.sin(phi) - d_pt * math.sin(((R + r) / r) * phi)
+                x0 = (R + r) * math.cos(phi) - d_pt * math.cos(((R + r) / r) * phi + phase_rad)
+                y0 = (R + r) * math.sin(phi) - d_pt * math.sin(((R + r) / r) * phi + phase_rad)
             else:
-                x0 = (R - r) * math.cos(phi) + d_pt * math.cos(((R - r) / r) * phi)
-                y0 = (R - r) * math.sin(phi) - d_pt * math.sin(((R - r) / r) * phi)
-            # Apply clockwise progression when dir_sign > 0
+                x0 = (R - r) * math.cos(phi) + d_pt * math.cos(((R - r) / r) * phi - phase_rad)
+                y0 = (R - r) * math.sin(phi) - d_pt * math.sin(((R - r) / r) * phi - phase_rad)
             lx, ly = x0, (-y0 if dir_sign > 0 else y0)
             ang_c = rot_angle - dir_sign * phi
             c_rot, s_rot = math.cos(rot_angle), math.sin(rot_angle)
@@ -399,41 +558,63 @@ def solve_engineering_curve(
         # Step 1: Directing circle arc (O at 0,0), center locus arc, initial rolling circle at C0
         ang_start = rot_angle
         ang_end = rot_angle - dir_sign * theta_rad
-        _, _, cx0, cy0, nc0x, nc0y = _eval_cyc_polar(0.0)
-        _emit_arc_lines(projections_2d, 0.0, 0.0, R, ang_start - dir_sign * 0.12, ang_end + dir_sign * 0.12, step=1, style="solid", color="#475569", segs=36)
-        _emit_arc_lines(projections_2d, 0.0, 0.0, r_center_locus, ang_start - dir_sign * 0.08, ang_end + dir_sign * 0.08, step=1, style="dash_dot", color="#94a3b8", segs=36)
-        _emit_circle_lines(projections_2d, cx0, cy0, r, step=1, style="construction", color="#475569")
+        p0_wx, p0_wy, cx0, cy0, nc0x, nc0y = _eval_cyc_polar(0.0)
+        _emit_arc_lines(projections_2d, 0.0, 0.0, R, ang_start - dir_sign * 0.12, ang_end + dir_sign * 0.12, step=1, style="solid", color="#0F172A", segs=36)
+        _emit_arc_lines(projections_2d, 0.0, 0.0, r_center_locus, ang_start - dir_sign * 0.08, ang_end + dir_sign * 0.08, step=1, style="dash_dot", color="#64748B", segs=36)
+        _emit_circle_lines(projections_2d, cx0, cy0, r, step=1, style="construction", color="#DC2626")
         if abs(d_pt - r) > 1e-3:
-            _emit_circle_lines(projections_2d, cx0, cy0, d_pt, step=1, style="projector", color="#94a3b8")
+            _emit_circle_lines(projections_2d, cx0, cy0, d_pt, step=1, style="projector", color="#2563EB")
+
+        # Add 3D directing arc & rolling wheel polygon for clear 3D view
+        epi_wheel_3d: List[List[float]] = []
+        for wi in range(28):
+            wa1 = 2.0 * math.pi * wi / 28
+            wa2 = 2.0 * math.pi * (wi + 1) / 28
+            wp1 = [round(cx0 + r * math.cos(wa1), 3), 0.0, round(cy0 + r * math.sin(wa1), 3)]
+            wp2 = [round(cx0 + r * math.cos(wa2), 3), 0.0, round(cy0 + r * math.sin(wa2), 3)]
+            epi_wheel_3d.append(wp1)
+            lines.append(GeometryLine(id=f"c3d_epiw_{wi}", start=wp1, end=wp2, color="#DC2626", thickness=1.4, line_type="construction", step=1))
+            da1 = ang_start - dir_sign * theta_rad * (wi / 28)
+            da2 = ang_start - dir_sign * theta_rad * ((wi + 1) / 28)
+            lines.append(GeometryLine(id=f"c3d_dirarc_{wi}", start=[round(R * math.cos(da1), 3), 0.0, round(R * math.sin(da1), 3)], end=[round(R * math.cos(da2), 3), 0.0, round(R * math.sin(da2), 3)], color="#0F172A", thickness=1.8, step=1))
+        polygons.append(GeometryPolygon(id="rolling_wheel_disk", vertices=epi_wheel_3d, color="#38bdf8", opacity=0.22, label="Rolling Circle", step=1))
+        points.extend([
+            GeometryPoint(id="O", label="O", position=[0.0, 0.0, 0.0], color="#EA580C", step=1),
+            GeometryPoint(id="C0", label="C0", position=[round(cx0, 3), 0.0, round(cy0, 3)], color="#EA580C", step=1),
+            GeometryPoint(id="P0", label="P0", position=[round(p0_wx, 3), 0.0, round(p0_wy, 3)], color="#059669", step=1),
+        ])
+
         projections_2d.extend([
-            Projection2DElement(kind="point", view="front", data={"pos": [0.0, 0.0], "label": "O", "color": "#fbbf24"}, step=1),
-            Projection2DElement(kind="point", view="front", data={"pos": [round(cx0, 3), round(cy0, 3)], "label": "C0", "color": "#fbbf24"}, step=1),
-            Projection2DElement(kind="line", view="front", data={"start": [0.0, 0.0], "end": [round(cx0, 3), round(cy0, 3)], "style": "projector", "color": "#64748b"}, step=1),
+            Projection2DElement(kind="point", view="front", data={"pos": [0.0, 0.0], "label": "O", "color": "#EA580C", "suppressLeader": True}, step=1),
+            Projection2DElement(kind="point", view="front", data={"pos": [round(cx0, 3), round(cy0, 3)], "label": "C0", "color": "#EA580C", "suppressLeader": True}, step=1),
+            Projection2DElement(kind="point", view="front", data={"pos": [round(p0_wx, 3), round(p0_wy, 3)], "label": "P0", "color": "#059669", "suppressLeader": True}, step=1),
+            Projection2DElement(kind="line", view="front", data={"start": [0.0, 0.0], "end": [round(cx0, 3), round(cy0, 3)], "style": "projector", "color": "#2563EB"}, step=1),
             Projection2DElement(kind="dimension", view="front", data={"start": [0.0, 0.0], "end": [round(nc0x, 3), round(nc0y, 3)], "label": f"R = {R:g} mm", "offset": 10}, step=1),
         ])
 
-        # Step 2: Equal angular divisions C1..CN, radial rays O->Ck, concentric arcs from point-circle 1..N, locus P1..PN
+        # Step 2: Equal angular divisions C1..CN, radial rays O->Ck, concentric arcs, compass arcs from Ck, locus P1..PN
         n_div_total = n_div if turns_val <= 1.25 else min(36, max(n_div, int(round(n_div * turns_val))))
         for k in range(1, n_div_total + 1):
             phi_k = theta_rad * (k / n_div_total)
             px_k, py_k, cx_k, cy_k, _, _ = _eval_cyc_polar(phi_k)
-            # Radial ray O -> Ck (extended cleanly past Ck)
             ray_len = r_center_locus + d_pt + 4.0
             ang_c = math.atan2(cy_k, cx_k) if math.hypot(cx_k, cy_k) > 1e-3 else (rot_angle - dir_sign * phi_k)
             projections_2d.append(
                 Projection2DElement(
                     kind="line",
                     view="front",
-                    data={"start": [0.0, 0.0], "end": [round(ray_len * math.cos(ang_c), 3), round(ray_len * math.sin(ang_c), 3)], "style": "projector", "color": "#64748b"},
+                    data={"start": [0.0, 0.0], "end": [round(ray_len * math.cos(ang_c), 3), round(ray_len * math.sin(ang_c), 3)], "style": "projector", "color": "#2563EB"},
                     step=2,
                 )
             )
-            projections_2d.append(Projection2DElement(kind="point", view="front", data={"pos": [round(cx_k, 3), round(cy_k, 3)], "label": f"C{k}", "color": "#94a3b8"}, step=2))
-            # Concentric arc through P_k centered at O
+            projections_2d.append(Projection2DElement(kind="point", view="front", data={"pos": [round(cx_k, 3), round(cy_k, 3)], "label": f"C{k}", "color": "#EA580C", "suppressLeader": True}, step=2))
             rad_pk = math.hypot(px_k, py_k)
             ang_pk = math.atan2(py_k, px_k)
-            _emit_arc_lines(projections_2d, 0.0, 0.0, rad_pk, ang_start, ang_pk, step=2, style="projector", color="#94a3b8", segs=8)
-            projections_2d.append(Projection2DElement(kind="point", view="front", data={"pos": [round(px_k, 3), round(py_k, 3)], "label": f"P{k}", "color": "#34d399"}, step=2))
+            _emit_arc_lines(projections_2d, 0.0, 0.0, rad_pk, ang_start, ang_pk, step=2, style="projector", color="#2563EB", segs=10)
+            # Compass intersection arc centered at C_k of radius d_pt crossing P_k
+            ang_from_ck = math.atan2(py_k - cy_k, px_k - cx_k)
+            _emit_arc_lines(projections_2d, cx_k, cy_k, d_pt, ang_from_ck - 0.30, ang_from_ck + 0.30, step=2, style="construction", color="#DC2626", segs=6)
+            projections_2d.append(Projection2DElement(kind="point", view="front", data={"pos": [round(px_k, 3), round(py_k, 3)], "label": f"P{k}", "color": "#059669", "suppressLeader": True}, step=2))
 
         if show_tangent_normal:
             # Step 4: Exact Tangent & Normal at phi_m = 0.62 * theta_rad
@@ -881,6 +1062,7 @@ def solve_engineering_curve(
         bounds_mm=dyn_bounds,
         points=points,
         lines=lines,
+        polygons=polygons,
         projections_2d=projections_2d,
         steps=steps,
         calculations=calculations,

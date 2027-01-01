@@ -51,14 +51,14 @@ def test_cycloid_prolate_curtate_exact_geometry():
     assert p_interp.parameters["radius"] == 20.0
     assert p_interp.parameters["point_offset"] == 32.0
     p_sol = solve_engineering_curve(curve_type="prolate_cycloid", radius=20.0, point_offset=32.0)
-    p_ys = [pt[2] for line in p_sol.lines if line.id not in ("crv_normal", "crv_tangent") for pt in (line.start, line.end)]
+    p_ys = [pt[2] for line in p_sol.lines if line.id.startswith("crv_") and line.id not in ("crv_normal", "crv_tangent") for pt in (line.start, line.end)]
     assert min(p_ys) < -20.0  # Extends cleanly below base line (-r)
 
     c_interp = parse_ed_text_deterministic("Draw a curtate cycloid of rolling circle radius 20 mm and point 12 mm from center.")
     assert c_interp.parameters["curve_type"] == "curtate_cycloid"
     assert c_interp.parameters["point_offset"] == 12.0
     c_sol = solve_engineering_curve(curve_type="curtate_cycloid", radius=20.0, point_offset=12.0)
-    c_ys = [pt[2] for line in c_sol.lines if line.id not in ("crv_normal", "crv_tangent") for pt in (line.start, line.end)]
+    c_ys = [pt[2] for line in c_sol.lines if line.id.startswith("crv_") and line.id not in ("crv_normal", "crv_tangent") for pt in (line.start, line.end)]
     assert math.isclose(min(c_ys), -12.0, abs_tol=1e-2)  # Min ordinate strictly = -d (-12 mm > -20 mm)
 
 
@@ -403,3 +403,86 @@ def test_a_to_j_explanations_and_capabilities_persistent_registry():
         rows = db.query(TopicCapability).all()
         assert len(rows) >= 16
         assert any(r.topic_id == "mod04a_cycloidal_curves" and r.implementation_status == "verified_against_reference" for r in rows)
+
+
+def test_cycloid_types_initial_positions_and_math_validator():
+    import pytest
+    from app.geometry.validator import validate_geometry_solution
+
+    # Type 2 (Tikle's Academy TOP position): Point P starts at Top (+25 mm), dips to Bottom Base (-25 mm) at P6, returns to Top at P12
+    t2 = client.post(
+        "/api/interpret",
+        data={"text": "Draw a cycloid for a rolling circle of 50 mm diameter with tracing point P initially at the top."},
+    )
+    assert t2.status_code == 200
+    d2 = t2.json()
+    assert d2["parameters"]["initial_position"] == "top"
+    assert d2["parameter_provenance"]["initial_position"]["is_assumed"] is False
+    s2 = client.post("/api/solve", json={"topic": "curves", "parameters": d2["parameters"]}).json()
+    assert s2["validated"] is True
+    assert s2["explanation"]["verification_report"]["status"] == "passed"
+    assert len(s2["polygons"]) >= 1  # 3D rolling wheel disk emitted for 3D Interactive Preview
+    pts2 = {el["data"]["label"]: el["data"]["pos"] for el in s2["projections_2d"] if el["kind"] == "point"}
+    assert math.isclose(pts2["P0"][1], 25.0, abs_tol=1e-2)
+    assert math.isclose(pts2["P6"][1], -25.0, abs_tol=1e-2)
+    assert math.isclose(pts2["P12"][1], 25.0, abs_tol=1e-2)
+
+    # Type 3 (Tikle's Academy STUDY OF TYPE 3 LEFT position): P starts leftmost (x0 - r, 0), P3 top (+25), P9 bottom (-25)
+    t3 = client.post(
+        "/api/interpret",
+        data={"text": "A circle of 50 mm diameter rolls along a straight line. Draw the cycloid when point P is initially at the leftmost horizontal diameter end."},
+    )
+    assert t3.status_code == 200
+    d3 = t3.json()
+    assert d3["parameters"]["initial_position"] == "left"
+    s3 = client.post("/api/solve", json={"topic": "curves", "parameters": d3["parameters"]}).json()
+    assert s3["explanation"]["verification_report"]["status"] == "passed"
+    pts3 = {el["data"]["label"]: el["data"]["pos"] for el in s3["projections_2d"] if el["kind"] == "point"}
+    assert math.isclose(pts3["P0"][0] - pts3["C0"][0], -25.0, abs_tol=1e-2)
+    assert math.isclose(pts3["P3"][1], 25.0, abs_tol=1e-2)
+    assert math.isclose(pts3["P9"][1], -25.0, abs_tol=1e-2)
+
+    # Verify acute-angle division construction rays & compass arcs exist on professor cycloid sheet
+    red_constr = [
+        el for el in s2["projections_2d"]
+        if el["kind"] == "line" and el["step"] in (1, 2) and str(el["data"].get("style", "")) == "construction"
+    ]
+    assert len(red_constr) >= 30
+
+    # Type 4 (rightmost) + live chat initial position switch
+    c_top = client.post(
+        "/api/nvidia/chat",
+        json={
+            "message": "Start point P at the top.",
+            "topic": "curves",
+            "parameters": {"curve_type": "cycloid", "radius": 25.0, "initial_position": "contact"},
+            "current_step": 1,
+            "solution_summary": s2,
+        },
+    ).json()
+    assert c_top["suggested_parameters"]["initial_position"] == "top"
+
+    # Epicycloid opposite-contact initial position: ||P0|| == R + 2r = 100 mm
+    t_epi_top = client.post(
+        "/api/interpret",
+        data={"text": "Draw an epicycloid for a rolling circle of 40 mm diameter outside a 120 mm diameter circle with point P diametrically opposite the point of contact."},
+    ).json()
+    assert t_epi_top["parameters"]["initial_position"] == "top"
+    sol_epi_top = solve_engineering_curve(
+        curve_type="epicycloid",
+        radius=20.0,
+        directing_radius=60.0,
+        turns=1.0,
+        initial_position="top",
+    )
+    epi_pts = {el.data["label"]: el.data["pos"] for el in sol_epi_top.projections_2d if el.kind == "point"}
+    assert math.isclose(math.hypot(epi_pts["P0"][0], epi_pts["P0"][1]), 100.0, abs_tol=0.1)
+
+    # Validator rejects tampered coordinates instead of silently reporting valid
+    sol_bad = solve_engineering_curve(curve_type="cycloid", radius=25.0, initial_position="top")
+    for el in sol_bad.projections_2d:
+        if el.kind == "point" and el.data.get("label") == "P6":
+            el.data["pos"][1] = 10.0  # Break ||P6 - C6|| == 25 mm law
+    with pytest.raises(ValueError, match="Mathematical Validation Failed"):
+        validate_geometry_solution(sol_bad, "curves", {"curve_type": "cycloid", "radius": 25.0, "initial_position": "top"})
+
