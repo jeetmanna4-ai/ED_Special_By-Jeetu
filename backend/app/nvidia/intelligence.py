@@ -574,9 +574,13 @@ class NvidiaEngineeringIntelligence:
 
         # 3. Image uploaded without Vision API key
         if file_bytes and mime_type and mime_type.startswith("image/"):
+            if extracted:
+                res = parse_ed_text_deterministic(extracted)
+                res.provider = f"{res.provider} (no_vision_key_configured)"
+                return res
             safe_name = sanitize_filename(filename)
             return InterpretationResult(
-                extracted_text=extracted,
+                extracted_text="",
                 clarification_needed=True,
                 clarification_question=(
                     f"Image '{safe_name}' received, but multimodal vision analysis is not currently configured "
