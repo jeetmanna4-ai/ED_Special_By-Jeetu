@@ -84,12 +84,16 @@ def validate_geometry_solution(
         ctype = str(raw_params.get("curve_type", "cycloid"))
         r = max(2.0, float(raw_params.get("radius") or 25.0) * scale_factor)
         by_lbl: Dict[str, List[float]] = {}
+        seen_curve_pts: List[str] = []
         tan_line = None
         norm_line = None
         for el in sol.projections_2d:
             d = el.data or {}
             if el.kind == "point" and d.get("label"):
-                by_lbl[str(d["label"])] = list(d["pos"])
+                lbl = str(d["label"])
+                if lbl.startswith("P") and lbl[1:].isdigit():
+                    seen_curve_pts.append(lbl)
+                by_lbl[lbl] = list(d["pos"])
             elif el.kind == "line":
                 c_low = str(d.get("color", "")).lower()
                 st = str(d.get("style", ""))
@@ -97,6 +101,9 @@ def validate_geometry_solution(
                     norm_line = d
                 elif st == "solid" and c_low == "#d97706":
                     tan_line = d
+
+        if seen_curve_pts and len(seen_curve_pts) != len(set(seen_curve_pts)):
+            errors.append(f"Duplicate curve point labels detected: {seen_curve_pts}")
 
         if ctype in ("cycloid", "prolate_cycloid", "curtate_cycloid"):
             # Verify P_0 distance from C_0 and rolling center-to-point distance invariance ||P_k - C_k|| == d
@@ -132,6 +139,13 @@ def validate_geometry_solution(
                     _record_err((by_lbl["P0"][1] - by_lbl["C0"][1]) + d0, 0.15, "Contact/Bottom initial position y(P0) mismatch")
                 laws_verified.append(f"Cycloid compass invariance ||Pk - Ck|| = {d0:.2f} mm & initial position ({init_pos}) verified")
 
+            raw_th = raw_params.get("tangent_height_mm")
+            if raw_th is not None and "M" in by_lbl:
+                exp_h = float(raw_th) * scale_factor
+                got_h = by_lbl["M"][1] - (-r)
+                _record_err(got_h - exp_h, 0.2, f"Cycloid tangent height above base mismatch at M")
+                laws_verified.append(f"Tangent/Normal height h = {got_h:.2f} mm above base verified")
+
         elif "epicycloid" in ctype or "hypocycloid" in ctype:
             big_r = max(6.0, float(raw_params.get("directing_radius") or 75.0) * scale_factor)
             is_epi = "epicycloid" in ctype
@@ -149,6 +163,16 @@ def validate_geometry_solution(
                             dk = math.hypot(by_lbl[pk_key][0] - by_lbl[ck_key][0], by_lbl[pk_key][1] - by_lbl[ck_key][1])
                             _record_err(dk - d0, 0.25, f"Rolling radius invariance ||{pk_key} - {ck_key}|| failed")
                 laws_verified.append(f"{'Epicycloid' if is_epi else 'Hypocycloid'} rolling center arc & compass invariance verified")
+
+        elif ctype == "involute_circle":
+            n_div = int(raw_params.get("divisions") or 12)
+            turns_v = float(raw_params.get("turns") or 1.0)
+            p_last = f"P{n_div}"
+            if "O" in by_lbl and p_last in by_lbl:
+                got_dist = math.hypot(by_lbl[p_last][0] - by_lbl["O"][0], by_lbl[p_last][1] - by_lbl["O"][1])
+                exp_dist = math.hypot(r, 2.0 * math.pi * r * turns_v)
+                _record_err(got_dist - exp_dist, 0.35, f"Involute string unwrapping ||{p_last} - O|| mismatch")
+                laws_verified.append(f"Involute string unwinding ||{p_last} - O|| = {got_dist:.2f} mm verified")
 
         if tan_line and norm_line:
             ts, te = tan_line["start"], tan_line["end"]

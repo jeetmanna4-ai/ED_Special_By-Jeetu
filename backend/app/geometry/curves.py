@@ -137,7 +137,8 @@ def _emit_tangent_and_normal(
     mx, my = pt_m
 
     if pt_contact is not None:
-        n_start = [round(pt_contact[0] - unx * 6.0, 3), round(pt_contact[1] - uny * 6.0, 3)]
+        ext_pad = max(4.5, min(norm_len * 0.25, 35.0))
+        n_start = [round(pt_contact[0] - unx * ext_pad, 3), round(pt_contact[1] - uny * ext_pad, 3)]
         n_end = [round(mx + unx * norm_len * 0.75, 3), round(my + uny * norm_len * 0.75, 3)]
         projections_2d.append(
             Projection2DElement(
@@ -196,6 +197,7 @@ def solve_engineering_curve(
     divisions: int = 12,
     show_tangent_normal: bool = True,
     initial_position: Literal["contact", "bottom", "top", "left", "right"] = "contact",
+    tangent_height_mm: Optional[float] = None,
 ) -> GeometrySolution:
     instruments = ["Drawing Board & T-Square", "Compass", "Dividers", "French Curve", "Scale (mm)", "2H & HB Pencils"]
     points: List[GeometryPoint] = []
@@ -288,6 +290,7 @@ def solve_engineering_curve(
             Projection2DElement(kind="point", view="front", data={"pos": [p0x, p0y], "label": "P0", "color": "#059669", "suppressLeader": True}, step=1),
         ])
 
+        u_scale = max(0.72, r / 25.0)
         # Radial sector spokes & numbered division marks around starting rolling circle
         for k in range(n_div):
             ang_k = phi0 - dir_sign * (2.0 * math.pi * k / n_div)
@@ -302,8 +305,8 @@ def solve_engineering_curve(
                 )
             )
             if k > 0:
-                lx = round(x_shift + (r + 3.8) * math.cos(ang_k), 3)
-                ly = round((r + 3.8) * math.sin(ang_k), 3)
+                lx = round(x_shift + (r + 4.0 * u_scale) * math.cos(ang_k), 3)
+                ly = round((r + 4.0 * u_scale) * math.sin(ang_k), 3)
                 projections_2d.append(
                     Projection2DElement(
                         kind="text",
@@ -313,7 +316,7 @@ def solve_engineering_curve(
                     )
                 )
 
-        # Professor Acute-Angle Division Ray downward from base start (x_shift, -r) -> base divisions 1..N
+        # Professor Acute-Angle Division Ray downward from base start (x_shift, -r) -> base divisions 1'..N'
         ray_angle = math.radians(-22.0) if dir_sign > 0 else math.radians(-158.0)
         ray_len = circ * 0.58
         ray_end_x = x_shift + ray_len * math.cos(ray_angle)
@@ -343,13 +346,13 @@ def solve_engineering_curve(
                 Projection2DElement(
                     kind="text",
                     view="front",
-                    data={"pos": [round(bx_k - dir_sign * 1.1, 2), round(-r - 3.0, 2)], "text": str(k), "color": "#334155", "fontSize": 5.3, "textAnchor": "middle", "fixedPosition": True},
+                    data={"pos": [round(bx_k - dir_sign * 1.1 * u_scale, 2), round(-r - 3.6 * u_scale, 2)], "text": f"{k}'", "color": "#334155", "fontSize": 5.3, "textAnchor": "middle", "fixedPosition": True},
                     step=1,
                 )
             )
 
         # Positive offset pushes downward in SVG below the acute-angle division ray (never inside center/arch)
-        dim_drop = abs(ray_end_y - (-r)) + 9.0
+        dim_drop = abs(ray_end_y - (-r)) + 9.0 * u_scale
         projections_2d.extend([
             Projection2DElement(
                 kind="dimension",
@@ -360,7 +363,7 @@ def solve_engineering_curve(
             Projection2DElement(
                 kind="dimension",
                 view="front",
-                data={"start": [round(x_shift, 3), -r], "end": [round(x_shift, 3), r], "label": f"Ø{2 * r:g} mm", "offset": -(r + 10.0)},
+                data={"start": [round(x_shift, 3), -r], "end": [round(x_shift, 3), r], "label": f"Ø{2 * r:g} mm", "offset": -(r + 10.5 * u_scale)},
                 step=1,
             ),
         ])
@@ -417,28 +420,69 @@ def solve_engineering_curve(
             projections_2d.append(Projection2DElement(kind="point", view="front", data={"pos": [cx_k, 0.0], "label": f"C{k}", "color": "#EA580C", "suppressLeader": True}, step=2))
             projections_2d.append(Projection2DElement(kind="point", view="front", data={"pos": [px_k, py_k], "label": f"P{k}", "color": "#059669", "suppressLeader": True}, step=2))
 
+        curve_banner = (
+            "PROLATE CYCLOID"
+            if curve_type == "prolate_cycloid"
+            else ("CURTATE CYCLOID" if curve_type == "curtate_cycloid" else "CYCLOID")
+        )
         projections_2d.append(
             Projection2DElement(
                 kind="text",
                 view="front",
-                data={"pos": [round((base_x0 + base_x1) / 2.0, 2), round(vert_top + 11.5, 2)], "text": "CYCLOID", "color": "#0F172A", "fontSize": 8.0, "textAnchor": "middle", "fixedPosition": True},
+                data={"pos": [round((base_x0 + base_x1) / 2.0, 2), round(vert_top + 11.5 * u_scale, 2)], "text": curve_banner, "color": "#0F172A", "fontSize": 8.0, "textAnchor": "middle", "fixedPosition": True},
                 step=3,
             )
         )
 
+        height_resolved_mm: Optional[float] = None
         if show_tangent_normal:
-            # Step 4: Exact Instantaneous Contact Normal & Perpendicular Tangent at t_m = 0.62 * 2*pi*turns
-            t_m = 2.0 * math.pi * turns_val * 0.62
+            # Step 4: Exact Instantaneous Contact Normal & Perpendicular Tangent (at requested height h or t_m = 0.62 * 2*pi*turns)
+            t_max = 2.0 * math.pi * turns_val
+            t_m = t_max * 0.62
+            if tangent_height_mm is not None:
+                h_req = float(tangent_height_mm)
+                if h_req < r - d_pt - 1e-4 or h_req > r + d_pt + 1e-4:
+                    raise ValueError(
+                        f"Requested tangent height {h_req:g} mm is outside the cycloid height range [{max(0.0, r - d_pt):g}, {r + d_pt:g}] mm."
+                    )
+                sin_val = max(-1.0, min(1.0, (h_req - r) / d_pt))
+                alphas = [math.asin(sin_val), math.pi - math.asin(sin_val)]
+                t_cands: List[float] = []
+                for alpha in alphas:
+                    t_base = dir_sign * (phi0 - alpha)
+                    for k_cyc in range(-2, int(turns_val) + 4):
+                        t_cand = t_base + 2.0 * math.pi * k_cyc
+                        if 0.08 <= t_cand <= t_max - 0.08:
+                            t_cands.append(t_cand)
+                if t_cands:
+                    t_m = min(t_cands, key=lambda tc: abs(tc - t_max * 0.62))
+                    height_resolved_mm = h_req
+
             phi_m = phi0 - dir_sign * t_m
-            mx = x_shift + dir_sign * (r * t_m) + d_pt * math.cos(phi_m)
+            cx_m = x_shift + dir_sign * (r * t_m)
+            mx = cx_m + d_pt * math.cos(phi_m)
             my = d_pt * math.sin(phi_m)
-            ix = x_shift + dir_sign * (r * t_m)
+            ix = cx_m
             iy = -r
+            # Drop construction vertical from rolling center Cm to contact N on base line
+            projections_2d.extend([
+                Projection2DElement(kind="line", view="front", data={"start": [round(ix, 3), 0.0], "end": [round(ix, 3), round(iy, 3)], "style": "projector", "color": "#2563EB"}, step=4),
+                Projection2DElement(kind="point", view="front", data={"pos": [round(ix, 3), 0.0], "label": "Cm", "color": "#EA580C", "suppressLeader": True}, step=4),
+            ])
+            if height_resolved_mm is not None:
+                hx_dim = round(mx + dir_sign * 8.5 * u_scale, 3)
+                projections_2d.extend([
+                    Projection2DElement(kind="line", view="front", data={"start": [round(mx, 3), round(my, 3)], "end": [hx_dim, round(my, 3)], "style": "projector", "color": "#2563EB"}, step=4),
+                    Projection2DElement(kind="line", view="front", data={"start": [round(mx, 3), round(iy, 3)], "end": [round(mx, 3), round(my, 3)], "style": "projector", "color": "#EA580C"}, step=4),
+                    Projection2DElement(kind="dimension", view="front", data={"start": [round(mx, 3), round(iy, 3)], "end": [round(mx, 3), round(my, 3)], "label": f"h = {height_resolved_mm:g} mm", "offset": 9.0 * u_scale}, step=4),
+                ])
             _emit_tangent_and_normal(
                 projections_2d, points, lines,
                 pt_m=(mx, my),
                 normal_vec=(mx - ix, my - iy),
                 step=4,
+                norm_len=max(18.0, r * 1.05),
+                tan_len=max(20.0, r * 1.2),
                 pt_contact=(ix, iy),
             )
 
@@ -500,18 +544,39 @@ def solve_engineering_curve(
             ),
         ]
         if show_tangent_normal:
-            steps.append(
-                ConstructionStep(
-                    step=4,
-                    title="Construct Normal & Tangent at Curve Point M",
-                    description="Drop instantaneous contact center N on the base line vertically below rolling center at M; join N-M for Normal and draw perpendicular T-T' for Tangent.",
-                    formula="Instantaneous center N lies on base line below C_M",
-                    why_required="Proves exact instantaneous rotation geometry.",
-                    angle_deg="90° (N-M ⟂ T-T')",
-                    from_point="N",
-                    to_point="M",
+            if height_resolved_mm is not None:
+                calculations.append(
+                    CalculationResult(label="Tangent Point Height Above Base", value=f"{height_resolved_mm:.2f}", unit="mm", formula="y_M - (-r) = h")
                 )
-            )
+                steps.append(
+                    ConstructionStep(
+                        step=4,
+                        title=f"Construct Normal & Tangent at Height {height_resolved_mm:g} mm Above Base",
+                        description=(
+                            f"Draw horizontal level line at height h = {height_resolved_mm:g} mm above the base line to locate point M on the cycloid. "
+                            f"With compass radius {d_pt:g} mm centered at M, cut center locus at Cm; drop perpendicular from Cm to base at contact point N -> join N-M for Normal and draw perpendicular T-T' for Tangent."
+                        ),
+                        formula=f"y_M = {height_resolved_mm:g} mm above base; Cm-N ⟂ base; T-T' ⟂ N-M",
+                        why_required="Applies exact instantaneous contact center N directly beneath rolling center Cm at specified curve height h.",
+                        angle_deg="90° (N-M ⟂ T-T')",
+                        length_mm=f"h = {height_resolved_mm:g} mm",
+                        from_point="N",
+                        to_point="M",
+                    )
+                )
+            else:
+                steps.append(
+                    ConstructionStep(
+                        step=4,
+                        title="Construct Normal & Tangent at Curve Point M",
+                        description="Drop instantaneous contact center N on the base line vertically below rolling center Cm at M; join N-M for Normal and draw perpendicular T-T' for Tangent.",
+                        formula="Instantaneous center N lies on base line below Cm",
+                        why_required="Proves exact instantaneous rotation geometry.",
+                        angle_deg="90° (N-M ⟂ T-T')",
+                        from_point="N",
+                        to_point="M",
+                    )
+                )
         given_text = f"Curve: {sub_label}; Rolling radius r = {r:g} mm; Tracing point offset d = {d_pt:g} mm; Initial position = {pos_desc}; Revolutions = {turns_val:g}; Divisions = {n_div}; Direction = {rolling_direction}."
         concept_text = f"As a circle of radius r rolls without slipping along a straight datum line with P initially at {pos_desc}, P traces x = r·t + d·cos(φ0 − t), y_center = d·sin(φ0 − t)."
         intermediate_info = f"Acute-angle {n_div}-division construction on base line, vertical risers to C1..C{n_div}, horizontal loci, compass arcs centered at C_k radius {d_pt:g} mm" + (", plus contact normal N-M." if show_tangent_normal else ".")
@@ -649,6 +714,8 @@ def solve_engineering_curve(
                 pt_m=(mx, my),
                 normal_vec=(mx - ncx, my - ncy),
                 step=4,
+                norm_len=max(18.0, r * 1.0),
+                tan_len=max(20.0, r * 1.15),
                 pt_contact=(ncx, ncy),
             )
 

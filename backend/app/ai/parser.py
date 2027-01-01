@@ -1563,11 +1563,17 @@ def _parse_ed_text_impl(text: str) -> tuple[Any, ...]:
     # 0C. Detect Engineering Curves (Cycloidal, Trochoids, Involutes, Spirals, Helices, Catenary, Evolute, Lissajous)
     _rolling_flat_cue = bool(
         re.search(
-            r"\brolls?\s+(?:in|along|on|over|across)\s+(?:a\s+)?(?:straight\s+line|horizontal\s+line|flat\s+line|straight\s+path|table|surface|floor|road|ground|plane)\b",
+            r"\b(?:is\s+|are\s+)?(?:roll|rolls|rolling)\s+(?:in|along|on|over|across)\s+(?:a\s+|an\s+|the\s+)?(?:[a-z]+\s+){0,2}(?:line|path|table|surface|floor|road|ground|plane)\b",
             low,
         )
     )
-    _curve_keywords_present = _rolling_flat_cue or any(
+    _rolling_curve_cue = bool(
+        re.search(
+            r"\b(?:roll|rolls|rolling)\s+(?:externally|internally|outside|inside)\b",
+            low,
+        )
+    )
+    _curve_keywords_present = _rolling_flat_cue or _rolling_curve_cue or any(
         kw in low
         for kw in (
             "epicycloid",
@@ -1593,8 +1599,17 @@ def _parse_ed_text_impl(text: str) -> tuple[Any, ...]:
     )
     if _curve_keywords_present:
         # 1. Exact curve & rolling condition classification (NEVER confuse cycloid/epicycloid/hypocycloid or prolate/curtate)
-        is_prolate = "prolate" in low or "outside the circle" in low or "outside the circumference" in low or "beyond the circumference" in low
-        is_curtate = "curtate" in low or "inside the circle" in low or "inside the circumference" in low or "within the circumference" in low or "inferior" in low
+        is_prolate = (
+            "prolate" in low
+            or bool(re.search(r"(?<!\brolls\s)(?<!\brolling\s)(?<!\broll\s)\boutside\s+(?:the\s+)?(?:(?:wheel|coin|disc|disk|roller|rolling|generating)\s+)?(?:circle|circumference|rim)\b", low))
+            or "beyond the circumference" in low
+        )
+        is_curtate = (
+            "curtate" in low
+            or bool(re.search(r"(?<!\brolls\s)(?<!\brolling\s)(?<!\broll\s)\binside\s+(?:the\s+)?(?:(?:wheel|coin|disc|disk|roller|rolling|generating)\s+)?(?:circle|circumference|rim)\b", low))
+            or "within the circumference" in low
+            or "inferior" in low
+        )
 
         c_type: Optional[str] = None
         rolling_cond: Optional[str] = None
@@ -1619,7 +1634,7 @@ def _parse_ed_text_impl(text: str) -> tuple[Any, ...]:
             c_type = "involute_polygon"
         elif "involute" in low:
             c_type = "involute_circle"
-        elif "epicycloid" in low or "epitrochoid" in low or (any(k in low for k in ("rolls outside", "rolls externally", "on the outside of", "externally on")) and "hypo" not in low):
+        elif "epicycloid" in low or "epitrochoid" in low or (any(k in low for k in ("rolls outside", "rolls externally", "rolling outside", "rolling externally", "on the outside of", "externally on")) and "hypo" not in low):
             rolling_cond = "external"
             if is_prolate:
                 c_type = "prolate_epicycloid"
@@ -1627,7 +1642,7 @@ def _parse_ed_text_impl(text: str) -> tuple[Any, ...]:
                 c_type = "curtate_epicycloid"
             else:
                 c_type = "epicycloid"
-        elif "hypocycloid" in low or "hypotrochoid" in low or (any(k in low for k in ("rolls inside", "rolls internally", "inside another circle", "inside a directing circle", "internally on")) and "epi" not in low):
+        elif "hypocycloid" in low or "hypotrochoid" in low or (any(k in low for k in ("rolls inside", "rolls internally", "rolling inside", "rolling internally", "inside another circle", "inside a directing circle", "internally on")) and "epi" not in low):
             rolling_cond = "internal"
             if is_prolate:
                 c_type = "prolate_hypocycloid"
@@ -1648,64 +1663,70 @@ def _parse_ed_text_impl(text: str) -> tuple[Any, ...]:
             is_epi_or_hypo = "epicycloid" in c_type or "hypocycloid" in c_type
             # Extract rolling/generating circle size BEFORE directing/fixed circle (never confuse 'base circle' in epi/hypo!)
             gen_r_pats = [
-                r"(?:generating|rolling|moving|small(?:er)?)\s*(?:circle|coin|disc|disk|wheel|roller)?\s*(?:of\s*)?(?:radius|r)\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?",
-                r"(\d+(?:\.\d+)?)\s*(mm|cm)\s*(?:radius\s*(?:of\s*)?)?(?:generating|rolling|moving)\s*(?:circle|coin|disc|disk|wheel|roller)",
-                r"(?:generating|rolling|moving)\s*(?:circle|coin|disc|disk|wheel|roller)\s*(?:of\s*)?(\d+(?:\.\d+)?)\s*(mm|cm)?\s*radius",
+                r"(?:generating|rolling|moving|small(?:er)?)\s*(?:circle|coin|disc|disk|wheel|roller)?\s*(?:of\s*)?\b(?:radius|r)\b\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm|dm|m)?\b",
+                r"(\d+(?:\.\d+)?)\s*(mm|cm|dm|m)\b\s*(?:radius\s*(?:of\s*)?)?(?:generating|rolling|moving)\s*(?:circle|coin|disc|disk|wheel|roller)",
+                r"(?:generating|rolling|moving)\s*(?:circle|coin|disc|disk|wheel|roller)\s*(?:of\s*)?(\d+(?:\.\d+)?)\s*(mm|cm|dm|m)?\b\s*radius\b",
             ]
             if not is_epi_or_hypo:
-                gen_r_pats.append(r"(?:base)?\s*(?:circle|coin|disc|disk|wheel|roller)?\s*(?:radius|r)\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?")
-                gen_r_pats.append(r"(\d+(?:\.\d+)?)\s*(mm|cm)\s*(?:base\s*)?(?:circle|coin|disc|disk|wheel|roller)?\s*radius")
+                gen_r_pats.append(r"(?:base\s+)?(?:(?:circle|coin|disc|disk|wheel|roller)\s+)?\b(?:radius|r)\b\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm|dm|m)?\b")
+                gen_r_pats.append(r"(\d+(?:\.\d+)?)\s*(mm|cm|dm|m)\b\s*(?:base\s*)?(?:circle|coin|disc|disk|wheel|roller)?\s*radius\b")
 
             rad = _extract_dimension_mm(low, gen_r_pats)
             if rad is None:
                 gen_d_pats = [
-                    r"(?:generating|rolling|moving|small(?:er)?)\s*(?:circle|coin|disc|disk|wheel|roller)?\s*(?:of\s*)?(?:diameter|dia\.?|d)\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?",
-                    r"(?:generating|rolling|moving|small(?:er)?)\s*(?:circle|coin|disc|disk|wheel|roller)?\s*(?:of\s*)?(\d+(?:\.\d+)?)\s*(mm|cm)?\s*(?:diameter|dia\.?)",
-                    r"(\d+(?:\.\d+)?)\s*(mm|cm)\s*(?:diameter|dia\.?)\s*(?:generating|rolling|moving)\s*(?:circle|coin|disc|disk|wheel|roller)",
-                    r"(?<!directing\s)(?<!another\s)(?<!second\s)(?<!larger\s)(?<!fixed\s)(?<!base\s)\b(?:circle|coin|disc|disk|wheel|roller)\s*(?:of\s*)?(?:diameter|dia\.?|d)\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?",
-                    r"(?<!directing\s)(?<!another\s)(?<!second\s)(?<!larger\s)(?<!fixed\s)(?<!base\s)\b(?:circle|coin|disc|disk|wheel|roller)\s*(?:of\s*)?(\d+(?:\.\d+)?)\s*(mm|cm)?\s*(?:diameter|dia\.?)",
+                    r"(?:generating|rolling|moving|small(?:er)?)\s*(?:circle|coin|disc|disk|wheel|roller)?\s*(?:of\s*)?\b(?:diameter\b|dia\.?|d\b)\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm|dm|m)?\b",
+                    r"(?:generating|rolling|moving|small(?:er)?)\s*(?:circle|coin|disc|disk|wheel|roller)?\s*(?:of\s*)?(\d+(?:\.\d+)?)\s*(mm|cm|dm|m)?\b\s*(?:diameter|dia\.?)",
+                    r"(\d+(?:\.\d+)?)\s*(mm|cm|dm|m)\b\s*(?:diameter|dia\.?)\s*(?:generating|rolling|moving)\s*(?:circle|coin|disc|disk|wheel|roller)",
+                    r"(?<!directing\s)(?<!another\s)(?<!second\s)(?<!larger\s)(?<!fixed\s)(?<!base\s)\b(?:circle|coin|disc|disk|wheel|roller)\s*(?:of\s*)?\b(?:diameter\b|dia\.?|d\b)\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm|dm|m)?\b",
+                    r"(?<!directing\s)(?<!another\s)(?<!second\s)(?<!larger\s)(?<!fixed\s)(?<!base\s)\b(?:circle|coin|disc|disk|wheel|roller)\s*(?:of\s*)?(\d+(?:\.\d+)?)\s*(mm|cm|dm|m)?\b\s*(?:diameter|dia\.?)",
                 ]
                 if not is_epi_or_hypo:
-                    gen_d_pats.append(r"(?:base|polygon)?\s*(?:circle\s*)?(?:diameter|side)\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?")
-                    gen_d_pats.append(r"(\d+(?:\.\d+)?)\s*(mm|cm)\s*(?:base|polygon)?\s*(?:circle\s*)?(?:diameter|side)")
+                    gen_d_pats.append(r"(?:base|polygon)?\s*(?:circle\s*)?\b(?:diameter\b|dia\.?|side\b)\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm|dm|m)?\b")
+                    gen_d_pats.append(r"(\d+(?:\.\d+)?)\s*(mm|cm|dm|m)\b\s*(?:base|polygon)?\s*(?:circle\s*)?(?:diameter|side)")
                 dia = _extract_dimension_mm(low, gen_d_pats)
                 if dia is not None:
                     rad = dia if c_type == "involute_polygon" else dia / 2.0
 
             dir_r = _extract_dimension_mm(low, [
-                r"(?:directing|fixed|stationary|base|large(?:r)?|another|second)\s*(?:circle\s*)?(?:of\s*)?(?:radius|r)\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?",
-                r"(?:directing|fixed|stationary|base|large(?:r)?|another|second)\s*(?:circle\s*)?(?:of\s*)?(\d+(?:\.\d+)?)\s*(mm|cm)?\s*radius\b",
-                r"(\d+(?:\.\d+)?)\s*(mm|cm)\s*(?:directing|fixed|stationary|base|large(?:r)?|another|second)\s*(?:circle\s*)?radius",
-                r"(?:externally|internally|outside|inside)\s+(?:on|upon|over|around|of)?\s*(?:another|a|the)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?\s*radius\s*circle",
+                r"(?:directing|fixed|stationary|base|large(?:r)?|another|second)\s*(?:circle\s*)?(?:of\s*)?\b(?:radius|r)\b\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm|dm|m)?\b",
+                r"(?:directing|fixed|stationary|base|large(?:r)?|another|second)\s*(?:circle\s*)?(?:of\s*)?(\d+(?:\.\d+)?)\s*(mm|cm|dm|m)?\b\s*radius\b",
+                r"(\d+(?:\.\d+)?)\s*(mm|cm|dm|m)\b\s*(?:directing|fixed|stationary|base|large(?:r)?|another|second)\s*(?:circle\s*)?radius",
+                r"(?:externally|internally|outside|inside)\s+(?:on|upon|over|around|of)?\s*(?:another|a|the)?\s*(\d+(?:\.\d+)?)\s*(mm|cm|dm|m)?\b\s*radius\s*circle",
             ])
             if dir_r is None:
                 dir_d = _extract_dimension_mm(low, [
-                    r"(?:directing|fixed|stationary|base|large(?:r)?|another|second)\s*(?:circle\s*)?(?:of\s*)?(?:diameter|dia\.?|d)\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?",
-                    r"(?:directing|fixed|stationary|base|large(?:r)?|another|second)\s*(?:circle\s*)?(?:of\s*)?(\d+(?:\.\d+)?)\s*(mm|cm)?\s*(?:diameter|dia\.?)",
-                    r"(?:externally|internally|outside|inside)\s+(?:on|upon|over|around|of)?\s*(?:another|a|the)?\s*(?:circle\s*(?:of\s*)?(?:diameter|dia\.?|d)\s*(?:of|is|=|:)?\s*)?(\d+(?:\.\d+)?)\s*(mm|cm)?\s*(?:diameter|dia\.?)",
-                    r"(\d+(?:\.\d+)?)\s*(mm|cm)\s*(?:diameter|dia\.?)\s*(?:directing|fixed|stationary|base)\s*circle",
+                    r"(?:directing|fixed|stationary|base|large(?:r)?|another|second)\s*(?:circle\s*)?(?:of\s*)?\b(?:diameter\b|dia\.?|d\b)\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm|dm|m)?\b",
+                    r"(?:directing|fixed|stationary|base|large(?:r)?|another|second)\s*(?:circle\s*)?(?:of\s*)?(\d+(?:\.\d+)?)\s*(mm|cm|dm|m)?\b\s*(?:diameter|dia\.?)",
+                    r"(?:externally|internally|outside|inside)\s+(?:on|upon|over|around|of)?\s*(?:another|a|the)?\s*(?:circle\s*(?:of\s*)?\b(?:diameter\b|dia\.?|d\b)\s*(?:of|is|=|:)?\s*)?(\d+(?:\.\d+)?)\s*(mm|cm|dm|m)?\b\s*(?:diameter|dia\.?)",
+                    r"(\d+(?:\.\d+)?)\s*(mm|cm|dm|m)\b\s*(?:diameter|dia\.?)\s*(?:directing|fixed|stationary|base)\s*circle",
                 ])
                 if dir_d is not None:
                     dir_r = dir_d / 2.0
 
             # General fallback when user mentions plain "circle of radius X" or "base circle" after generating circle
             if rad is None:
-                plain_r = _extract_dimension_mm(low, [r"circle\s*(?:of\s*)?(?:radius|r)\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?", r"(?<!directing\s)(?<!fixed\s)\bradius\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?"])
+                plain_r = _extract_dimension_mm(low, [r"circle\s*(?:of\s*)?\b(?:radius|r)\b\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm|dm|m)?\b", r"(?<!directing\s)(?<!fixed\s)\bradius\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm|dm|m)?\b"])
                 if plain_r is not None:
                     rad = plain_r
                 else:
-                    plain_d = _extract_dimension_mm(low, [r"(?:diameter|dia\.?|side)\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?", r"(\d+(?:\.\d+)?)\s*(mm|cm)\s*(?:diameter|dia\.?|side)"])
+                    plain_d = _extract_dimension_mm(low, [r"(?:diameter|dia\.?|side)\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm|dm|m)?\b", r"(\d+(?:\.\d+)?)\s*(mm|cm|dm|m)\b\s*(?:diameter|dia\.?|side)"])
                     if plain_d is not None:
                         rad = plain_d if c_type == "involute_polygon" else plain_d / 2.0
 
             # Extract point offset d for prolate/curtate (or upgrade cycloid -> prolate/curtate when offset != r)
             pt_offset = _extract_dimension_mm(low, [
-                r"point\s*(?:p\s*)?(?:is\s*)?(?:at\s*(?:a\s*)?distance\s*(?:of\s*)?)?(\d+(?:\.\d+)?)\s*(mm|cm)?\s*from\s*(?:the\s*)?(?:centre|center)",
-                r"tracing\s*point\s*(?:at\s*)?(\d+(?:\.\d+)?)\s*(mm|cm)?\s*from\s*(?:centre|center)",
-                r"point\s*offset\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?",
+                r"point\s*(?:p\s*)?(?:is\s*)?(?:at\s*(?:a\s*)?distance\s*(?:of\s*)?)?(\d+(?:\.\d+)?)\s*(mm|cm|dm|m)?\b\s*from\s*(?:the\s*)?(?:centre|center)",
+                r"tracing\s*point\s*(?:at\s*)?(\d+(?:\.\d+)?)\s*(mm|cm|dm|m)?\b\s*from\s*(?:centre|center)",
+                r"point\s*offset\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm|dm|m)?\b",
             ])
-            rel_outside = _extract_dimension_mm(low, [r"(\d+(?:\.\d+)?)\s*(mm|cm)?\s*outside\s*(?:the\s*)?(?:circle|circumference|rim)"])
-            rel_inside = _extract_dimension_mm(low, [r"(\d+(?:\.\d+)?)\s*(mm|cm)?\s*inside\s*(?:the\s*)?(?:circle|circumference|rim)"])
+            rel_outside = _extract_dimension_mm(low, [
+                r"(\d+(?:\.\d+)?)\s*(mm|cm|dm|m)?\b\s*outside\s*(?:the\s*)?(?:wheel\s*)?(?:circle|circumference|rim)",
+                r"outside\s*(?:the\s*)?(?:wheel\s*)?(?:circle|circumference|rim)\s*(?:at\s*(?:a\s*)?(?:distance|offset)\s*(?:of\s*)?)?(\d+(?:\.\d+)?)\s*(mm|cm|dm|m)?\b",
+            ])
+            rel_inside = _extract_dimension_mm(low, [
+                r"(\d+(?:\.\d+)?)\s*(mm|cm|dm|m)?\b\s*inside\s*(?:the\s*)?(?:wheel\s*)?(?:circle|circumference|rim)",
+                r"inside\s*(?:the\s*)?(?:wheel\s*)?(?:circle|circumference|rim)\s*(?:at\s*(?:a\s*)?(?:distance|offset)\s*(?:of\s*)?)?(\d+(?:\.\d+)?)\s*(mm|cm|dm|m)?\b",
+            ])
             base_r_est = rad if rad is not None else 25.0
             if pt_offset is None and rel_outside is not None:
                 pt_offset = base_r_est + rel_outside
@@ -1729,8 +1750,8 @@ def _parse_ed_text_impl(text: str) -> tuple[Any, ...]:
                         c_type = "curtate_hypocycloid"
 
             pitch = _extract_dimension_mm(low, [
-                r"(?:pitch|height)\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?",
-                r"(\d+(?:\.\d+)?)\s*(mm|cm)\s*(?:pitch|height)",
+                r"(?:pitch|height)\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm|dm|m)?\b",
+                r"(\d+(?:\.\d+)?)\s*(mm|cm|dm|m)\b\s*(?:pitch|height)",
             ])
             div_m = re.search(
                 r"(?:use|into|with|divide(?:d)?\s+into)?\s*(\d{1,2})\s*(?:equal\s+)?(?:divisions?|parts?|sectors?)",
@@ -1744,6 +1765,15 @@ def _parse_ed_text_impl(text: str) -> tuple[Any, ...]:
             wants_tn = bool(re.search(r"\b(?:tangent|normal)\b", low))
             if wants_tn:
                 explicit.add("show_tangent_normal")
+            tan_h_mm = (
+                _extract_dimension_mm(low, [
+                    r"(?:tangent|normal)[^.\n]{0,65}?\b(?:at\s+(?:a\s+)?point\s+(?:at\s+(?:a\s+)?height\s+of\s+)?|at\s+(?:a\s+)?height\s+of\s+)(\d+(?:\.\d+)?)\s*(mm|cm|dm|m)?\b\s*(?:above|from)\b",
+                    r"(?:tangent|normal)[^.\n]{0,65}?\bat\s+(?:a\s+)?(?:distance|height)\s+(?:of\s+)?(\d+(?:\.\d+)?)\s*(mm|cm|dm|m)?\b\s*(?:above|from)\b",
+                    r"(?:at\s+(?:a\s+)?point\s+)(\d+(?:\.\d+)?)\s*(mm|cm|dm|m)?\b\s*(?:above|from)\s+(?:the\s+)?(?:[a-z]+\s+){0,2}(?:line|table|base|road|ground|surface|floor|datum)",
+                ])
+                if wants_tn
+                else None
+            )
 
             word_turns_map = {"one": 1.0, "single": 1.0, "a": 1.0, "two": 2.0, "three": 3.0, "four": 4.0, "half": 0.5, "quarter": 0.25}
             turns_m = re.search(r"(\d+(?:\.\d+)?)\s*(?:complete\s+|full\s+)?(?:turns?|convolutions?|revolutions?|rev)", low)
@@ -1812,7 +1842,7 @@ def _parse_ed_text_impl(text: str) -> tuple[Any, ...]:
             elif any(k in low for k in ("rightmost", "right end", "initially at the right", "initially at right", "3 o'clock", "type 4", "type iv")):
                 init_pos = "right"
                 explicit.add("initial_position")
-            elif any(k in low for k in ("point of contact", "contact point", "at the bottom", "initially bottom", "6 o'clock", "type 1", "type i")):
+            elif any(k in low for k in ("point of contact", "contact point", "in contact with", "at the bottom", "initially bottom", "initially on the road", "initially on road", "initially on the table", "6 o'clock", "type 1", "type i")):
                 init_pos = "contact"
                 explicit.add("initial_position")
 
@@ -1852,6 +1882,10 @@ def _parse_ed_text_impl(text: str) -> tuple[Any, ...]:
             else:
                 curve_params["point_offset"] = curve_params["radius"]
 
+            if tan_h_mm is not None:
+                curve_params["tangent_height_mm"] = tan_h_mm
+                explicit.add("tangent_height_mm")
+
             explicit.add("curve_type")
             if rad is not None:
                 explicit.add("radius")
@@ -1883,6 +1917,7 @@ def _parse_ed_text_impl(text: str) -> tuple[Any, ...]:
                 "rolling_direction": roll_dir,
                 "divisions": divisions_v,
                 "show_tangent_normal": wants_tn,
+                "tangent_height_mm": tan_h_mm,
                 "point_position": "prolate" if "prolate" in c_type else ("curtate" if "curtate" in c_type else ("on_circumference" if rolling_cond else None)),
                 "revolutions": turns_v,
                 "construction_method": c_type.replace("_", " "),

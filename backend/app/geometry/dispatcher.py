@@ -208,6 +208,7 @@ def dispatch_geometry_solver(topic: str, parameters: Dict[str, Any]) -> Geometry
     elif t == "curves":
         raw_po = p.get("point_offset")
         raw_tn = p.get("show_tangent_normal")
+        raw_th = p.get("tangent_height_mm")
         sol = solve_engineering_curve(
             curve_type=p.get("curve_type", "cycloid"),
             radius=_safe_float(p.get("radius"), 25.0) * sf,
@@ -220,6 +221,7 @@ def dispatch_geometry_solver(topic: str, parameters: Dict[str, Any]) -> Geometry
             divisions=int(_safe_float(p.get("divisions"), 12)),
             show_tangent_normal=True if raw_tn is None else bool(raw_tn),
             initial_position=str(p.get("initial_position", "contact")),
+            tangent_height_mm=_safe_float(raw_th, 0.0) * sf if raw_th is not None else None,
         )
     elif t == "points":
         sol = solve_point_projection(

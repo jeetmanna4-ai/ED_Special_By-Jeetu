@@ -668,18 +668,51 @@ def _normalize_and_validate_result(res: InterpretationResult, source_text: str) 
         if _coerce_float(p.get("sides"), 0.0) < 3.0:
             p["sides"] = int(_coerce_float(det_p.get("sides"), 4.0))
         if source_text.strip() and det and det.topic == "curves":
-            if "turns" not in det_explicit and "turns" in det_p:
-                p["turns"] = _coerce_float(det_p.get("turns"), p["turns"])
-            if "divisions" not in det_explicit:
-                p["divisions"] = int(_coerce_float(det_p.get("divisions"), 12.0))
-            if "show_tangent_normal" not in det_explicit:
-                p["show_tangent_normal"] = bool(det_p.get("show_tangent_normal", False))
-            if "directing_radius" not in det_explicit and "directing_radius" in det_p:
-                p["directing_radius"] = _coerce_float(det_p.get("directing_radius"), 50.0)
-            if "radius" not in det_explicit and "radius" in det_p:
+            if "radius" in det_explicit and det_p.get("radius") is not None:
                 p["radius"] = _coerce_float(det_p.get("radius"), 25.0)
-            if "rolling_direction" not in det_explicit and "rolling_direction" in det_p:
+            elif "radius" not in det_explicit and "radius" in det_p:
+                p["radius"] = _coerce_float(det_p.get("radius"), 25.0)
+
+            if "directing_radius" in det_explicit and det_p.get("directing_radius") is not None:
+                p["directing_radius"] = _coerce_float(det_p.get("directing_radius"), 50.0)
+            elif "directing_radius" not in det_explicit and "directing_radius" in det_p:
+                p["directing_radius"] = _coerce_float(det_p.get("directing_radius"), 50.0)
+
+            if "point_offset" in det_explicit and det_p.get("point_offset") is not None:
+                p["point_offset"] = _coerce_float(det_p.get("point_offset"), p["radius"])
+            elif norm_c in ("cycloid", "epicycloid", "hypocycloid"):
+                p["point_offset"] = p["radius"]
+            elif "point_offset" in det_p:
+                p["point_offset"] = _coerce_float(det_p.get("point_offset"), p["radius"])
+
+            if "turns" in det_explicit and det_p.get("turns") is not None:
+                p["turns"] = _coerce_float(det_p.get("turns"), p["turns"])
+            elif "turns" not in det_explicit and "turns" in det_p:
+                p["turns"] = _coerce_float(det_p.get("turns"), p["turns"])
+
+            if "divisions" in det_explicit and det_p.get("divisions") is not None:
+                p["divisions"] = int(_coerce_float(det_p.get("divisions"), 12.0))
+            elif "divisions" not in det_explicit:
+                p["divisions"] = int(_coerce_float(det_p.get("divisions"), 12.0))
+
+            if "show_tangent_normal" in det_explicit:
+                p["show_tangent_normal"] = bool(det_p.get("show_tangent_normal", False))
+            else:
+                p["show_tangent_normal"] = bool(det_p.get("show_tangent_normal", False))
+
+            if "rolling_direction" in det_explicit and det_p.get("rolling_direction"):
                 p["rolling_direction"] = str(det_p.get("rolling_direction"))
+            elif "rolling_direction" not in det_explicit and "rolling_direction" in det_p:
+                p["rolling_direction"] = str(det_p.get("rolling_direction"))
+
+            if "tangent_height_mm" in det_explicit and det_p.get("tangent_height_mm") is not None:
+                p["tangent_height_mm"] = _coerce_float(det_p.get("tangent_height_mm"), 0.0)
+            elif "tangent_height_mm" not in det_explicit:
+                p.pop("tangent_height_mm", None)
+        if p.get("tangent_height_mm") is not None and _coerce_float(p.get("tangent_height_mm"), -1.0) <= 0.0:
+            p.pop("tangent_height_mm", None)
+        if p.get("curve_type") in ("cycloid", "prolate_cycloid", "curtate_cycloid"):
+            p.pop("directing_radius", None)
 
     if det is not None and getattr(det, "understanding", None):
         res.understanding = dict(det.understanding)
@@ -964,7 +997,7 @@ class NvidiaEngineeringIntelligence:
             "intro={construction_type, length, sides}; "
             "scales={scale_type(plain|diagonal|vernier|comparative|scale_of_chords), rf_numerator, rf_denominator, rf_derivation, max_length_value, max_unit, target_reading}; "
             "conics={conic_type(ellipse|parabola|hyperbola), method(concentric_circle|rectangle|focus_directrix|arcs_of_circles|trammel|ordinate_method|tangent_method|rectangular_hyperbola), major_axis, minor_axis, base_width, height, eccentricity, focus_directrix_dist, point_x, point_y}; "
-            "curves={curve_type(cycloid|prolate_cycloid|curtate_cycloid|epicycloid|prolate_epicycloid|curtate_epicycloid|hypocycloid|prolate_hypocycloid|curtate_hypocycloid|involute_circle|involute_polygon|archimedean_spiral|logarithmic_spiral|hyperbolic_spiral|helix|conical_helix|catenary|evolute|lissajous), radius, directing_radius, point_offset, rolling_direction, pitch, turns, sides}; "
+            "curves={curve_type(cycloid|prolate_cycloid|curtate_cycloid|epicycloid|prolate_epicycloid|curtate_epicycloid|hypocycloid|prolate_hypocycloid|curtate_hypocycloid|involute_circle|involute_polygon|archimedean_spiral|logarithmic_spiral|hyperbolic_spiral|helix|conical_helix|catenary|evolute|lissajous), radius, directing_radius, point_offset, tangent_height_mm, rolling_direction, pitch, turns, sides}; "
             "points={label, hp_dist, hp_pos(above|below|on), vp_dist, vp_pos(in_front|behind|on), convention}; "
             "lines={label_start, label_end, solve_mode(true_angles|apparent_angles), true_length, theta_deg, phi_deg, alpha_deg, beta_deg, start_hp_dist, start_hp_pos(above|below|on), start_vp_dist, start_vp_pos(in_front|behind|on), vt_dist, vt_pos(above|below|on), ht_dist, ht_pos(in_front|behind|on), quadrant(1|2|3|4), convention}; "
             "planes={shape, size, width, theta_hp_deg, phi_vp_deg, convention}; "
@@ -976,7 +1009,7 @@ class NvidiaEngineeringIntelligence:
             "Convert cm/m geometry dimensions (except scale capacities) to mm cleanly; set 0 for 'parallel to HP/VP' or 'in HP/VP'; set 90 for 'perpendicular to HP/VP'; "
             "automatically tolerate and mentally correct spelling or typing errors in user questions (e.g., 'daigonal scle', 'hexgnal prsim', 'elipse', 'perpendiclar', 'diamter', 'hectar', 'incilned') before extracting parameters and set extracted_text to the clean corrected wording; "
             "if a solid/conic/curve/isometric problem mentions 'to scale 1:2' or 'full scale', keep its geometry topic rather than 'scales'; "
-            "for straight lines: NEVER confuse front-view/top-view apparent angles with XY (alpha_deg, beta_deg -> set solve_mode='apparent_angles') with true inclinations with HP/VP (theta_deg, phi_deg -> set solve_mode='true_angles'); NEVER confuse vertical trace (vt_dist, vt_pos above/below/on XY) or horizontal trace (ht_dist, ht_pos) with end A distances; leave unmentioned optional fields (vt_dist, vt_pos, ht_dist, ht_pos, quadrant, alpha_deg, beta_deg) as null instead of 0; "
+            "for straight lines: NEVER confuse front-view/top-view apparent angles with XY (alpha_deg, beta_deg -> set solve_mode='apparent_angles') with true inclinations with HP/VP (theta_deg, phi_deg -> set solve_mode='true_angles'); NEVER confuse vertical trace (vt_dist, vt_pos above/below/on XY) or horizontal trace (ht_dist, ht_pos) with end A distances; leave unmentioned optional fields (vt_dist, vt_pos, ht_dist, ht_pos, quadrant, alpha_deg, beta_deg, tangent_height_mm) as null instead of 0; "
             "for scales: NEVER change an explicitly requested scale_type (plain, diagonal, vernier, comparative, scale_of_chords); when a question only asks to construct/draw a 'scale' without naming the type, automatically classify scale_type as 'diagonal' (3 units e.g. m/dm/cm, 100x span like m & cm, or 2 decimal places e.g. 4.56 m), 'comparative' (two unit systems e.g. km & miles or distance & time), 'vernier' (vernier/retrograde), 'scale_of_chords' (ONLY when explicitly asking for a scale of chords / chord scale without length units), or 'plain' (2 consecutive units / 1 decimal); "
             "for scales with compound readings (e.g. '6 m and 9 dm' -> 6.9, '5 m 6 dm 8 cm' -> 5.68, '4 km 5 hm' -> 4.5), sum all parts strictly in max_unit; NEVER substitute default numbers (like 4.7) over explicit question values."
         )
