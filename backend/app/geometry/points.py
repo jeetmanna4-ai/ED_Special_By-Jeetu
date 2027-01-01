@@ -4,6 +4,7 @@ Supports all 4 quadrants and boundary positions (on HP, on VP, on XY).
 """
 
 from typing import Literal, Optional
+import re
 from .schemas import (
     GeometrySolution,
     GeometryPoint,
@@ -17,20 +18,47 @@ from .schemas import (
 from .core import project_3d_to_2d_sheet, project_point_on_hp, project_point_on_vp, project_point_on_xy
 
 
+def _canon_hp_pos(raw: str) -> Literal["above", "below", "on"]:
+    s = re.sub(r"[-_]+", " ", str(raw or "above").strip().lower())
+    if "below" in s:
+        return "below"
+    if "above" in s:
+        return "above"
+    if re.search(r"\b(on|in)\b", s):
+        return "on"
+    return "above"
+
+
+def _canon_vp_pos(raw: str) -> Literal["in_front", "behind", "on"]:
+    s = re.sub(r"[-_]+", " ", str(raw or "in_front").strip().lower())
+    if "behind" in s or "back" in s:
+        return "behind"
+    if "front" in s or "ahead" in s or "before" in s:
+        return "in_front"
+    if re.search(r"\b(on|in)\b", s):
+        return "on"
+    return "in_front"
+
+
 def solve_point_projection(
     label: str = "A",
     hp_dist: float = 30.0,
-    hp_pos: Literal["above", "below", "on"] = "above",
+    hp_pos: str = "above",
     vp_dist: float = 40.0,
-    vp_pos: Literal["in_front", "behind", "on"] = "in_front",
+    vp_pos: str = "in_front",
     x_pos: float = 0.0,
     convention: Literal["first_angle", "third_angle"] = "first_angle",
 ) -> GeometrySolution:
     if hp_dist < 0 or vp_dist < 0:
         raise ValueError("Distances from HP and VP must be non-negative; use hp_pos / vp_pos for direction.")
 
-    z = 0.0 if hp_pos == "on" else (hp_dist if hp_pos == "above" else -hp_dist)
-    y = 0.0 if vp_pos == "on" else (vp_dist if vp_pos == "in_front" else -vp_dist)
+    canon_hp = _canon_hp_pos(hp_pos)
+    canon_vp = _canon_vp_pos(vp_pos)
+    hp_d = 0.0 if canon_hp == "on" else float(hp_dist)
+    vp_d = 0.0 if canon_vp == "on" else float(vp_dist)
+
+    z = 0.0 if canon_hp == "on" else (hp_d if canon_hp == "above" else -hp_d)
+    y = 0.0 if canon_vp == "on" else (vp_d if canon_vp == "in_front" else -vp_d)
     x = float(x_pos)
 
     p3d = [x, y, z]
@@ -56,7 +84,7 @@ def solve_point_projection(
     fv_2d = project_3d_to_2d_sheet(p3d, "front", convention)
     tv_2d = project_3d_to_2d_sheet(p3d, "top", convention)
 
-    bounds = max(80.0, abs(z) + 30.0, abs(y) + 30.0)
+    bounds = max(90.0, abs(z) + 38.0, abs(y) + 38.0)
 
     points = [
         GeometryPoint(id="pt_3d", label=label.upper(), position=p3d, color="#38bdf8", radius=2.2, step=3, role="object"),
@@ -110,19 +138,103 @@ def solve_point_projection(
         GeometryLabel(id="lbl_tv", text=tv_label, position=[tv_3d[0] + 3, tv_3d[1] + 3, tv_3d[2]], color="#34d399", step=9),
     ]
 
+    def _dim_offset(y_val: float, side: Literal["left", "right"], dist: float = 24.0) -> float:
+        if side == "left":
+            return -dist if y_val >= 0 else dist
+        return dist if y_val >= 0 else -dist
+
+    hp_pos_text = "Above HP" if canon_hp == "above" else ("Below HP" if canon_hp == "below" else "On HP")
+    vp_pos_text = "In Front Of VP" if canon_vp == "in_front" else ("Behind VP" if canon_vp == "behind" else "On VP")
+
     # Exact 2D projections derived from the same 3D coordinates
     projections_2d = [
         Projection2DElement(kind="line", view="front", data={"start": [x, 0.0], "end": fv_2d, "style": "projector"}, step=6),
         Projection2DElement(kind="line", view="top", data={"start": [x, 0.0], "end": tv_2d, "style": "projector"}, step=6),
-        Projection2DElement(kind="point", view="front", data={"pos": fv_2d, "label": fv_label, "color": "#f472b6"}, step=7),
-        Projection2DElement(kind="point", view="top", data={"pos": tv_2d, "label": tv_label, "color": "#34d399"}, step=8),
+        Projection2DElement(
+            kind="point",
+            view="front",
+            data={"pos": fv_2d, "label": fv_label, "color": "#0F172A", "suppressInlineLabel": True},
+            step=7,
+        ),
+        Projection2DElement(
+            kind="point",
+            view="top",
+            data={"pos": tv_2d, "label": tv_label, "color": "#0F172A", "suppressInlineLabel": True},
+            step=8,
+        ),
+        Projection2DElement(
+            kind="callout",
+            view="front",
+            data={
+                "target": [x - 28.0, 0.0],
+                "text": "XY Reference Line",
+                "color": "#0F172A",
+                "preferSide": "left",
+            },
+            step=1,
+        ),
+        Projection2DElement(
+            kind="callout",
+            view="front",
+            data={
+                "target": fv_2d,
+                "text": f"Front View ({fv_label})",
+                "color": "#0F172A",
+                "preferSide": "right" if (fv_2d[1] >= 0 and tv_2d[1] < 0) else "left",
+            },
+            step=7,
+        ),
+        Projection2DElement(
+            kind="callout",
+            view="top",
+            data={
+                "target": tv_2d,
+                "text": f"Top View ({tv_label})",
+                "color": "#0F172A",
+                "preferSide": "left" if (fv_2d[1] >= 0 and tv_2d[1] < 0) else "right",
+            },
+            step=8,
+        ),
     ]
     if abs(z) > 1e-6:
         projections_2d.append(
             Projection2DElement(
                 kind="dimension",
                 view="front",
-                data={"start": [x, 0.0], "end": fv_2d, "label": f"{abs(z):.1f} mm", "offset": 18},
+                data={
+                    "start": [x, 0.0],
+                    "end": fv_2d,
+                    "label": f"{abs(z):g} mm",
+                    "offset": _dim_offset(fv_2d[1], "left", 24.0),
+                    "extStyle": "solid",
+                },
+                step=9,
+            )
+        )
+        projections_2d.append(
+            Projection2DElement(
+                kind="callout",
+                view="front",
+                data={
+                    "target": [x - 24.0, fv_2d[1] * 0.72],
+                    "text": f"{abs(z):g} mm {hp_pos_text}",
+                    "color": "#0F172A",
+                    "preferSide": "left",
+                },
+                step=9,
+            )
+        )
+    else:
+        projections_2d.append(
+            Projection2DElement(
+                kind="callout",
+                view="front",
+                data={
+                    "target": fv_2d,
+                    "text": "0 mm On HP",
+                    "color": "#0F172A",
+                    "preferSide": "left",
+                },
                 step=9,
             )
         )
@@ -131,7 +243,40 @@ def solve_point_projection(
             Projection2DElement(
                 kind="dimension",
                 view="top",
-                data={"start": [x, 0.0], "end": tv_2d, "label": f"{abs(y):.1f} mm", "offset": 18},
+                data={
+                    "start": [x, 0.0],
+                    "end": tv_2d,
+                    "label": f"{abs(y):g} mm",
+                    "offset": _dim_offset(tv_2d[1], "right", 24.0),
+                    "extStyle": "solid",
+                },
+                step=9,
+            )
+        )
+        projections_2d.append(
+            Projection2DElement(
+                kind="callout",
+                view="top",
+                data={
+                    "target": [x + 24.0, tv_2d[1] * 0.72],
+                    "text": f"{abs(y):g} mm {vp_pos_text}",
+                    "color": "#0F172A",
+                    "preferSide": "right",
+                },
+                step=9,
+            )
+        )
+    else:
+        projections_2d.append(
+            Projection2DElement(
+                kind="callout",
+                view="top",
+                data={
+                    "target": tv_2d,
+                    "text": "0 mm On VP",
+                    "color": "#0F172A",
+                    "preferSide": "right",
+                },
                 step=9,
             )
         )
@@ -140,24 +285,32 @@ def solve_point_projection(
         ConstructionStep(step=1, title="Draw XY Reference Line", description="Draw the horizontal reference line XY representing the intersection of HP and VP."),
         ConstructionStep(step=2, title="Establish HP and VP", description="Set up the Horizontal Plane (HP) and Vertical Plane (VP) perpendicular to each other."),
         ConstructionStep(step=3, title=f"Locate Point {label.upper()} in 3D", description=f"Point {label.upper()} lies in the {quadrant} at coordinates ({x:.1f}, {y:.1f}, {z:.1f}) mm."),
-        ConstructionStep(step=4, title="Mark Distance from HP", description=f"Point {label.upper()} is {abs(z):.1f} mm {hp_pos} HP, which determines the height of its Front View {fv_label}."),
-        ConstructionStep(step=5, title="Mark Distance from VP", description=f"Point {label.upper()} is {abs(y):.1f} mm {vp_pos} VP, which determines the position of its Top View {tv_label}."),
+        ConstructionStep(step=4, title="Mark Distance from HP", description=f"Point {label.upper()} is {abs(z):.1f} mm {hp_pos_text}, which determines the height of its Front View {fv_label}."),
+        ConstructionStep(step=5, title="Mark Distance from VP", description=f"Point {label.upper()} is {abs(y):.1f} mm {vp_pos_text}, which determines the position of its Top View {tv_label}."),
         ConstructionStep(step=6, title="Draw Perpendicular Projectors", description="Drop perpendicular projectors from the point onto VP and HP, and down to the XY line."),
-        ConstructionStep(step=7, title=f"Locate Front View {fv_label}", description=f"Front View {fv_label} is at ({fv_2d[0]:.1f}, {fv_2d[1]:.1f}) mm relative to XY ({'above XY' if fv_2d[1] >= 0 else 'below XY'})."),
-        ConstructionStep(step=8, title=f"Locate Top View {tv_label}", description=f"After rotating HP 90° clockwise (First-Angle), Top View {tv_label} is at ({tv_2d[0]:.1f}, {tv_2d[1]:.1f}) mm relative to XY."),
-        ConstructionStep(step=9, title="Dimension and Label", description="Add final extension lines, dimension values in mm, and standard ED labels."),
+        ConstructionStep(step=7, title=f"Locate Front View {fv_label}", description=f"Front View {fv_label} is at ({fv_2d[0]:.1f}, {fv_2d[1]:.1f}) mm relative to XY ({'above XY' if fv_2d[1] > 0 else ('below XY' if fv_2d[1] < 0 else 'on XY')})."),
+        ConstructionStep(step=8, title=f"Locate Top View {tv_label}", description=f"After rotating HP 90° clockwise ({'First-Angle' if convention == 'first_angle' else 'Third-Angle'}), Top View {tv_label} is at ({tv_2d[0]:.1f}, {tv_2d[1]:.1f}) mm relative to XY."),
+        ConstructionStep(step=9, title="Dimension and Label", description="Add final extension lines, dimension values in mm, and outside leader annotations."),
     ]
 
     calculations = [
         CalculationResult(label="Quadrant", value=quadrant, unit=""),
         CalculationResult(label="3D Coordinates (X, Y, Z)", value=f"({x:.1f}, {y:.1f}, {z:.1f})", unit="mm"),
-        CalculationResult(label=f"Front View ({fv_label}) from XY", value=f"{abs(fv_2d[1]):.1f} ({'above' if fv_2d[1] >= 0 else 'below'} XY)", unit="mm"),
-        CalculationResult(label=f"Top View ({tv_label}) from XY", value=f"{abs(tv_2d[1]):.1f} ({'above' if tv_2d[1] >= 0 else 'below'} XY)", unit="mm"),
+        CalculationResult(
+            label=f"Front View ({fv_label}) from XY",
+            value=f"{abs(fv_2d[1]):.1f} ({'above' if fv_2d[1] > 0 else ('below' if fv_2d[1] < 0 else 'on')} XY)",
+            unit="mm",
+        ),
+        CalculationResult(
+            label=f"Top View ({tv_label}) from XY",
+            value=f"{abs(tv_2d[1]):.1f} ({'above' if tv_2d[1] > 0 else ('below' if tv_2d[1] < 0 else 'on')} XY)",
+            unit="mm",
+        ),
     ]
 
     explanation = {
         "interpretation": f"Find the orthographic projections (Front View {fv_label} and Top View {tv_label}) of point {label.upper()}.",
-        "given": f"Point {label.upper()} is {abs(z):.1f} mm {hp_pos} HP and {abs(y):.1f} mm {vp_pos} VP.",
+        "given": f"Point {label.upper()} is {abs(z):.1f} mm {hp_pos_text} and {abs(y):.1f} mm {vp_pos_text}.",
         "required": f"Front view {fv_label}, Top view {tv_label}, and 3D quadrant position.",
         "concept": "In First-Angle Projection, VP is fixed and HP is rotated 90° clockwise around XY. Distance from HP appears in Front View; distance from VP appears in Top View.",
         "exam_answer": (

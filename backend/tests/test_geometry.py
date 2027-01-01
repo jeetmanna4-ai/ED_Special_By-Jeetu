@@ -332,3 +332,24 @@ def test_engineering_curves(curve):
     sol = solve_engineering_curve(curve_type=curve, radius=25.0, pitch=60.0)
     assert sol.validated is True
     assert len(sol.lines) >= 4
+
+
+def test_development_pyramid_no_unbound_error():
+    sol = solve_development(solid_type="square_pyramid", base_size=35.0, height=65.0)
+    assert sol.validated is True
+    assert len(sol.projections_2d) > 0
+
+
+def test_point_same_side_dimensions_separated_and_callouts():
+    # In Q2 (40 above HP, 20 behind VP), FV=+40 and TV=+20 both lie above XY.
+    # Verify HP dimension sits on the left (-x) and VP dimension sits on the right (+x) so they never overlap.
+    sol = solve_point_projection(label="C", hp_dist=40, hp_pos="above", vp_dist=20, vp_pos="behind")
+    dims = [e for e in sol.projections_2d if e.kind == "dimension"]
+    assert len(dims) == 2
+    hp_dim = [d for d in dims if d.view == "front"][0]
+    vp_dim = [d for d in dims if d.view == "top"][0]
+    assert hp_dim.data["offset"] < 0
+    assert vp_dim.data["offset"] > 0
+    callouts = [e.data["text"] for e in sol.projections_2d if e.kind == "callout"]
+    assert {"Front View (c')", "Top View (c)", "XY Reference Line", "40 mm Above HP", "20 mm Behind VP"}.issubset(set(callouts))
+

@@ -933,13 +933,85 @@ def test_all_ten_ed_categories_and_measurements_complete():
         assert sol_resp.json()["validated"] is True
 
 
+def test_points_hp_vp_all_quadrants_and_callouts():
+    cases = [
+        (
+            "A point A is situated 30 mm above HP and 40 mm in front of VP. Draw its projections and mark its front view and top view.",
+            "A",
+            30.0,
+            "above",
+            40.0,
+            "in_front",
+            30.0,
+            -40.0,
+            ["Front View (a')", "Top View (a)", "XY Reference Line", "30 mm Above HP", "40 mm In Front Of VP"],
+        ),
+        (
+            "A point B is 25 mm below HP and 35 mm behind VP.",
+            "B",
+            25.0,
+            "below",
+            35.0,
+            "behind",
+            -25.0,
+            35.0,
+            ["Front View (b')", "Top View (b)", "XY Reference Line", "25 mm Below HP", "35 mm Behind VP"],
+        ),
+        (
+            "A point C is 40 mm above HP and 20 mm behind VP.",
+            "C",
+            40.0,
+            "above",
+            20.0,
+            "behind",
+            40.0,
+            20.0,
+            ["Front View (c')", "Top View (c)", "XY Reference Line", "40 mm Above HP", "20 mm Behind VP"],
+        ),
+        (
+            "Point E is 45 mm in front of VP and in HP.",
+            "E",
+            0.0,
+            "on",
+            45.0,
+            "in_front",
+            0.0,
+            -45.0,
+            ["Front View (e')", "Top View (e)", "0 mm On HP", "45 mm In Front Of VP"],
+        ),
+    ]
+    for q_txt, lbl, exp_hp_d, exp_hp_p, exp_vp_d, exp_vp_p, exp_fv_y, exp_tv_y, exp_callouts in cases:
+        ir = client.post("/api/interpret", data={"text": q_txt})
+        assert ir.status_code == 200
+        d = ir.json()
+        assert d["topic"] == "points", f"Wrong topic for '{q_txt}': {d}"
+        assert d["clarification_needed"] is False
+        p = d["parameters"]
+        assert p["label"] == lbl
+        assert float(p["hp_dist"]) == exp_hp_d
+        assert p["hp_pos"] == exp_hp_p, f"Expected hp_pos={exp_hp_p} for '{q_txt}', got {p}"
+        assert float(p["vp_dist"]) == exp_vp_d
+        assert p["vp_pos"] == exp_vp_p, f"Expected vp_pos={exp_vp_p} for '{q_txt}', got {p}"
 
+        sr = client.post("/api/solve", json={"topic": "points", "parameters": p, "question_text": q_txt})
+        assert sr.status_code == 200
+        sol = sr.json()
+        fv_pts = [e["data"]["pos"] for e in sol["projections_2d"] if e["kind"] == "point" and e["view"] == "front"]
+        tv_pts = [e["data"]["pos"] for e in sol["projections_2d"] if e["kind"] == "point" and e["view"] == "top"]
+        assert fv_pts[0][1] == exp_fv_y
+        assert tv_pts[0][1] == exp_tv_y
+        callout_texts = [e["data"]["text"] for e in sol["projections_2d"] if e["kind"] == "callout"]
+        for expected_c in exp_callouts:
+            assert expected_c in callout_texts, f"Missing callout '{expected_c}' in {callout_texts}"
 
-
-
-
-
-
-
-
+    # Verify line end in 3rd quadrant (below HP & behind VP)
+    lq = "A line AB of 70 mm length is inclined at 30 deg to HP and 45 deg to VP. End A is 15 mm below HP and 20 mm behind VP."
+    li = client.post("/api/interpret", data={"text": lq})
+    assert li.status_code == 200
+    lp = li.json()["parameters"]
+    assert lp["start_hp_pos"] == "below"
+    assert lp["start_vp_pos"] == "behind"
+    lsol = client.post("/api/solve", json={"topic": "lines", "parameters": lp, "question_text": lq}).json()
+    pt_a = [pt["position"] for pt in lsol["points"] if pt["id"] == "pt_A"][0]
+    assert pt_a[1] == -20.0 and pt_a[2] == -15.0
 

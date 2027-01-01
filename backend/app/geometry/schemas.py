@@ -94,7 +94,7 @@ class GeometryLabel(BaseModel):
 
 
 class Projection2DElement(BaseModel):
-    kind: Literal["line", "circle", "polygon", "point", "dimension", "angle", "text", "hatch_polygon"]
+    kind: Literal["line", "circle", "polygon", "point", "dimension", "angle", "text", "hatch_polygon", "callout"]
     view: Literal["front", "top", "side", "true_shape", "development"]
     data: Dict[str, Any]
     step: int = 1

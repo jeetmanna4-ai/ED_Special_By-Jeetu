@@ -182,6 +182,8 @@ def dispatch_geometry_solver(topic: str, parameters: Dict[str, Any]) -> Geometry
             phi_deg=_safe_float(p.get("phi_deg"), 45.0),
             start_hp_dist=_safe_float(p.get("start_hp_dist"), 15.0) * sf,
             start_vp_dist=_safe_float(p.get("start_vp_dist"), 20.0) * sf,
+            start_hp_pos=str(p.get("start_hp_pos", "above")),
+            start_vp_pos=str(p.get("start_vp_pos", "in_front")),
             x_start=_safe_float(p.get("x_start"), -30.0) * sf,
             convention=p.get("convention", "first_angle"),
         )

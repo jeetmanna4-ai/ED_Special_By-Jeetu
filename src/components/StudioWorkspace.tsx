@@ -107,7 +107,9 @@ const TOPIC_DEFAULTS: Record<EDTopic, Record<string, unknown>> = {
     theta_deg: 30,
     phi_deg: 45,
     start_hp_dist: 15,
+    start_hp_pos: "above",
     start_vp_dist: 20,
+    start_vp_pos: "in_front",
     convention: "first_angle",
   },
   planes: {
@@ -177,6 +179,65 @@ const TOPIC_DEFAULTS: Record<EDTopic, Record<string, unknown>> = {
   },
 };
 
+const HP_POS_LABELS: Record<string, string> = {
+  above: "Above HP",
+  below: "Below HP",
+  on: "On HP",
+};
+
+const VP_POS_LABELS: Record<string, string> = {
+  in_front: "In Front Of VP",
+  behind: "Behind VP",
+  on: "On VP",
+};
+
+function normalizeHpPosValue(raw: unknown, fallback = "above"): string {
+  if (typeof raw !== "string") return fallback;
+  const s = raw.trim().toLowerCase().replace(/[-_]+/g, " ");
+  if (s.includes("below")) return "below";
+  if (s.includes("above")) return "above";
+  if (/\b(on|in)\b/.test(s)) return "on";
+  return fallback;
+}
+
+function normalizeVpPosValue(raw: unknown, fallback = "in_front"): string {
+  if (typeof raw !== "string") return fallback;
+  const s = raw.trim().toLowerCase().replace(/[-_]+/g, " ");
+  if (s.includes("behind") || s.includes("back")) return "behind";
+  if (s.includes("front") || s.includes("ahead") || s.includes("before")) return "in_front";
+  if (/\b(on|in)\b/.test(s)) return "on";
+  return fallback;
+}
+
+function normalizeTopicParams(
+  targetTopic: EDTopic,
+  raw?: Record<string, unknown>
+): Record<string, unknown> {
+  const merged: Record<string, unknown> = { ...TOPIC_DEFAULTS[targetTopic] };
+  if (raw) {
+    for (const [k, v] of Object.entries(raw)) {
+      if (v !== undefined && v !== null && v !== "") {
+        merged[k] = v;
+      }
+    }
+  }
+  if (targetTopic === "points") {
+    merged.hp_pos = normalizeHpPosValue(merged.hp_pos, "above");
+    merged.vp_pos = normalizeVpPosValue(merged.vp_pos, "in_front");
+    if (merged.hp_pos === "on") merged.hp_dist = 0;
+    if (merged.vp_pos === "on") merged.vp_dist = 0;
+  } else if (targetTopic === "lines") {
+    merged.start_hp_pos = normalizeHpPosValue(merged.start_hp_pos, "above");
+    merged.start_vp_pos = normalizeVpPosValue(merged.start_vp_pos, "in_front");
+  }
+  if (typeof merged.convention === "string") {
+    merged.convention = merged.convention.toLowerCase().includes("third")
+      ? "third_angle"
+      : "first_angle";
+  }
+  return merged;
+}
+
 const VISIBILITY_ACTIVE_CLASSES: Record<keyof ViewportVisibility, string> = {
   hp: "bg-[#ECFDF5] text-[#047857] border-[#6EE7B7]",
   vp: "bg-[#FFF1F2] text-[#BE185D] border-[#FDA4AF]",
@@ -209,8 +270,8 @@ export function StudioWorkspace({
 }: StudioWorkspaceProps) {
   const router = useRouter();
   const [topic, setTopic] = useState<EDTopic>(initialTopic);
-  const [params, setParams] = useState<Record<string, unknown>>(
-    initialParams || TOPIC_DEFAULTS[initialTopic]
+  const [params, setParams] = useState<Record<string, unknown>>(() =>
+    normalizeTopicParams(initialTopic, initialParams)
   );
   const [originalQuestion, setOriginalQuestion] = useState(initialQuestion);
   const [interpretNotice, setInterpretNotice] = useState<string | null>(null);
@@ -342,10 +403,10 @@ export function StudioWorkspace({
         memoryEntryIdRef.current = restored.id;
         savedToLibraryRef.current = restored.savedToLibrary;
         targetTopic = restored.topic;
-        resolvedParams = restored.parameters;
+        resolvedParams = normalizeTopicParams(restored.topic, restored.parameters);
         targetQuestion = restored.questionText;
         setTopic(restored.topic);
-        setParams(restored.parameters);
+        setParams(resolvedParams);
         setOriginalQuestion(restored.questionText);
         setViewMode(restored.viewMode);
         setCameraMode(restored.cameraMode);
@@ -507,8 +568,8 @@ export function StudioWorkspace({
         }
         const targetTopic = (res.topic || topic) as EDTopic;
         const targetParams = res.topic
-          ? { ...TOPIC_DEFAULTS[targetTopic], ...res.parameters }
-          : { ...params };
+          ? normalizeTopicParams(targetTopic, res.parameters)
+          : normalizeTopicParams(targetTopic, { ...params, ...res.parameters });
         if (trimmedQ !== lastAnalyzedQuestionRef.current) {
           memoryEntryIdRef.current = `mem_${Date.now()}_${Math.random()
             .toString(36)
@@ -1232,9 +1293,21 @@ export function StudioWorkspace({
                 <>
                   <ParamText label="Point Label" value={String(params.label ?? "A")} onChange={(v) => updateParam("label", v.toUpperCase().slice(0, 2) || "A")} />
                   <ParamNumber label="HP Dist (mm)" value={Number(params.hp_dist ?? 30)} onChange={(v) => updateParam("hp_dist", v)} />
-                  <ParamSelect label="HP Pos" value={String(params.hp_pos ?? "above")} options={["above", "below", "on"]} onChange={(v) => updateParam("hp_pos", v)} />
+                  <ParamSelect
+                    label="HP Pos"
+                    value={normalizeHpPosValue(params.hp_pos, "above")}
+                    options={["above", "below", "on"]}
+                    optionLabels={HP_POS_LABELS}
+                    onChange={(v) => updateParam("hp_pos", v)}
+                  />
                   <ParamNumber label="VP Dist (mm)" value={Number(params.vp_dist ?? 40)} onChange={(v) => updateParam("vp_dist", v)} />
-                  <ParamSelect label="VP Pos" value={String(params.vp_pos ?? "in_front")} options={["in_front", "behind", "on"]} onChange={(v) => updateParam("vp_pos", v)} />
+                  <ParamSelect
+                    label="VP Pos"
+                    value={normalizeVpPosValue(params.vp_pos, "in_front")}
+                    options={["in_front", "behind", "on"]}
+                    optionLabels={VP_POS_LABELS}
+                    onChange={(v) => updateParam("vp_pos", v)}
+                  />
                 </>
               )}
 
@@ -1245,8 +1318,22 @@ export function StudioWorkspace({
                   <ParamNumber label="True Length (mm)" value={Number(params.true_length ?? 70)} onChange={(v) => updateParam("true_length", v)} />
                   <ParamNumber label="θ to HP (°)" value={Number(params.theta_deg ?? 30)} onChange={(v) => updateParam("theta_deg", v)} />
                   <ParamNumber label="φ to VP (°)" value={Number(params.phi_deg ?? 45)} onChange={(v) => updateParam("phi_deg", v)} />
-                  <ParamNumber label={`${String(params.label_start ?? "A")} above HP (mm)`} value={Number(params.start_hp_dist ?? 15)} onChange={(v) => updateParam("start_hp_dist", v)} />
-                  <ParamNumber label={`${String(params.label_start ?? "A")} in front VP (mm)`} value={Number(params.start_vp_dist ?? 20)} onChange={(v) => updateParam("start_vp_dist", v)} />
+                  <ParamNumber label={`${String(params.label_start ?? "A")} HP Dist (mm)`} value={Number(params.start_hp_dist ?? 15)} onChange={(v) => updateParam("start_hp_dist", v)} />
+                  <ParamSelect
+                    label={`${String(params.label_start ?? "A")} HP Pos`}
+                    value={normalizeHpPosValue(params.start_hp_pos, "above")}
+                    options={["above", "below", "on"]}
+                    optionLabels={HP_POS_LABELS}
+                    onChange={(v) => updateParam("start_hp_pos", v)}
+                  />
+                  <ParamNumber label={`${String(params.label_start ?? "A")} VP Dist (mm)`} value={Number(params.start_vp_dist ?? 20)} onChange={(v) => updateParam("start_vp_dist", v)} />
+                  <ParamSelect
+                    label={`${String(params.label_start ?? "A")} VP Pos`}
+                    value={normalizeVpPosValue(params.start_vp_pos, "in_front")}
+                    options={["in_front", "behind", "on"]}
+                    optionLabels={VP_POS_LABELS}
+                    onChange={(v) => updateParam("start_vp_pos", v)}
+                  />
                 </>
               )}
 
@@ -2082,7 +2169,13 @@ function buildGivenDataRows(
         ? " mm"
         : "";
     const formatted =
-      typeof raw === "string" ? formatOptionLabel(raw) : String(raw);
+      key === "hp_pos" || key === "start_hp_pos"
+        ? HP_POS_LABELS[normalizeHpPosValue(raw)] || formatOptionLabel(String(raw))
+        : key === "vp_pos" || key === "start_vp_pos"
+        ? VP_POS_LABELS[normalizeVpPosValue(raw)] || formatOptionLabel(String(raw))
+        : typeof raw === "string"
+        ? formatOptionLabel(raw)
+        : String(raw);
     rows.push({
       label: formatOptionLabel(key.replace(/_deg$/, "")),
       value: `${formatted}${unit}`,
@@ -2272,26 +2365,29 @@ function ParamSelect({
   label,
   value,
   options,
+  optionLabels,
   onChange,
 }: {
   label: string;
   value: string;
   options: string[];
+  optionLabels?: Record<string, string>;
   onChange: (v: string) => void;
 }) {
+  const safeValue = options.includes(value) ? value : options[0] ?? "";
   return (
     <div className="min-w-0">
       <label className="text-[10px] font-mono text-[#475569] block mb-1 truncate">
         {label}
       </label>
       <select
-        value={value}
+        value={safeValue}
         onChange={(e) => onChange(e.target.value)}
-        className="w-full min-w-0 rounded-md bg-white border border-[#CBD5E1] px-2 py-2 sm:py-1.5 text-xs font-mono text-[#0F172A] focus:outline-none focus:border-[#2563EB]"
+        className="w-full min-w-0 rounded-md bg-white border border-[#CBD5E1] px-1.5 py-2 sm:py-1.5 text-[11px] font-mono text-[#0F172A] focus:outline-none focus:border-[#2563EB]"
       >
         {options.map((opt) => (
           <option key={opt} value={opt}>
-            {formatOptionLabel(opt)}
+            {optionLabels?.[opt] ?? formatOptionLabel(opt)}
           </option>
         ))}
       </select>

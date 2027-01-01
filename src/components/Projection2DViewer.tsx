@@ -27,6 +27,65 @@ interface PlacedPointAnnotation {
   color: string;
   step: number;
   textAnchor: "start" | "end" | "middle";
+  suppressInlineLabel?: boolean;
+}
+
+interface PlacedCalloutAnnotation {
+  idx: number;
+  view: string;
+  target: [number, number];
+  elbow: [number, number];
+  labelPos: [number, number];
+  text: string;
+  color: string;
+  step: number;
+  textAnchor: "start" | "end" | "middle";
+}
+
+interface Segment2D {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  style?: string;
+}
+
+function segmentIntersectsRect(
+  seg: Segment2D,
+  rxMin: number,
+  ryMin: number,
+  rxMax: number,
+  ryMax: number
+): boolean {
+  const { x1, y1, x2, y2 } = seg;
+  if (Math.max(x1, x2) < rxMin || Math.min(x1, x2) > rxMax) return false;
+  if (Math.max(y1, y2) < ryMin || Math.min(y1, y2) > ryMax) return false;
+  // Liang-Barsky segment vs AABB clip test
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  let t0 = 0;
+  let t1 = 1;
+  const checks: [number, number][] = [
+    [-dx, x1 - rxMin],
+    [dx, rxMax - x1],
+    [-dy, y1 - ryMin],
+    [dy, ryMax - y1],
+  ];
+  for (const [p, q] of checks) {
+    if (Math.abs(p) < 1e-9) {
+      if (q < 0) return false;
+    } else {
+      const r = q / p;
+      if (p < 0) {
+        if (r > t1) return false;
+        if (r > t0) t0 = r;
+      } else {
+        if (r < t0) return false;
+        if (r < t1) t1 = r;
+      }
+    }
+  }
+  return t0 <= t1;
 }
 
 function normalizePointRoot(lbl: string): string {
@@ -34,10 +93,31 @@ function normalizePointRoot(lbl: string): string {
 }
 
 /**
- * Resolve rich, high-contrast engineering colors on a pure white (#FFFFFF) canvas
- * while preserving explicit colored construction lines (blue/green/pink) as-is.
+ * Resolve crisp engineering drawing colors on a pure white (#FFFFFF) sheet.
+ * Defaults to strict black-and-white technical CAD ink ("bw"), with an optional
+ * "color" view mode for multi-plane color distinction.
  */
-function resolveWhite2DColor(rawColor?: string, style?: string, view?: string): string {
+function resolveWhite2DColor(
+  rawColor?: string,
+  style?: string,
+  view?: string,
+  inkMode: "bw" | "color" = "bw"
+): string {
+  if (inkMode === "bw") {
+    if (style === "projector") return "#64748B";
+    if (style === "construction") return "#475569";
+    if (style === "dash_dot") return "#334155";
+    if (style === "dashed") return "#1E293B";
+    if (style === "section_plane") return "#0F172A";
+    if (style === "solid") return "#0F172A";
+    if (rawColor) {
+      const low = rawColor.toLowerCase();
+      if (low === "#94a3b8" || low === "#64748b") return "#475569";
+      if (low === "#475569" || low === "#334155") return "#334155";
+    }
+    return "#0F172A";
+  }
+
   if (style === "projector") return "#64748B";
   if (style === "section_plane") return "#DC2626";
 
@@ -89,6 +169,7 @@ export const Projection2DViewer = React.memo(
   ) {
     const [zoom, setZoom] = useState(1);
     const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+    const [inkMode, setInkMode] = useState<"bw" | "color">("bw");
     const [selectedPoint, setSelectedPoint] = useState<{
       label: string;
       root: string;
@@ -166,6 +247,7 @@ export const Projection2DViewer = React.memo(
       sideOffsetX,
       nonPointElements,
       placedAnnotations,
+      placedCallouts,
       stepAnimMap,
       stepAnimTotal,
       padTopReserved,
@@ -179,6 +261,7 @@ export const Projection2DViewer = React.memo(
           sideOffsetX: 110,
           nonPointElements: [] as Projection2DElement[],
           placedAnnotations: [] as PlacedPointAnnotation[],
+          placedCallouts: [] as PlacedCalloutAnnotation[],
           stepAnimMap: new Map<number, number>(),
           stepAnimTotal: 0,
           padTopReserved: 18,
@@ -225,6 +308,74 @@ export const Projection2DViewer = React.memo(
           string,
           { minX: number; maxX: number; minY: number; maxY: number; cx: number; cy: number }
         > = {};
+        const obstacleSegments: Segment2D[] = [];
+        let overallGeomMinX = Infinity;
+        let overallGeomMaxX = -Infinity;
+        let overallGeomMinY = Infinity;
+        let overallGeomMaxY = -Infinity;
+
+        const expandGeom = (x: number, y: number) => {
+          if (x < overallGeomMinX) overallGeomMinX = x;
+          if (x > overallGeomMaxX) overallGeomMaxX = x;
+          if (y < overallGeomMinY) overallGeomMinY = y;
+          if (y > overallGeomMaxY) overallGeomMaxY = y;
+        };
+
+        for (const el of allInView) {
+          const d = el.data as Record<string, unknown>;
+          if (el.kind === "line") {
+            const s = mapPt(d.start as number[], el.view);
+            const e = mapPt(d.end as number[], el.view);
+            obstacleSegments.push({ x1: s[0], y1: s[1], x2: e[0], y2: e[1], style: d.style as string });
+            expandGeom(s[0], s[1]);
+            expandGeom(e[0], e[1]);
+          } else if (el.kind === "polygon" || el.kind === "hatch_polygon") {
+            const pts = (d.points as number[][]).map((p) => mapPt(p, el.view));
+            for (let i = 0; i < pts.length; i++) {
+              const p1 = pts[i];
+              const p2 = pts[(i + 1) % pts.length];
+              obstacleSegments.push({ x1: p1[0], y1: p1[1], x2: p2[0], y2: p2[1], style: "solid" });
+              expandGeom(p1[0], p1[1]);
+            }
+          } else if (el.kind === "point") {
+            const mp = mapPt(d.pos as number[], el.view);
+            expandGeom(mp[0], mp[1]);
+          } else if (el.kind === "dimension") {
+            const s = mapPt(d.start as number[], el.view);
+            const e = mapPt(d.end as number[], el.view);
+            const offset = (d.offset as number) || 14;
+            const dx = e[0] - s[0];
+            const dy = e[1] - s[1];
+            const len = Math.hypot(dx, dy) || 1;
+            const nx = (-dy / len) * (offset >= 0 ? 1 : -1);
+            const ny = (dx / len) * (offset >= 0 ? 1 : -1);
+            const absOff = Math.abs(offset);
+            const s2: [number, number] = [s[0] + nx * absOff, s[1] + ny * absOff];
+            const e2: [number, number] = [e[0] + nx * absOff, e[1] + ny * absOff];
+            obstacleSegments.push({ x1: s[0], y1: s[1], x2: s2[0], y2: s2[1], style: "dimension" });
+            obstacleSegments.push({ x1: e[0], y1: e[1], x2: e2[0], y2: e2[1], style: "dimension" });
+            obstacleSegments.push({ x1: s2[0], y1: s2[1], x2: e2[0], y2: e2[1], style: "dimension" });
+            expandGeom(s2[0], s2[1]);
+            expandGeom(e2[0], e2[1]);
+          }
+        }
+
+        if (!Number.isFinite(overallGeomMinX)) {
+          overallGeomMinX = -40;
+          overallGeomMaxX = 40;
+          overallGeomMinY = -40;
+          overallGeomMaxY = 40;
+        }
+        if (showXY) {
+          obstacleSegments.push({
+            x1: overallGeomMinX - 40,
+            y1: 0,
+            x2: overallGeomMaxX + 40,
+            y2: 0,
+            style: "xy",
+          });
+        }
+
         for (const v of ["front", "top", "side", "true_shape", "development"]) {
           const pts: [number, number][] = [];
           for (const el of allInView) {
@@ -258,22 +409,59 @@ export const Projection2DViewer = React.memo(
 
         const placedBoxes: { x: number; y: number; w: number; h: number }[] = [];
         const annotations: PlacedPointAnnotation[] = [];
+        const calloutAnnotations: PlacedCalloutAnnotation[] = [];
 
         for (const el of allInView) {
           const d = el.data as Record<string, unknown>;
           if (el.kind === "text") {
             const tp = mapPt(d.pos as number[], el.view);
             const txt = (d.text as string) || "";
-            placedBoxes.push({ x: tp[0], y: tp[1], w: Math.max(6, txt.length * 2.5), h: 5.5 });
+            const fullW = Math.max(8, txt.length * 2.5);
+            const anchor = (d.textAnchor as string) || "middle";
+            const boxX =
+              anchor === "start" ? tp[0] + fullW / 2 : anchor === "end" ? tp[0] - fullW / 2 : tp[0];
+            placedBoxes.push({ x: boxX, y: tp[1], w: fullW, h: 5.5 });
           } else if (el.kind === "dimension") {
             const s = mapPt(d.start as number[], el.view);
             const e = mapPt(d.end as number[], el.view);
-            const off = Math.abs((d.offset as number) || 14);
-            placedBoxes.push({ x: (s[0] + e[0]) / 2, y: (s[1] + e[1]) / 2 - off, w: 20, h: 7 });
+            const offset = (d.offset as number) || 14;
+            const dx = e[0] - s[0];
+            const dy = e[1] - s[1];
+            const len = Math.hypot(dx, dy) || 1;
+            const nx = (-dy / len) * (offset >= 0 ? 1 : -1);
+            const ny = (dx / len) * (offset >= 0 ? 1 : -1);
+            const absOff = Math.abs(offset);
+            const s2x = s[0] + nx * absOff;
+            const e2x = e[0] + nx * absOff;
+            const mx = (s2x + e2x) / 2;
+            const my = (s[1] + e[1]) / 2 + ny * absOff;
+            const dimLbl = (d.label as string) || "";
+            const dimW = Math.max(15, dimLbl.length * 2.65);
+            const isVerticalDim = Math.abs(s2x - e2x) < Math.abs(e[1] - s[1]) * 0.45;
+            if (isVerticalDim) {
+              const dimSide = s2x <= s[0] ? -1 : 1;
+              placedBoxes.push({
+                x: mx + dimSide * (2.0 + dimW * 0.5),
+                y: my,
+                w: dimW,
+                h: 6.5,
+              });
+            } else {
+              placedBoxes.push({ x: mx, y: my - 2.3, w: dimW, h: 6.8 });
+            }
           }
         }
 
-        const collides = (bx: number, by: number, bw: number, bh: number, view: string, requireOutside = false) => {
+        const collides = (
+          bx: number,
+          by: number,
+          bw: number,
+          bh: number,
+          view: string,
+          requireOutside = false,
+          checkSegments = false,
+          targetPt?: [number, number]
+        ) => {
           if ((view === "front" || view === "top") && by - bh / 2 < 4.5 && by + bh / 2 > -4.5) {
             return true;
           }
@@ -285,10 +473,38 @@ export const Projection2DViewer = React.memo(
           }
           for (const ob of placedBoxes) {
             if (
-              Math.abs(bx - ob.x) * 2 < bw + ob.w + 2.8 &&
-              Math.abs(by - ob.y) * 2 < bh + ob.h + 2.4
+              Math.abs(bx - ob.x) * 2 < bw + ob.w + 3.0 &&
+              Math.abs(by - ob.y) * 2 < bh + ob.h + 2.6
             ) {
               return true;
+            }
+          }
+          if (checkSegments) {
+            const pad = 1.6;
+            const rxMin = bx - bw / 2 - pad;
+            const rxMax = bx + bw / 2 + pad;
+            const ryMin = by - bh / 2 - pad;
+            const ryMax = by + bh / 2 + pad;
+            for (const seg of obstacleSegments) {
+              if (segmentIntersectsRect(seg, rxMin, ryMin, rxMax, ryMax)) {
+                return true;
+              }
+            }
+            if (targetPt) {
+              const leaderSeg: Segment2D = { x1: bx, y1: by, x2: targetPt[0], y2: targetPt[1] };
+              for (const ob of placedBoxes) {
+                if (
+                  segmentIntersectsRect(
+                    leaderSeg,
+                    ob.x - ob.w / 2,
+                    ob.y - ob.h / 2,
+                    ob.x + ob.w / 2,
+                    ob.y + ob.h / 2
+                  )
+                ) {
+                  return true;
+                }
+              }
             }
           }
           return false;
@@ -306,7 +522,8 @@ export const Projection2DViewer = React.memo(
           const orig = d.pos as number[];
           const pos = mapPt(orig, el.view);
           const label = (d.label as string) || "";
-          const color = resolveWhite2DColor(d.color as string | undefined, undefined, el.view);
+          const suppressInlineLabel = Boolean(d.suppressInlineLabel);
+          const color = resolveWhite2DColor(d.color as string | undefined, undefined, el.view, inkMode);
           const vs = viewStats[el.view] || {
             minX: pos[0] - 20,
             maxX: pos[0] + 20,
@@ -328,28 +545,38 @@ export const Projection2DViewer = React.memo(
           const bh = 4.4;
 
           let chosenPos: [number, number] = [pos[0] + 10 * Math.cos(baseAng), pos[1] + 10 * Math.sin(baseAng)];
-          const angleOffsets = [0, 0.35, -0.35, 0.7, -0.7, 1.15, -1.15, Math.PI / 2, -Math.PI / 2];
-          const radii = solution.topic === "scales" ? [4.2, 6.2, 8.8, 11.5] : [10, 14.5, 19.5, 25];
+          if (!suppressInlineLabel && label) {
+            const angleOffsets = [0, 0.35, -0.35, 0.7, -0.7, 1.15, -1.15, Math.PI / 2, -Math.PI / 2];
+            const radii = solution.topic === "scales" ? [4.2, 6.2, 8.8, 11.5] : [10, 14.5, 19.5, 25];
 
-          let found = false;
-          for (const requireOut of solution.topic === "scales" ? [false] : [true, false]) {
-            for (const r of radii) {
-              for (const ao of angleOffsets) {
-                const ang = baseAng + ao;
-                const cx = pos[0] + r * Math.cos(ang);
-                const cy = pos[1] + r * Math.sin(ang);
-                if (!collides(cx, cy, bw, bh, el.view, requireOut)) {
-                  chosenPos = [cx, cy];
-                  found = true;
-                  break;
+            let found = false;
+            const passes: [boolean, boolean][] =
+              solution.topic === "scales"
+                ? [[false, false]]
+                : [
+                    [true, true],
+                    [true, false],
+                    [false, false],
+                  ];
+            for (const [requireOut, segChk] of passes) {
+              for (const r of radii) {
+                for (const ao of angleOffsets) {
+                  const ang = baseAng + ao;
+                  const cx = pos[0] + r * Math.cos(ang);
+                  const cy = pos[1] + r * Math.sin(ang);
+                  if (!collides(cx, cy, bw, bh, el.view, requireOut, segChk)) {
+                    chosenPos = [cx, cy];
+                    found = true;
+                    break;
+                  }
                 }
+                if (found) break;
               }
               if (found) break;
             }
-            if (found) break;
+            placedBoxes.push({ x: chosenPos[0], y: chosenPos[1], w: bw, h: bh });
           }
 
-          placedBoxes.push({ x: chosenPos[0], y: chosenPos[1], w: bw, h: bh });
           const anchor: "start" | "end" | "middle" =
             chosenPos[0] - pos[0] > 2 ? "start" : chosenPos[0] - pos[0] < -2 ? "end" : "middle";
 
@@ -363,6 +590,122 @@ export const Projection2DViewer = React.memo(
             color,
             step: el.step,
             textAnchor: anchor,
+            suppressInlineLabel,
+          });
+        });
+
+        // Build explicit + fallback outside leader callouts (collision-free against all geometry and labels)
+        const rawCallouts: Projection2DElement[] = allInView.filter((el) => el.kind === "callout");
+        if (
+          showXY &&
+          isOrthographicTopic &&
+          !rawCallouts.some((c) => String((c.data as Record<string, unknown>).text || "").toLowerCase().includes("xy"))
+        ) {
+          rawCallouts.push({
+            kind: "callout",
+            view: "front",
+            step: 1,
+            data: {
+              target: [overallGeomMinX - 18, 0.0],
+              text: "XY Reference Line",
+              color: "#0F172A",
+              preferSide: "left",
+            },
+          });
+        }
+
+        rawCallouts.forEach((el, cIdx) => {
+          if (el.step > currentStep) return;
+          const d = el.data as Record<string, unknown>;
+          const target = mapPt((d.target as number[]) || [0, 0], el.view);
+          const text = String(d.text || "");
+          if (!text) return;
+          const color = resolveWhite2DColor(d.color as string | undefined, "solid", el.view, inkMode);
+          const preferSide = (d.preferSide as string) || "right";
+          const bw = Math.max(14, text.length * 2.15);
+          const bh = 5.4;
+
+          const baseAnglesByPref: Record<string, number[]> = {
+            left: [Math.PI, Math.PI * 0.84, -Math.PI * 0.84, Math.PI * 0.68, -Math.PI * 0.68, -Math.PI * 0.5, Math.PI * 0.5, 0],
+            right: [0, -0.32, 0.32, -0.65, 0.65, -Math.PI * 0.5, Math.PI * 0.5, Math.PI],
+            top: [-Math.PI * 0.5, -Math.PI * 0.68, -Math.PI * 0.32, Math.PI, 0, Math.PI * 0.5],
+            bottom: [Math.PI * 0.5, Math.PI * 0.68, Math.PI * 0.32, Math.PI, 0, -Math.PI * 0.5],
+          };
+          const dirs = baseAnglesByPref[preferSide] || baseAnglesByPref.right;
+          const radii = [16, 23, 31, 40, 50, 62];
+
+          let chosenBoxCenter: [number, number] = [
+            target[0] + (preferSide === "left" ? -(bw / 2 + 16) : preferSide === "right" ? bw / 2 + 16 : 0),
+            target[1] + (preferSide === "top" ? -16 : preferSide === "bottom" ? 16 : 0),
+          ];
+          let chosenAnchor: "start" | "end" | "middle" =
+            preferSide === "left" ? "end" : preferSide === "right" ? "start" : "middle";
+
+          let found = false;
+          for (const checkSeg of [true, false]) {
+            for (const r of radii) {
+              for (const ang of dirs) {
+                const cosA = Math.cos(ang);
+                const sinA = Math.sin(ang);
+                // Offset horizontally by half text width so text starts/ends outside the elbow instead of crossing center
+                const elbowX = target[0] + r * cosA;
+                const elbowY = target[1] + r * sinA;
+                let anchor: "start" | "end" | "middle" = "middle";
+                let bx = elbowX;
+                if (cosA < -0.25) {
+                  anchor = "end";
+                  bx = elbowX - bw * 0.5 - 3.5;
+                } else if (cosA > 0.25) {
+                  anchor = "start";
+                  bx = elbowX + bw * 0.5 + 3.5;
+                }
+                const by = elbowY;
+                // Avoid placing non-XY callout text right across the XY reference line unless it clears XY margin
+                const hitsXY = by - bh / 2 < 4.5 && by + bh / 2 > -4.5;
+                if (hitsXY) continue;
+                const hitsGeomBox =
+                  bx + bw / 2 > overallGeomMinX - 2 &&
+                  bx - bw / 2 < overallGeomMaxX + 2 &&
+                  by + bh / 2 > overallGeomMinY - 2 &&
+                  by - bh / 2 < overallGeomMaxY + 2;
+                if (checkSeg && hitsGeomBox) continue;
+
+                if (!collides(bx, by, bw, bh, "callout", false, checkSeg, target)) {
+                  chosenBoxCenter = [bx, by];
+                  chosenAnchor = anchor;
+                  found = true;
+                  break;
+                }
+              }
+              if (found) break;
+            }
+            if (found) break;
+          }
+
+          placedBoxes.push({ x: chosenBoxCenter[0], y: chosenBoxCenter[1], w: bw, h: bh });
+          const textX =
+            chosenAnchor === "start"
+              ? chosenBoxCenter[0] - bw * 0.5
+              : chosenAnchor === "end"
+              ? chosenBoxCenter[0] + bw * 0.5
+              : chosenBoxCenter[0];
+          const shelfX =
+            chosenAnchor === "start"
+              ? textX - 3.2
+              : chosenAnchor === "end"
+              ? textX + 3.2
+              : chosenBoxCenter[0];
+
+          calloutAnnotations.push({
+            idx: cIdx,
+            view: el.view,
+            target,
+            elbow: [shelfX, chosenBoxCenter[1]],
+            labelPos: [textX, chosenBoxCenter[1]],
+            text,
+            color,
+            step: el.step,
+            textAnchor: chosenAnchor,
           });
         });
 
@@ -436,9 +779,26 @@ export const Projection2DViewer = React.memo(
         }
         for (const ann of annotations) {
           expand(ann.pos[0], ann.pos[1]);
-          const labelPad = Math.max(8, ann.label.length * 2.5);
-          expand(ann.labelPos[0] - labelPad, ann.labelPos[1] - 5);
-          expand(ann.labelPos[0] + labelPad, ann.labelPos[1] + 5);
+          if (!ann.suppressInlineLabel && ann.label) {
+            const labelPad = Math.max(8, ann.label.length * 2.5);
+            expand(ann.labelPos[0] - labelPad, ann.labelPos[1] - 5);
+            expand(ann.labelPos[0] + labelPad, ann.labelPos[1] + 5);
+          }
+        }
+        for (const callout of calloutAnnotations) {
+          expand(callout.target[0], callout.target[1]);
+          expand(callout.elbow[0], callout.elbow[1]);
+          const fullW = Math.max(14, callout.text.length * 2.35);
+          if (callout.textAnchor === "start") {
+            expand(callout.labelPos[0] - 2, callout.labelPos[1] - 5);
+            expand(callout.labelPos[0] + fullW, callout.labelPos[1] + 5);
+          } else if (callout.textAnchor === "end") {
+            expand(callout.labelPos[0] - fullW, callout.labelPos[1] - 5);
+            expand(callout.labelPos[0] + 2, callout.labelPos[1] + 5);
+          } else {
+            expand(callout.labelPos[0] - fullW * 0.5, callout.labelPos[1] - 5);
+            expand(callout.labelPos[0] + fullW * 0.5, callout.labelPos[1] + 5);
+          }
         }
 
         if (!Number.isFinite(minX)) {
@@ -518,7 +878,7 @@ export const Projection2DViewer = React.memo(
         const outerPad = Math.max(4, Math.min(frame.w, frame.h) * 0.025);
 
         const visibleNonPoints = allInView.filter((el) => {
-          if (el.kind === "point" || el.step > currentStep) return false;
+          if (el.kind === "point" || el.kind === "callout" || el.step > currentStep) return false;
           if (el.kind === "line") {
             const st = ((el.data as Record<string, unknown>).style as string) || "solid";
             if ((st === "projector" || st === "construction") && !showProjectors) return false;
@@ -549,11 +909,12 @@ export const Projection2DViewer = React.memo(
           sideOffsetX: computedSideOffsetX,
           nonPointElements: visibleNonPoints,
           placedAnnotations: annotations.filter((a) => a.step <= currentStep),
+          placedCallouts: calloutAnnotations,
           stepAnimMap: animOrder,
           stepAnimTotal: animCount,
           padTopReserved: padTop,
         };
-      }, [solution, activeView, currentStep, showXY, showProjectors]);
+      }, [solution, activeView, currentStep, showXY, showProjectors, isOrthographicTopic, inkMode]);
 
     if (!solution) {
       return (
@@ -643,7 +1004,7 @@ export const Projection2DViewer = React.memo(
         const end = toSvg(d.end as number[], el.view);
         const style = (d.style as string) || "solid";
 
-        const strokeColor = resolveWhite2DColor(d.color as string | undefined, style, el.view);
+        const strokeColor = resolveWhite2DColor(d.color as string | undefined, style, el.view, inkMode);
         const strokeDasharray =
           style === "dashed"
             ? "2.3 1.5"
@@ -677,10 +1038,11 @@ export const Projection2DViewer = React.memo(
 
         const arrowMarkerForColor = (hex: string): string => {
           const low = hex.toLowerCase();
+          if (low === "#0f172a") return "arrowBlack";
           if (low === "#dc2626" || low === "#e11d48") return "arrowRed";
           if (low === "#1d4ed8" || low === "#2563eb" || low === "#0369a1") return "arrowBlue";
           if (low === "#047857" || low === "#059669") return "arrowGreen";
-          if (low === "#334155" || low === "#0f172a") return "arrowSlate";
+          if (low === "#334155") return "arrowSlate";
           return "arrow";
         };
         const markerName = arrowMarkerForColor(strokeColor);
@@ -713,11 +1075,13 @@ export const Projection2DViewer = React.memo(
       if (el.kind === "polygon" || el.kind === "hatch_polygon") {
         const pts = (d.points as number[][]).map((p) => toSvg(p, el.view));
         const ptsStr = pts.map((p) => `${p[0]},${p[1]}`).join(" ");
-        const strokeColor = resolveWhite2DColor(d.color as string | undefined, "solid", el.view);
+        const strokeColor = resolveWhite2DColor(d.color as string | undefined, "solid", el.view, inkMode);
         const fill =
           el.kind === "hatch_polygon"
-            ? "url(#hatch45)"
-            : d.fill === "none"
+            ? inkMode === "bw"
+              ? "url(#hatch45Bw)"
+              : "url(#hatch45)"
+            : d.fill === "none" || inkMode === "bw"
             ? "none"
             : `${strokeColor}14`;
         const polyAnimStyle = isCurrent
@@ -751,7 +1115,7 @@ export const Projection2DViewer = React.memo(
       if (el.kind === "text") {
         const pos = toSvg(d.pos as number[], el.view);
         const text = (d.text as string) || "";
-        const fillColor = resolveWhite2DColor(d.color as string | undefined, undefined, el.view);
+        const fillColor = resolveWhite2DColor(d.color as string | undefined, undefined, el.view, inkMode);
         const fontSize =
           typeof d.fontSize === "number"
             ? Math.max(2.75, Math.min(3.75, d.fontSize * 0.41))
@@ -794,20 +1158,36 @@ export const Projection2DViewer = React.memo(
         const mid: [number, number] = [(s2[0] + e2[0]) / 2, (s2[1] + e2[1]) / 2];
 
         const customColor = d.color as string | undefined;
-        const dimColor = customColor
-          ? resolveWhite2DColor(customColor, "solid", el.view)
-          : "#B45309";
-        const extColor = customColor ? dimColor : "#D97706";
+        const dimColor =
+          inkMode === "bw"
+            ? "#0F172A"
+            : customColor
+            ? resolveWhite2DColor(customColor, "solid", el.view, inkMode)
+            : "#B45309";
+        const extColor =
+          inkMode === "bw" ? "#475569" : customColor ? dimColor : "#D97706";
         const isSolidExt = d.extStyle === "solid" || (customColor && customColor.toLowerCase() === "#dc2626");
         const hideExt = d.extStyle === "none";
         const dimMarkerId =
-          dimColor.toLowerCase() === "#dc2626"
+          dimColor.toLowerCase() === "#0f172a"
+            ? "arrowBlack"
+            : dimColor.toLowerCase() === "#dc2626"
             ? "arrowRed"
             : dimColor.toLowerCase() === "#1d4ed8"
             ? "arrowBlue"
             : dimColor.toLowerCase() === "#047857"
             ? "arrowGreen"
             : "arrow";
+
+        const isVerticalDim = Math.abs(s2[0] - e2[0]) < Math.abs(s2[1] - e2[1]) * 0.45;
+        const dimSide = s2[0] <= start[0] ? -1 : 1;
+        const dimTextX = isVerticalDim ? mid[0] + dimSide * 2.0 : mid[0];
+        const dimTextY = isVerticalDim ? mid[1] : mid[1] - 2.3;
+        const dimAnchor: "start" | "middle" | "end" = isVerticalDim
+          ? dimSide < 0
+            ? "end"
+            : "start"
+          : "middle";
 
         return (
           <g key={`dim_${idx}`}>
@@ -819,7 +1199,7 @@ export const Projection2DViewer = React.memo(
                   x2={s2[0]}
                   y2={s2[1]}
                   stroke={extColor}
-                  strokeWidth={isSolidExt ? 0.34 : 0.18}
+                  strokeWidth={isSolidExt ? 0.3 : 0.18}
                   strokeDasharray={isSolidExt ? undefined : "1.4 1.4"}
                 />
                 <line
@@ -828,7 +1208,7 @@ export const Projection2DViewer = React.memo(
                   x2={e2[0]}
                   y2={e2[1]}
                   stroke={extColor}
-                  strokeWidth={isSolidExt ? 0.34 : 0.18}
+                  strokeWidth={isSolidExt ? 0.3 : 0.18}
                   strokeDasharray={isSolidExt ? undefined : "1.4 1.4"}
                 />
               </>
@@ -839,22 +1219,23 @@ export const Projection2DViewer = React.memo(
               x2={e2[0]}
               y2={e2[1]}
               stroke={dimColor}
-              strokeWidth={customColor ? 0.38 : 0.24}
+              strokeWidth={customColor ? 0.36 : 0.24}
               markerStart={`url(#${dimMarkerId})`}
               markerEnd={`url(#${dimMarkerId})`}
             />
             <text
-              x={mid[0]}
-              y={mid[1] - 2.3}
-              fill={customColor ? dimColor : "#92400E"}
-              stroke={customColor ? dimColor : "#92400E"}
+              x={dimTextX}
+              y={dimTextY}
+              fill={inkMode === "bw" ? "#0F172A" : customColor ? dimColor : "#92400E"}
+              stroke={inkMode === "bw" ? "#0F172A" : customColor ? dimColor : "#92400E"}
               strokeWidth={0.14}
               strokeLinejoin="round"
               paintOrder="stroke"
               fontSize={customColor ? 3.45 : 3.3}
               fontFamily="monospace"
               fontWeight="400"
-              textAnchor="middle"
+              textAnchor={dimAnchor}
+              dominantBaseline={isVerticalDim ? "central" : "auto"}
             >
               {label}
             </text>
@@ -938,6 +1319,26 @@ export const Projection2DViewer = React.memo(
             >
               <line x1="0" y1="0" x2="0" y2="6" stroke="#D97706" strokeWidth="0.75" />
             </pattern>
+            <pattern
+              id="hatch45Bw"
+              width="6"
+              height="6"
+              patternTransform="rotate(45 0 0)"
+              patternUnits="userSpaceOnUse"
+            >
+              <line x1="0" y1="0" x2="0" y2="6" stroke="#334155" strokeWidth="0.6" />
+            </pattern>
+            <marker
+              id="arrowBlack"
+              viewBox="0 0 10 10"
+              refX="9.5"
+              refY="5"
+              markerWidth="3.2"
+              markerHeight="3.2"
+              orient="auto-start-reverse"
+            >
+              <path d="M 0 1.8 L 10 5 L 0 8.2 z" fill="#0F172A" />
+            </marker>
             <marker
               id="arrow"
               viewBox="0 0 10 10"
@@ -1004,6 +1405,17 @@ export const Projection2DViewer = React.memo(
             >
               <path d="M 0 1.5 L 10 5 L 0 8.5 z" fill="#2563EB" />
             </marker>
+            <marker
+              id="leaderArrowBlack"
+              viewBox="0 0 10 10"
+              refX="9.2"
+              refY="5"
+              markerWidth="3.0"
+              markerHeight="3.0"
+              orient="auto"
+            >
+              <path d="M 0 1.6 L 10 5 L 0 8.4 z" fill="#0F172A" />
+            </marker>
           </defs>
 
           {/* Pure white drafting sheet & continuous large graph paper grid */}
@@ -1058,8 +1470,8 @@ export const Projection2DViewer = React.memo(
                   <text
                     x={sheetFrame.x + 5.5}
                     y={sheetFrame.y + 7.5}
-                    fill="#BE185D"
-                    stroke="#BE185D"
+                    fill={inkMode === "bw" ? "#0F172A" : "#BE185D"}
+                    stroke={inkMode === "bw" ? "#0F172A" : "#BE185D"}
                     strokeWidth={0.12}
                     paintOrder="stroke"
                     fontSize={3.45}
@@ -1075,8 +1487,8 @@ export const Projection2DViewer = React.memo(
                   <text
                     x={sheetFrame.x + 5.5}
                     y={sheetFrame.y + sheetFrame.h - 6.5}
-                    fill="#047857"
-                    stroke="#047857"
+                    fill={inkMode === "bw" ? "#0F172A" : "#047857"}
+                    stroke={inkMode === "bw" ? "#0F172A" : "#047857"}
                     strokeWidth={0.12}
                     paintOrder="stroke"
                     fontSize={3.45}
@@ -1249,16 +1661,20 @@ export const Projection2DViewer = React.memo(
                   />
                 )}
 
-                {showLabels && ann.label && (
+                {showLabels && !ann.suppressInlineLabel && ann.label && (
                   <>
                     <line
                       x1={ann.labelPos[0]}
                       y1={ann.labelPos[1]}
                       x2={arrowEnd[0]}
                       y2={arrowEnd[1]}
-                      stroke={isHighlighted ? "#2563EB" : "#64748B"}
-                      strokeWidth={isHighlighted ? 0.55 : 0.28}
-                      markerEnd="url(#leaderArrow)"
+                      stroke={isHighlighted ? "#2563EB" : inkMode === "bw" ? "#334155" : "#64748B"}
+                      strokeWidth={isHighlighted ? 0.55 : 0.26}
+                      markerEnd={
+                        inkMode === "bw" && !isHighlighted
+                          ? "url(#leaderArrowBlack)"
+                          : "url(#leaderArrow)"
+                      }
                     />
                     <text
                       x={
@@ -1283,6 +1699,48 @@ export const Projection2DViewer = React.memo(
               </g>
             );
           })}
+
+          {/* Outside Engineering Leader Callouts (Thin Arrows, Auto-Repositioned Outside Geometry) */}
+          {showLabels &&
+            placedCallouts.map((c) => {
+              const dx = c.target[0] - c.elbow[0];
+              const dy = c.target[1] - c.elbow[1];
+              const len = Math.hypot(dx, dy) || 1;
+              const arrowEnd: [number, number] = [
+                c.target[0] - (dx / len) * 1.4,
+                c.target[1] - (dy / len) * 1.4,
+              ];
+              return (
+                <g key={`callout_${c.idx}_${c.text}`} pointerEvents="none">
+                  <polyline
+                    points={`${c.labelPos[0]},${c.labelPos[1]} ${c.elbow[0]},${c.elbow[1]} ${arrowEnd[0]},${arrowEnd[1]}`}
+                    fill="none"
+                    stroke={inkMode === "bw" ? "#334155" : "#475569"}
+                    strokeWidth={0.26}
+                    markerEnd={inkMode === "bw" ? "url(#leaderArrowBlack)" : "url(#leaderArrow)"}
+                  />
+                  <text
+                    x={
+                      c.labelPos[0] +
+                      (c.textAnchor === "start" ? 1.2 : c.textAnchor === "end" ? -1.2 : 0)
+                    }
+                    y={c.labelPos[1]}
+                    fill={c.color}
+                    stroke={c.color}
+                    strokeWidth={0.12}
+                    strokeLinejoin="round"
+                    paintOrder="stroke"
+                    fontSize={3.15}
+                    fontFamily="monospace"
+                    fontWeight="400"
+                    textAnchor={c.textAnchor}
+                    dominantBaseline="central"
+                  >
+                    {c.text}
+                  </text>
+                </g>
+              );
+            })}
 
           {/* Compact Top-Right Corner Given Data Box (Scales Only, Clear of Construction) */}
           {solution.topic === "scales" && currentStep >= 1 && showLabels && (() => {
@@ -1483,7 +1941,7 @@ export const Projection2DViewer = React.memo(
         >
           <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 pointer-events-none">
             <span className="flex items-center gap-1">
-              <span className="w-3 h-[2px] bg-[#1D4ED8] inline-block" /> Obj
+              <span className={`w-3 h-[2px] inline-block ${inkMode === "bw" ? "bg-[#0F172A]" : "bg-[#1D4ED8]"}`} /> Obj
             </span>
             <span className="flex items-center gap-1">
               <span className="w-3 h-0 border-t-[1.5px] border-dashed border-[#475569] inline-block" /> Hid
@@ -1492,16 +1950,28 @@ export const Projection2DViewer = React.memo(
               <span className="w-3 h-0 border-t border-dotted border-[#64748B] inline-block" /> Proj
             </span>
             <span className="hidden sm:flex items-center gap-1">
-              <span className="w-3 h-0 border-t border-dashed border-[#D97706] inline-block" /> Dim
+              <span className={`w-3 h-0 border-t border-dashed inline-block ${inkMode === "bw" ? "border-[#334155]" : "border-[#D97706]"}`} /> Dim
             </span>
             {solution.topic !== "scales" && (
-              <span className="pl-1.5 border-l border-[#E2E8F0] text-[#1D4ED8]">
+              <span className={`pl-1.5 border-l border-[#E2E8F0] ${inkMode === "bw" ? "text-[#0F172A]" : "text-[#1D4ED8]"}`}>
                 MM
               </span>
             )}
           </div>
 
           <div className="flex items-center gap-0.5 bg-white border border-[#E2E8F0] rounded-md p-0.5 text-[10px] sm:text-[11px] font-mono text-[#0F172A] ml-auto">
+            <button
+              type="button"
+              onClick={() => setInkMode((m) => (m === "bw" ? "color" : "bw"))}
+              className={`min-h-[28px] px-2 py-1 rounded border-r border-[#E2E8F0] text-[10px] font-mono transition-colors ${
+                inkMode === "bw"
+                  ? "bg-[#0F172A] text-white"
+                  : "bg-[#EFF6FF] text-[#1D4ED8]"
+              }`}
+              title="Toggle Monochrome Engineering Ink / Color View Planes"
+            >
+              {inkMode === "bw" ? "B&W" : "Color"}
+            </button>
             <button
               type="button"
               onClick={() => setZoom((z) => Math.min(8, Number((z * 1.25).toFixed(2))))}

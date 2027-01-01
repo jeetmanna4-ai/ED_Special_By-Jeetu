@@ -93,6 +93,32 @@ def _validate_extracted_constraints(topic: Optional[str], p: Dict[str, Any]) -> 
     return True
 
 
+def _normalize_hp_pos(raw: Any, fallback: str = "above") -> str:
+    if not isinstance(raw, str):
+        return fallback
+    s = re.sub(r"[-_]+", " ", raw.strip().lower())
+    if "below" in s:
+        return "below"
+    if "above" in s:
+        return "above"
+    if re.search(r"\b(on|in)\b", s):
+        return "on"
+    return fallback
+
+
+def _normalize_vp_pos(raw: Any, fallback: str = "in_front") -> str:
+    if not isinstance(raw, str):
+        return fallback
+    s = re.sub(r"[-_]+", " ", raw.strip().lower())
+    if "behind" in s or "back" in s:
+        return "behind"
+    if "front" in s or "ahead" in s or "before" in s:
+        return "in_front"
+    if re.search(r"\b(on|in)\b", s):
+        return "on"
+    return fallback
+
+
 def _normalize_and_validate_result(res: InterpretationResult, source_text: str) -> InterpretationResult:
     """
     Immutable Question-to-Solution Guard & Confidence Calibration:
@@ -100,8 +126,8 @@ def _normalize_and_validate_result(res: InterpretationResult, source_text: str) 
     substitute a different solid type, resting condition, angle, or dimension,
     and calibrate confidence strictly based on verified extraction completeness.
     """
-    p = dict(res.parameters or {})
-    # Map common LLM key aliases to exact engine keys
+    p = {k: v for k, v in dict(res.parameters or {}).items() if v is not None}
+    # Map common LLM key aliases and directional hints to exact engine keys
     alias_map = {
         "base_side_mm": "base_size",
         "base_side": "base_size",
@@ -114,10 +140,22 @@ def _normalize_and_validate_result(res: InterpretationResult, source_text: str) 
         "inclination_hp_deg": "axis_hp_deg",
         "inclination_vp_deg": "axis_vp_deg",
         "resting_face": "resting_on",
+        "point": "label",
+        "point_label": "label",
+        "pointLabel": "label",
+        "hpPosition": "hp_pos",
+        "hp_position": "hp_pos",
+        "vpPosition": "vp_pos",
+        "vp_position": "vp_pos",
+        "heightAboveHP": "hp_dist",
         "distance_above_HP_mm": "hp_dist",
         "distance_below_HP_mm": "hp_dist",
+        "depthBelowHP": "hp_dist",
+        "distanceFromVP": "vp_dist",
         "distance_in_front_of_VP_mm": "vp_dist",
         "distance_behind_VP_mm": "vp_dist",
+        "start_hp_position": "start_hp_pos",
+        "start_vp_position": "start_vp_pos",
         "true_length_mm": "true_length",
         "major_axis_mm": "major_axis",
         "minor_axis_mm": "minor_axis",
@@ -126,6 +164,15 @@ def _normalize_and_validate_result(res: InterpretationResult, source_text: str) 
         "point_start": "label_start",
         "point_end": "label_end",
     }
+    if "distance_below_HP_mm" in p or "depthBelowHP" in p:
+        p.setdefault("hp_pos", "below")
+    elif "distance_above_HP_mm" in p or "heightAboveHP" in p:
+        p.setdefault("hp_pos", "above")
+    if "distance_behind_VP_mm" in p:
+        p.setdefault("vp_pos", "behind")
+    elif "distance_in_front_of_VP_mm" in p:
+        p.setdefault("vp_pos", "in_front")
+
     for alias, canonical in alias_map.items():
         if alias in p and canonical not in p:
             p[canonical] = p[alias]
@@ -306,10 +353,10 @@ def _normalize_and_validate_result(res: InterpretationResult, source_text: str) 
             p["sides"] = int(_coerce_float(det_p.get("sides"), 4.0))
 
     if res.topic == "points":
-        if p.get("hp_pos") not in ("above", "below", "on"):
-            p["hp_pos"] = "above"
-        if p.get("vp_pos") not in ("in_front", "behind", "on"):
-            p["vp_pos"] = "in_front"
+        p["hp_pos"] = _normalize_hp_pos(p.get("hp_pos"), "above")
+        p["vp_pos"] = _normalize_vp_pos(p.get("vp_pos"), "in_front")
+        p["hp_dist"] = 0.0 if p["hp_pos"] == "on" else max(0.0, _coerce_float(p.get("hp_dist"), 30.0))
+        p["vp_dist"] = 0.0 if p["vp_pos"] == "on" else max(0.0, _coerce_float(p.get("vp_dist"), 40.0))
         if p.get("label"):
             p["label"] = str(p["label"]).strip().upper()[:2] or "A"
 
@@ -318,6 +365,8 @@ def _normalize_and_validate_result(res: InterpretationResult, source_text: str) 
             p["label_start"] = str(p["label_start"]).strip().upper()[:2] or "A"
         if p.get("label_end"):
             p["label_end"] = str(p["label_end"]).strip().upper()[:2] or "B"
+        p["start_hp_pos"] = _normalize_hp_pos(p.get("start_hp_pos"), "above")
+        p["start_vp_pos"] = _normalize_vp_pos(p.get("start_vp_pos"), "in_front")
 
     if res.topic == "isometric_orthographic":
         allowed_blocks = ("l_bracket", "stepped_block", "isometric_cube", "isometric_cylinder", "isometric_cone", "isometric_circle")
@@ -454,8 +503,8 @@ class NvidiaEngineeringIntelligence:
             "scales={scale_type(plain|diagonal|vernier|comparative|scale_of_chords), rf_numerator, rf_denominator, rf_derivation, max_length_value, max_unit, target_reading}; "
             "conics={conic_type(ellipse|parabola|hyperbola), method(concentric_circle|rectangle|focus_directrix|arcs_of_circles|tangent_method|rectangular_hyperbola), major_axis, minor_axis, base_width, height, eccentricity}; "
             "curves={curve_type, radius, directing_radius, pitch, turns, sides}; "
-            "points={label, hp_dist, hp_pos(above|below|on), vp_dist, vp_pos(in_front|behind|on)}; "
-            "lines={label_start, label_end, true_length, theta_deg, phi_deg, start_hp_dist, start_vp_dist, convention}; "
+            "points={label, hp_dist, hp_pos(above|below|on), vp_dist, vp_pos(in_front|behind|on), convention}; "
+            "lines={label_start, label_end, true_length, theta_deg, phi_deg, start_hp_dist, start_hp_pos(above|below|on), start_vp_dist, start_vp_pos(in_front|behind|on), convention}; "
             "planes={shape, size, width, theta_hp_deg, phi_vp_deg, convention}; "
             "solids={solid_type, base_size, height, axis_hp_deg, axis_vp_deg, resting_on(base|rectangular_face|generator|edge), convention}; "
             "sections={solid_type, base_size, height, section_angle_hp_deg, section_height_z, convention}; "

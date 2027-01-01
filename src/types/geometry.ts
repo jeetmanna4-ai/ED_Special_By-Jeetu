@@ -99,7 +99,7 @@ export interface GeometryLabel {
 }
 
 export interface Projection2DElement {
-  kind: "line" | "circle" | "polygon" | "point" | "dimension" | "angle" | "text" | "hatch_polygon";
+  kind: "line" | "circle" | "polygon" | "point" | "dimension" | "angle" | "text" | "hatch_polygon" | "callout";
   view: "front" | "top" | "side" | "true_shape" | "development";
   data: Record<string, unknown>;
   step: number;

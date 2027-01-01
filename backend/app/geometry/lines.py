@@ -14,6 +14,7 @@ Computes:
 """
 
 import math
+import re
 from typing import Literal, Optional
 import numpy as np
 from .schemas import (
@@ -30,6 +31,28 @@ from .schemas import (
 from .core import project_3d_to_2d_sheet, project_point_on_hp, project_point_on_vp, project_point_on_xy
 
 
+def _canon_line_hp_pos(raw: str) -> Literal["above", "below", "on"]:
+    s = re.sub(r"[-_]+", " ", str(raw or "above").strip().lower())
+    if "below" in s:
+        return "below"
+    if "above" in s:
+        return "above"
+    if re.search(r"\b(on|in)\b", s):
+        return "on"
+    return "above"
+
+
+def _canon_line_vp_pos(raw: str) -> Literal["in_front", "behind", "on"]:
+    s = re.sub(r"[-_]+", " ", str(raw or "in_front").strip().lower())
+    if "behind" in s or "back" in s:
+        return "behind"
+    if "front" in s or "ahead" in s or "before" in s:
+        return "in_front"
+    if re.search(r"\b(on|in)\b", s):
+        return "on"
+    return "in_front"
+
+
 def solve_line_projection(
     label_start: str = "A",
     label_end: str = "B",
@@ -38,6 +61,8 @@ def solve_line_projection(
     phi_deg: float = 45.0,    # True inclination with VP
     start_hp_dist: float = 15.0,
     start_vp_dist: float = 20.0,
+    start_hp_pos: str = "above",
+    start_vp_pos: str = "in_front",
     x_start: float = -30.0,
     convention: Literal["first_angle", "third_angle"] = "first_angle",
 ) -> GeometrySolution:
@@ -48,19 +73,26 @@ def solve_line_projection(
             f"Geometric impossibility: theta + phi ({theta_deg + phi_deg:.1f}°) cannot exceed 90° for a straight line in 3D."
         )
 
+    canon_hp = _canon_line_hp_pos(start_hp_pos)
+    canon_vp = _canon_line_vp_pos(start_vp_pos)
+    hp_d = 0.0 if canon_hp == "on" else max(0.0, float(start_hp_dist))
+    vp_d = 0.0 if canon_vp == "on" else max(0.0, float(start_vp_dist))
+    z_start = 0.0 if canon_hp == "on" else (hp_d if canon_hp == "above" else -hp_d)
+    y_start = 0.0 if canon_vp == "on" else (vp_d if canon_vp == "in_front" else -vp_d)
+
     theta = math.radians(theta_deg)
     phi = math.radians(phi_deg)
 
     # Direction cosines in 3D:
-    # sin(theta) = dz / L  => dz = L * sin(theta)
-    # sin(phi)   = dy / L  => dy = L * sin(phi)
-    # dx = sqrt(L^2 - dy^2 - dz^2) = L * sqrt(max(0, 1 - sin^2(theta) - sin^2(phi)))
-    dz = true_length * math.sin(theta)
-    dy = true_length * math.sin(phi)
+    # sin(theta) = |dz| / L, sin(phi) = |dy| / L, dx = sqrt(L^2 - dy^2 - dz^2)
+    z_dir = -1.0 if canon_hp == "below" else 1.0
+    y_dir = -1.0 if canon_vp == "behind" else 1.0
+    dz = z_dir * true_length * math.sin(theta)
+    dy = y_dir * true_length * math.sin(phi)
     dx_sq = max(0.0, true_length**2 - dy**2 - dz**2)
     dx = math.sqrt(dx_sq)
 
-    A = [float(x_start), float(start_vp_dist), float(start_hp_dist)]
+    A = [float(x_start), y_start, z_start]
     B = [round(A[0] + dx, 4), round(A[1] + dy, 4), round(A[2] + dz, 4)]
 
     # Exact 3D projections
@@ -187,8 +219,8 @@ def solve_line_projection(
     fv_sign = 1.0 if convention == "first_angle" else -1.0
     tv_sign = -1.0 if convention == "first_angle" else 1.0
 
-    b1_fv_2d = [round(A[0] + true_length * math.cos(theta), 3), round(fv_sign * (start_hp_dist + true_length * math.sin(theta)), 3)]
-    b1_tv_2d = [round(A[0] + true_length * math.cos(phi), 3), round(tv_sign * (start_vp_dist + true_length * math.sin(phi)), 3)]
+    b1_fv_2d = [round(A[0] + true_length * math.cos(theta), 3), round(a_fv_2d[1] + fv_sign * z_dir * true_length * math.sin(theta), 3)]
+    b1_tv_2d = [round(A[0] + true_length * math.cos(phi), 3), round(a_tv_2d[1] + tv_sign * y_dir * true_length * math.sin(phi), 3)]
     pl_end_2d = [b1_fv_2d[0], a_tv_2d[1]]
     el_end_2d = [b1_tv_2d[0], a_fv_2d[1]]
 
@@ -267,14 +299,39 @@ def solve_line_projection(
             Projection2DElement(kind="point", view="front", data={"pos": vt_2d, "label": "v' (VT)", "color": "#fb923c"}, step=7),
         ])
 
-    # Step 8: Dimensions & Angle labels (with explicit mm units)
+    # Step 8: Dimensions, outside callouts & Angle labels (with explicit mm units)
+    def _line_dim_off(target_y: float, dist: float) -> float:
+        return -dist if target_y >= 0 else dist
+
+    same_side_xy = (a_fv_2d[1] * a_tv_2d[1]) > 0
+    if hp_d > 1e-6:
+        projections_2d.append(
+            Projection2DElement(
+                kind="dimension",
+                view="front",
+                data={"start": [A[0], 0.0], "end": a_fv_2d, "label": f"{hp_d:.0f} mm", "offset": _line_dim_off(a_fv_2d[1], 12.0)},
+                step=8,
+            )
+        )
+    if vp_d > 1e-6:
+        projections_2d.append(
+            Projection2DElement(
+                kind="dimension",
+                view="top",
+                data={"start": [A[0], 0.0], "end": a_tv_2d, "label": f"{vp_d:.0f} mm", "offset": _line_dim_off(a_tv_2d[1], 24.0 if same_side_xy else 12.0)},
+                step=8,
+            )
+        )
+    fv_mid = [(a_fv_2d[0] + b_fv_2d[0]) / 2.0, (a_fv_2d[1] + b_fv_2d[1]) / 2.0]
+    tv_mid = [(a_tv_2d[0] + b_tv_2d[0]) / 2.0, (a_tv_2d[1] + b_tv_2d[1]) / 2.0]
     projections_2d.extend([
-        Projection2DElement(kind="dimension", view="front", data={"start": [A[0], 0.0], "end": a_fv_2d, "label": f"{start_hp_dist:.0f} mm", "offset": -10}, step=8),
-        Projection2DElement(kind="dimension", view="top", data={"start": [A[0], 0.0], "end": a_tv_2d, "label": f"{start_vp_dist:.0f} mm", "offset": -10}, step=8),
-        Projection2DElement(kind="text", view="front", data={"pos": [(a_fv_2d[0] + b1_fv_2d[0]) / 2, (a_fv_2d[1] + b1_fv_2d[1]) / 2 + fv_sign * 5], "text": f"TL={true_length:.0f} mm, θ={theta_deg:.0f}°", "color": "#38bdf8", "fontSize": 6.5}, step=8),
-        Projection2DElement(kind="text", view="top", data={"pos": [(a_tv_2d[0] + b1_tv_2d[0]) / 2, (a_tv_2d[1] + b1_tv_2d[1]) / 2 + tv_sign * 5], "text": f"TL={true_length:.0f} mm, φ={phi_deg:.0f}°", "color": "#38bdf8", "fontSize": 6.5}, step=8),
-        Projection2DElement(kind="text", view="front", data={"pos": [(a_fv_2d[0] + b_fv_2d[0]) / 2, (a_fv_2d[1] + b_fv_2d[1]) / 2 + fv_sign * 6], "text": f"α={alpha_deg:.1f}°", "color": "#f472b6", "fontSize": 6.5}, step=8),
-        Projection2DElement(kind="text", view="top", data={"pos": [(a_tv_2d[0] + b_tv_2d[0]) / 2, (a_tv_2d[1] + b_tv_2d[1]) / 2 + tv_sign * 6], "text": f"β={beta_deg:.1f}°", "color": "#34d399", "fontSize": 6.5}, step=8),
+        Projection2DElement(kind="callout", view="front", data={"target": [A[0] - 18.0, 0.0], "text": "XY Reference Line", "color": "#0F172A", "preferSide": "left"}, step=1),
+        Projection2DElement(kind="callout", view="front", data={"target": fv_mid, "text": f"Front View ({ls_fv}{le_fv})", "color": "#0F172A", "preferSide": "top" if fv_mid[1] >= 0 else "bottom"}, step=6),
+        Projection2DElement(kind="callout", view="top", data={"target": tv_mid, "text": f"Top View ({ls_tv}{le_tv})", "color": "#0F172A", "preferSide": "bottom" if tv_mid[1] <= 0 else "top"}, step=6),
+        Projection2DElement(kind="text", view="front", data={"pos": [a_fv_2d[0] + 0.72 * (b1_fv_2d[0] - a_fv_2d[0]), a_fv_2d[1] + 0.72 * (b1_fv_2d[1] - a_fv_2d[1]) + fv_sign * z_dir * 5], "text": f"TL={true_length:.0f} mm, θ={theta_deg:.0f}°", "color": "#38bdf8", "fontSize": 6.5}, step=8),
+        Projection2DElement(kind="text", view="top", data={"pos": [a_tv_2d[0] + 0.72 * (b1_tv_2d[0] - a_tv_2d[0]), a_tv_2d[1] + 0.72 * (b1_tv_2d[1] - a_tv_2d[1]) + tv_sign * y_dir * 5], "text": f"TL={true_length:.0f} mm, φ={phi_deg:.0f}°", "color": "#38bdf8", "fontSize": 6.5}, step=8),
+        Projection2DElement(kind="text", view="front", data={"pos": [a_fv_2d[0] + 0.36 * (b_fv_2d[0] - a_fv_2d[0]), a_fv_2d[1] + 0.36 * (b_fv_2d[1] - a_fv_2d[1]) - fv_sign * z_dir * 6.5], "text": f"α={alpha_deg:.1f}°", "color": "#f472b6", "fontSize": 6.5}, step=8),
+        Projection2DElement(kind="text", view="top", data={"pos": [a_tv_2d[0] + 0.36 * (b_tv_2d[0] - a_tv_2d[0]), a_tv_2d[1] + 0.36 * (b_tv_2d[1] - a_tv_2d[1]) - tv_sign * y_dir * 6.5], "text": f"β={beta_deg:.1f}°", "color": "#34d399", "fontSize": 6.5}, step=8),
     ])
 
     steps = [
@@ -302,9 +359,11 @@ def solve_line_projection(
     if vt_3d:
         calculations.append(CalculationResult(label="Vertical Trace (VT)", value=f"({vt_3d[0]:.1f}, 0.0, {vt_3d[2]:.1f})", unit="mm"))
 
+    hp_pos_txt = "above HP" if canon_hp == "above" else ("below HP" if canon_hp == "below" else "on HP")
+    vp_pos_txt = "in front of VP" if canon_vp == "in_front" else ("behind VP" if canon_vp == "behind" else "on VP")
     explanation = {
         "interpretation": f"Determine the Front View, Top View, apparent inclinations, and traces of straight line {ls}{le}.",
-        "given": f"TL = {true_length:.1f} mm, θ = {theta_deg:.1f}° to HP, φ = {phi_deg:.1f}° to VP. End {ls} is {start_hp_dist:.1f} mm above HP and {start_vp_dist:.1f} mm in front of VP.",
+        "given": f"TL = {true_length:.1f} mm, θ = {theta_deg:.1f}° to HP, φ = {phi_deg:.1f}° to VP. End {ls} is {hp_d:.1f} mm {hp_pos_txt} and {vp_d:.1f} mm {vp_pos_txt}.",
         "required": f"Front View ({ls_fv}{le_fv}), Top View ({ls_tv}{le_tv}), α, β, and traces.",
         "concept": "When a line is inclined to both HP and VP, neither view shows the true length. The apparent lengths are shorter than TL, and apparent angles α > θ, β > φ.",
         "exam_answer": (

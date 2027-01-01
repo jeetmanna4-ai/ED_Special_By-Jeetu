@@ -618,13 +618,20 @@ def normalize_ed_text(text: str) -> str:
     # Normalize text shorthands & voice typos ("upto" / "measure option 400" -> "up to")
     s = re.sub(r"\bupto\b", "up to", s)
     s = re.sub(r"\b(?:option)\s+(?=\d)", "up to ", s)
-    # Reference plane variants
+    # Reference plane variants & quadrants
     s = re.sub(r"\bhorizontal\s+plane\b|\bh\.p\.?\b|\bh\s+p\b", "hp", s)
     s = re.sub(r"\bvertical\s+plane\b|\bv\.p\.?\b|\bv\s+p\b", "vp", s)
-    s = re.sub(r"\binfront\s+of\b", "in front of", s)
+    s = re.sub(r"\binfront(?:\s+of)?\b", "in front of", s)
+    s = re.sub(r"(?<!\bin\s)\bfront\s+of\s+(?:the\s*)?vp\b", "in front of vp", s)
+    s = re.sub(r"\b(?:ahead\s+of|before)\s+(?:the\s*)?vp\b", "in front of vp", s)
+    s = re.sub(r"\bin\s+back\s+of\s+(?:the\s*)?vp\b", "behind vp", s)
     s = re.sub(r"\bperp(?:endicular)?\.?\s+to\b", "perpendicular to", s)
     s = re.sub(r"\b1st\s+angle\b", "first angle", s)
     s = re.sub(r"\b3rd\s+angle\b", "third angle", s)
+    s = re.sub(r"\b1st\s+quadrant\b|\bquadrant\s*(?:1|i)\b", "first quadrant", s)
+    s = re.sub(r"\b2nd\s+quadrant\b|\bquadrant\s*(?:2|ii)\b", "second quadrant", s)
+    s = re.sub(r"\b3rd\s+quadrant\b|\bquadrant\s*(?:3|iii)\b", "third quadrant", s)
+    s = re.sub(r"\b4th\s+quadrant\b|\bquadrant\s*(?:4|iv)\b", "fourth quadrant", s)
     # Collapse excess whitespace
     s = re.sub(r"\s+", " ", s).strip()
     return s
@@ -1821,13 +1828,55 @@ def parse_ed_text_with_explicit(text: str) -> tuple[InterpretationResult, set[st
         theta_deg = float(hp_ang.group(1)) if hp_ang else (90.0 if "perpendicular to hp" in low else 0.0)
         phi_deg = float(vp_ang.group(1)) if vp_ang else (90.0 if "perpendicular to vp" in low else 0.0)
 
-        hp_d = _extract_dimension_mm(low, [r"(\d+(?:\.\d+)?)\s*(mm|cm)?\s*(?:above|below)\s*(?:the\s*)?hp"])
-        if hp_d is None and re.search(r"(?:in|on|lies\s+on)\s*(?:the\s*)?hp\b", low):
+        hp_d_m = re.search(
+            r"(\d+(?:\.\d+)?)\s*(mm|cm|dm|m)?\s*(above|below|on|from)\s*(?:the\s*)?hp\b",
+            low,
+        ) or re.search(
+            r"(above|below)\s*(?:the\s*)?hp\s*(?:by|at|=)?\s*(\d+(?:\.\d+)?)\s*(mm|cm|dm|m)?",
+            low,
+        )
+        hp_d = None
+        start_hp_pos = "above"
+        if hp_d_m:
+            g1, g2, g3 = hp_d_m.groups()
+            if g1 in ("above", "below"):
+                start_hp_pos = g1
+                hp_d = _to_mm(g2, g3)
+            else:
+                hp_d = _to_mm(g1, g2)
+                if g3 == "below":
+                    start_hp_pos = "below"
+                elif g3 == "on":
+                    start_hp_pos = "on"
+        elif re.search(r"(?:in|on|lies\s+(?:in|on)|resting\s+on)\s*(?:the\s*)?hp\b", low):
             hp_d = 0.0
+            start_hp_pos = "on"
 
-        vp_d = _extract_dimension_mm(low, [r"(\d+(?:\.\d+)?)\s*(mm|cm)?\s*(?:in front of|behind)\s*(?:the\s*)?vp"])
-        if vp_d is None and re.search(r"(?:in|on|lies\s+on)\s*(?:the\s*)?vp\b", low):
+        vp_d_m = re.search(
+            r"(\d+(?:\.\d+)?)\s*(mm|cm|dm|m)?\s*(in front of|behind|on|from)\s*(?:the\s*)?vp\b",
+            low,
+        ) or re.search(
+            r"(in front of|behind)\s*(?:the\s*)?vp\s*(?:by|at|=)?\s*(\d+(?:\.\d+)?)\s*(mm|cm|dm|m)?",
+            low,
+        )
+        vp_d = None
+        start_vp_pos = "in_front"
+        if vp_d_m:
+            g1, g2, g3 = vp_d_m.groups()
+            if g1 in ("in front of", "behind"):
+                start_vp_pos = "behind" if g1 == "behind" else "in_front"
+                vp_d = _to_mm(g2, g3)
+            else:
+                vp_d = _to_mm(g1, g2)
+                if g3 == "behind":
+                    start_vp_pos = "behind"
+                elif g3 == "on":
+                    start_vp_pos = "on"
+                else:
+                    start_vp_pos = "in_front"
+        elif re.search(r"(?:in|on|lies\s+(?:in|on)|resting\s+on)\s*(?:the\s*)?vp\b", low):
             vp_d = 0.0
+            start_vp_pos = "on"
 
         missing = []
         if tl_v is None:
@@ -1850,7 +1899,9 @@ def parse_ed_text_with_explicit(text: str) -> tuple[InterpretationResult, set[st
             "theta_deg": theta_deg,
             "phi_deg": phi_deg,
             "start_hp_dist": hp_d if hp_d is not None else 15.0,
+            "start_hp_pos": start_hp_pos,
             "start_vp_dist": vp_d if vp_d is not None else 20.0,
+            "start_vp_pos": start_vp_pos,
             "convention": convention,
         }
         if has_explicit_lbls:
@@ -1862,9 +1913,9 @@ def parse_ed_text_with_explicit(text: str) -> tuple[InterpretationResult, set[st
         if has_vp_ang:
             explicit.add("phi_deg")
         if hp_d is not None:
-            explicit.add("start_hp_dist")
+            explicit.update({"start_hp_dist", "start_hp_pos"})
         if vp_d is not None:
-            explicit.add("start_vp_dist")
+            explicit.update({"start_vp_dist", "start_vp_pos"})
         _apply_drawing_scale(params, explicit, low)
         return InterpretationResult(
             extracted_text=raw,
@@ -1883,34 +1934,85 @@ def parse_ed_text_with_explicit(text: str) -> tuple[InterpretationResult, set[st
     # 7. Detect Point Projection
     if "point" in low or "hp" in low or "vp" in low:
         lbl_m = re.search(r"\bpoint\s+([A-Z])\b", raw) or re.search(
-            r"\bpoint\s+([a-z])\s+(?:is|lies|in|on|above|below|behind|\d)",
+            r"\bpoint\s+([a-z])\s+(?:is|lies|situated|located|placed|positioned|in|on|above|below|behind|\d)",
             raw,
             re.IGNORECASE,
+        ) or re.search(
+            r"\b([A-Z])\s+(?:is\s+)?(?:situated|located|placed|positioned|lies)\b",
+            raw,
         )
-        hp_m = re.search(r"(\d+(?:\.\d+)?)\s*(mm|cm)?\s*(above|below|on|from)\s*(?:the\s*)?hp", low)
-        vp_m = re.search(r"(\d+(?:\.\d+)?)\s*(mm|cm)?\s*(in front of|behind|on|from)\s*(?:the\s*)?vp", low)
+        hp_m = re.search(
+            r"(\d+(?:\.\d+)?)\s*(mm|cm|dm|m)?\s*(?:distance\s+)?(above|below|on|from)\s*(?:the\s*)?hp\b",
+            low,
+        )
+        hp_flip_m = None if hp_m else re.search(
+            r"(above|below)\s*(?:the\s*)?hp\s*(?:by|at|=)?\s*(\d+(?:\.\d+)?)\s*(mm|cm|dm|m)?",
+            low,
+        )
+        vp_m = re.search(
+            r"(\d+(?:\.\d+)?)\s*(mm|cm|dm|m)?\s*(?:distance\s+)?(in front of|behind|on|from)\s*(?:the\s*)?vp\b",
+            low,
+        )
+        vp_flip_m = None if vp_m else re.search(
+            r"(in front of|behind)\s*(?:the\s*)?vp\s*(?:by|at|=)?\s*(\d+(?:\.\d+)?)\s*(mm|cm|dm|m)?",
+            low,
+        )
 
-        hp_on = bool(re.search(r"(?:\bin|\bon)\s*(?:the\s*)?hp\b", low) or "both hp and vp" in low or "on xy" in low) and hp_m is None
-        vp_on = bool(re.search(r"(?:\bin|\bon)\s*(?:the\s*)?vp\b", low) or "both hp and vp" in low or "on xy" in low) and vp_m is None
+        hp_on = bool(
+            re.search(r"(?:\bin|\bon|contained\s+in|lies\s+(?:in|on))\s*(?:the\s*)?hp\b", low)
+            or "both hp and vp" in low
+            or "on xy" in low
+        ) and hp_m is None and hp_flip_m is None
+        vp_on = bool(
+            re.search(r"(?:\bin|\bon|contained\s+in|lies\s+(?:in|on))\s*(?:the\s*)?vp\b", low)
+            or "both hp and vp" in low
+            or "on xy" in low
+        ) and vp_m is None and vp_flip_m is None
 
         missing = []
-        if not hp_m and not hp_on:
+        if not hp_m and not hp_flip_m and not hp_on:
             missing.append("distance from HP (mm)")
-        if not vp_m and not vp_on:
+        if not vp_m and not vp_flip_m and not vp_on:
             missing.append("distance from VP (mm)")
 
         hp_pos = "on" if hp_on else ("below" if ("third quadrant" in low or "fourth quadrant" in low) else "above")
-        if hp_m and hp_m.group(3) in ("below", "on"):
-            hp_pos = hp_m.group(3)
+        if hp_m:
+            hp_dir = hp_m.group(3).strip()
+            if hp_dir in ("above", "below", "on"):
+                hp_pos = hp_dir
+        elif hp_flip_m:
+            hp_pos = hp_flip_m.group(1).strip()
+
         vp_pos = "on" if vp_on else ("behind" if ("second quadrant" in low or "third quadrant" in low) else "in_front")
         if vp_m:
-            if "behind" in vp_m.group(3):
+            vp_dir = vp_m.group(3).strip()
+            if vp_dir == "behind":
                 vp_pos = "behind"
-            elif "on" in vp_m.group(3):
+            elif vp_dir == "in front of":
+                vp_pos = "in_front"
+            elif vp_dir == "on":
                 vp_pos = "on"
+        elif vp_flip_m:
+            vp_pos = "behind" if vp_flip_m.group(1).strip() == "behind" else "in_front"
 
-        hp_dist = 0.0 if hp_on else (_to_mm(hp_m.group(1), hp_m.group(2)) if hp_m else 30.0)
-        vp_dist = 0.0 if vp_on else (_to_mm(vp_m.group(1), vp_m.group(2)) if vp_m else 40.0)
+        hp_dist = (
+            0.0
+            if hp_on
+            else (
+                _to_mm(hp_m.group(1), hp_m.group(2))
+                if hp_m
+                else (_to_mm(hp_flip_m.group(2), hp_flip_m.group(3)) if hp_flip_m else 30.0)
+            )
+        )
+        vp_dist = (
+            0.0
+            if vp_on
+            else (
+                _to_mm(vp_m.group(1), vp_m.group(2))
+                if vp_m
+                else (_to_mm(vp_flip_m.group(2), vp_flip_m.group(3)) if vp_flip_m else 40.0)
+            )
+        )
 
         params = {
             "label": lbl_m.group(1).upper() if lbl_m else "A",
@@ -1922,9 +2024,9 @@ def parse_ed_text_with_explicit(text: str) -> tuple[InterpretationResult, set[st
         }
         if lbl_m:
             explicit.add("label")
-        if hp_m or hp_on:
+        if hp_m or hp_flip_m or hp_on:
             explicit.update({"hp_dist", "hp_pos"})
-        if vp_m or vp_on:
+        if vp_m or vp_flip_m or vp_on:
             explicit.update({"vp_dist", "vp_pos"})
         _apply_drawing_scale(params, explicit, low)
         return InterpretationResult(
