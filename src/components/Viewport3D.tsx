@@ -651,7 +651,7 @@ export const Viewport3D = React.memo(
     const bounds = solution?.bounds_mm ?? 110;
 
     // Compute exact bounding sphere & center over solution geometry + proportional HP/VP planes
-    const { center, fitRadius, planeSize } = useMemo(() => {
+    const { center, fitRadius, planeSize, minThreeY } = useMemo(() => {
       const box = new THREE.Box3();
       let hasGeom = false;
       const expandPt = (p: Point3D) => {
@@ -672,11 +672,13 @@ export const Viewport3D = React.memo(
 
       const cVec = new THREE.Vector3(0, 0, 0);
       let geomRadius = bounds * 0.55;
+      let lowestY = 0;
       if (hasGeom && !box.isEmpty()) {
         box.getCenter(cVec);
         const sphere = new THREE.Sphere();
         box.getBoundingSphere(sphere);
         geomRadius = Math.max(bounds * 0.42, sphere.radius);
+        lowestY = box.min.y;
       }
 
       const pSize = Math.max(bounds * 1.45, geomRadius * 2.15);
@@ -686,6 +688,7 @@ export const Viewport3D = React.memo(
         center: [cVec.x, cVec.y, cVec.z] as [number, number, number],
         fitRadius: effectiveFitRadius,
         planeSize: pSize,
+        minThreeY: lowestY,
       };
     }, [solution, bounds]);
 
@@ -757,6 +760,7 @@ export const Viewport3D = React.memo(
     const isPlanarVpTopic = Boolean(
       solution && ["curves", "conics", "scales", "intro"].includes(solution.topic)
     );
+    const hpPlaneY = isPlanarVpTopic ? Math.min(-0.15, minThreeY - 0.15) : -0.15;
     const initialDist = computeFitDistance(fitRadius, 1.2, 40);
     const initialOffset = getPresetOffset("iso", initialDist, isPlanarVpTopic);
     const initialCamPos: [number, number, number] = [
@@ -844,7 +848,7 @@ export const Viewport3D = React.memo(
               <group position={[-center[0], -center[1], -center[2]]}>
                 <mesh
                   rotation={[-Math.PI / 2, 0, 0]}
-                  position={[0, -0.18, 0]}
+                  position={[0, hpPlaneY - 0.03, 0]}
                   renderOrder={-3}
                   receiveShadow
                 >
@@ -852,10 +856,10 @@ export const Viewport3D = React.memo(
                   <shadowMaterial transparent opacity={0.07} depthWrite={false} />
                 </mesh>
 
-                {/* Step 2+: Horizontal Plane (HP) */}
+                {/* Step 2+: Horizontal Plane (HP / Table Surface) */}
                 {visibility.hp && currentStep >= 2 && (
                   <group>
-                    <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.15, 0]} renderOrder={-2}>
+                    <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, hpPlaneY, 0]} renderOrder={-2}>
                       <planeGeometry args={[planeSize, planeSize]} />
                       <meshStandardMaterial
                         color="#10B981"
@@ -867,11 +871,11 @@ export const Viewport3D = React.memo(
                     </mesh>
                     <gridHelper
                       args={[planeSize, Math.min(32, Math.max(16, Math.round(planeSize / 16) * 2)), "#34D399", "#E2E8F0"]}
-                      position={[0, -0.12, 0]}
+                      position={[0, hpPlaneY + 0.03, 0]}
                     />
                     {visibility.labels && (
                       <Label3D
-                        position={[planeSize * 0.44, 2.5, planeSize * 0.44]}
+                        position={[planeSize * 0.44, hpPlaneY + 2.5, planeSize * 0.44]}
                         text="HP"
                         color="#047857"
                         fontSize={labelScale * 1.15}

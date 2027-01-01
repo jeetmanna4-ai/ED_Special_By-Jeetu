@@ -1561,7 +1561,13 @@ def _parse_ed_text_impl(text: str) -> tuple[Any, ...]:
         ), explicit, derived_reasons
 
     # 0C. Detect Engineering Curves (Cycloidal, Trochoids, Involutes, Spirals, Helices, Catenary, Evolute, Lissajous)
-    _curve_keywords_present = any(
+    _rolling_flat_cue = bool(
+        re.search(
+            r"\brolls?\s+(?:in|along|on|over|across)\s+(?:a\s+)?(?:straight\s+line|horizontal\s+line|flat\s+line|straight\s+path|table|surface|floor|road|ground|plane)\b",
+            low,
+        )
+    )
+    _curve_keywords_present = _rolling_flat_cue or any(
         kw in low
         for kw in (
             "epicycloid",
@@ -1629,7 +1635,7 @@ def _parse_ed_text_impl(text: str) -> tuple[Any, ...]:
                 c_type = "curtate_hypocycloid"
             else:
                 c_type = "hypocycloid"
-        elif "cycloid" in low or "trochoid" in low or "rolls along" in low or "without slipping" in low:
+        elif "cycloid" in low or "trochoid" in low or "rolls along" in low or "without slipping" in low or _rolling_flat_cue:
             rolling_cond = "flat_line"
             if is_prolate:
                 c_type = "prolate_cycloid"
@@ -1642,22 +1648,22 @@ def _parse_ed_text_impl(text: str) -> tuple[Any, ...]:
             is_epi_or_hypo = "epicycloid" in c_type or "hypocycloid" in c_type
             # Extract rolling/generating circle size BEFORE directing/fixed circle (never confuse 'base circle' in epi/hypo!)
             gen_r_pats = [
-                r"(?:generating|rolling|moving|small(?:er)?)\s*(?:circle\s*)?(?:of\s*)?(?:radius|r)\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?",
-                r"(\d+(?:\.\d+)?)\s*(mm|cm)\s*(?:radius\s*(?:of\s*)?)?(?:generating|rolling|moving)\s*circle",
-                r"(?:generating|rolling|moving)\s*circle\s*(?:of\s*)?(\d+(?:\.\d+)?)\s*(mm|cm)?\s*radius",
+                r"(?:generating|rolling|moving|small(?:er)?)\s*(?:circle|coin|disc|disk|wheel|roller)?\s*(?:of\s*)?(?:radius|r)\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?",
+                r"(\d+(?:\.\d+)?)\s*(mm|cm)\s*(?:radius\s*(?:of\s*)?)?(?:generating|rolling|moving)\s*(?:circle|coin|disc|disk|wheel|roller)",
+                r"(?:generating|rolling|moving)\s*(?:circle|coin|disc|disk|wheel|roller)\s*(?:of\s*)?(\d+(?:\.\d+)?)\s*(mm|cm)?\s*radius",
             ]
             if not is_epi_or_hypo:
-                gen_r_pats.append(r"(?:base)?\s*(?:circle\s*)?(?:radius|r)\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?")
-                gen_r_pats.append(r"(\d+(?:\.\d+)?)\s*(mm|cm)\s*(?:base\s*)?(?:circle\s*)?radius")
+                gen_r_pats.append(r"(?:base)?\s*(?:circle|coin|disc|disk|wheel|roller)?\s*(?:radius|r)\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?")
+                gen_r_pats.append(r"(\d+(?:\.\d+)?)\s*(mm|cm)\s*(?:base\s*)?(?:circle|coin|disc|disk|wheel|roller)?\s*radius")
 
             rad = _extract_dimension_mm(low, gen_r_pats)
             if rad is None:
                 gen_d_pats = [
-                    r"(?:generating|rolling|moving|small(?:er)?)\s*(?:circle\s*)?(?:of\s*)?(?:diameter|dia\.?|d)\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?",
-                    r"(?:generating|rolling|moving|small(?:er)?)\s*(?:circle\s*)?(?:of\s*)?(\d+(?:\.\d+)?)\s*(mm|cm)?\s*(?:diameter|dia\.?)",
-                    r"(\d+(?:\.\d+)?)\s*(mm|cm)\s*(?:diameter|dia\.?)\s*(?:generating|rolling|moving)\s*circle",
-                    r"(?<!directing\s)(?<!another\s)(?<!second\s)(?<!larger\s)(?<!fixed\s)(?<!base\s)\bcircle\s*(?:of\s*)?(?:diameter|dia\.?|d)\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?",
-                    r"(?<!directing\s)(?<!another\s)(?<!second\s)(?<!larger\s)(?<!fixed\s)(?<!base\s)\bcircle\s*(?:of\s*)?(\d+(?:\.\d+)?)\s*(mm|cm)?\s*(?:diameter|dia\.?)",
+                    r"(?:generating|rolling|moving|small(?:er)?)\s*(?:circle|coin|disc|disk|wheel|roller)?\s*(?:of\s*)?(?:diameter|dia\.?|d)\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?",
+                    r"(?:generating|rolling|moving|small(?:er)?)\s*(?:circle|coin|disc|disk|wheel|roller)?\s*(?:of\s*)?(\d+(?:\.\d+)?)\s*(mm|cm)?\s*(?:diameter|dia\.?)",
+                    r"(\d+(?:\.\d+)?)\s*(mm|cm)\s*(?:diameter|dia\.?)\s*(?:generating|rolling|moving)\s*(?:circle|coin|disc|disk|wheel|roller)",
+                    r"(?<!directing\s)(?<!another\s)(?<!second\s)(?<!larger\s)(?<!fixed\s)(?<!base\s)\b(?:circle|coin|disc|disk|wheel|roller)\s*(?:of\s*)?(?:diameter|dia\.?|d)\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?",
+                    r"(?<!directing\s)(?<!another\s)(?<!second\s)(?<!larger\s)(?<!fixed\s)(?<!base\s)\b(?:circle|coin|disc|disk|wheel|roller)\s*(?:of\s*)?(\d+(?:\.\d+)?)\s*(mm|cm)?\s*(?:diameter|dia\.?)",
                 ]
                 if not is_epi_or_hypo:
                     gen_d_pats.append(r"(?:base|polygon)?\s*(?:circle\s*)?(?:diameter|side)\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?")
@@ -1670,12 +1676,13 @@ def _parse_ed_text_impl(text: str) -> tuple[Any, ...]:
                 r"(?:directing|fixed|stationary|base|large(?:r)?|another|second)\s*(?:circle\s*)?(?:of\s*)?(?:radius|r)\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?",
                 r"(?:directing|fixed|stationary|base|large(?:r)?|another|second)\s*(?:circle\s*)?(?:of\s*)?(\d+(?:\.\d+)?)\s*(mm|cm)?\s*radius\b",
                 r"(\d+(?:\.\d+)?)\s*(mm|cm)\s*(?:directing|fixed|stationary|base|large(?:r)?|another|second)\s*(?:circle\s*)?radius",
+                r"(?:externally|internally|outside|inside)\s+(?:on|upon|over|around|of)?\s*(?:another|a|the)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?\s*radius\s*circle",
             ])
             if dir_r is None:
                 dir_d = _extract_dimension_mm(low, [
                     r"(?:directing|fixed|stationary|base|large(?:r)?|another|second)\s*(?:circle\s*)?(?:of\s*)?(?:diameter|dia\.?|d)\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?",
                     r"(?:directing|fixed|stationary|base|large(?:r)?|another|second)\s*(?:circle\s*)?(?:of\s*)?(\d+(?:\.\d+)?)\s*(mm|cm)?\s*(?:diameter|dia\.?)",
-                    r"(?:outside|inside)\s*(?:another|a|the)?\s*circle\s*(?:of\s*)?(\d+(?:\.\d+)?)\s*(mm|cm)?\s*(?:diameter|dia\.?)",
+                    r"(?:externally|internally|outside|inside)\s+(?:on|upon|over|around|of)?\s*(?:another|a|the)?\s*(?:circle\s*(?:of\s*)?(?:diameter|dia\.?|d)\s*(?:of|is|=|:)?\s*)?(\d+(?:\.\d+)?)\s*(mm|cm)?\s*(?:diameter|dia\.?)",
                     r"(\d+(?:\.\d+)?)\s*(mm|cm)\s*(?:diameter|dia\.?)\s*(?:directing|fixed|stationary|base)\s*circle",
                 ])
                 if dir_d is not None:
@@ -1739,9 +1746,9 @@ def _parse_ed_text_impl(text: str) -> tuple[Any, ...]:
                 explicit.add("show_tangent_normal")
 
             word_turns_map = {"one": 1.0, "single": 1.0, "a": 1.0, "two": 2.0, "three": 3.0, "four": 4.0, "half": 0.5, "quarter": 0.25}
-            turns_m = re.search(r"(\d+(?:\.\d+)?)\s*(?:turns?|convolutions?|revolutions?|rev)", low)
+            turns_m = re.search(r"(\d+(?:\.\d+)?)\s*(?:complete\s+|full\s+)?(?:turns?|convolutions?|revolutions?|rev)", low)
             turns_word_m = None if turns_m else re.search(
-                r"\b(one|single|two|three|four|half|quarter)(?:\s+a)?\s*(?:turns?|convolutions?|revolutions?|rev)\b",
+                r"\b(one|single|two|three|four|half|quarter)(?:\s+(?:a|complete|full))?\s*(?:turns?|convolutions?|revolutions?|rev)\b",
                 low,
             )
             has_explicit_turns = bool(turns_m or turns_word_m)

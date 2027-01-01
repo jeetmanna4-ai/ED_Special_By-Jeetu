@@ -450,6 +450,7 @@ export const Projection2DViewer = React.memo(
             const boxX =
               anchor === "start" ? tp[0] + fullW / 2 : anchor === "end" ? tp[0] - fullW / 2 : tp[0];
             const isFixedAnchor =
+              Boolean(d.fixedPosition) ||
               (el.view as string) === "reference" ||
               solution.topic === "scales" ||
               txt === "X" ||
@@ -591,7 +592,7 @@ export const Projection2DViewer = React.memo(
             const angleOffsets = [0, 0.35, -0.35, 0.7, -0.7, 1.15, -1.15, Math.PI / 2, -Math.PI / 2];
             const radii =
               solution.topic === "scales" || suppressLeader
-                ? [3.8, 5.4, 7.2, 9.5]
+                ? [3.2, 4.8, 6.6, 8.6]
                 : [10, 14.5, 19.5, 25];
 
             let found = false;

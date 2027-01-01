@@ -302,20 +302,20 @@ def solve_engineering_curve(
                 )
             )
             if k > 0:
-                lx = round(x_shift + (r + 3.2) * math.cos(ang_k), 3)
-                ly = round((r + 3.2) * math.sin(ang_k), 3)
+                lx = round(x_shift + (r + 3.8) * math.cos(ang_k), 3)
+                ly = round((r + 3.8) * math.sin(ang_k), 3)
                 projections_2d.append(
                     Projection2DElement(
                         kind="text",
                         view="front",
-                        data={"pos": [lx, ly], "text": str(k), "color": "#64748B", "fontSize": 6.4, "textAnchor": "middle"},
+                        data={"pos": [lx, ly], "text": str(k), "color": "#475569", "fontSize": 5.8, "textAnchor": "middle", "fixedPosition": True},
                         step=1,
                     )
                 )
 
         # Professor Acute-Angle Division Ray downward from base start (x_shift, -r) -> base divisions 1..N
-        ray_angle = math.radians(-26.0) if dir_sign > 0 else math.radians(-154.0)
-        ray_len = circ * 0.72
+        ray_angle = math.radians(-22.0) if dir_sign > 0 else math.radians(-158.0)
+        ray_len = circ * 0.58
         ray_end_x = x_shift + ray_len * math.cos(ray_angle)
         ray_end_y = -r + ray_len * math.sin(ray_angle)
         projections_2d.append(
@@ -339,16 +339,31 @@ def solve_engineering_curve(
                     step=1,
                 )
             )
+            projections_2d.append(
+                Projection2DElement(
+                    kind="text",
+                    view="front",
+                    data={"pos": [round(bx_k - dir_sign * 1.1, 2), round(-r - 3.0, 2)], "text": str(k), "color": "#334155", "fontSize": 5.3, "textAnchor": "middle", "fixedPosition": True},
+                    step=1,
+                )
+            )
 
-        dim_drop = max(r, d_pt) - r + max(18.0, min(32.0, abs(ray_end_y + r) * 0.45 + 10.0))
-        projections_2d.append(
+        # Positive offset pushes downward in SVG below the acute-angle division ray (never inside center/arch)
+        dim_drop = abs(ray_end_y - (-r)) + 9.0
+        projections_2d.extend([
             Projection2DElement(
                 kind="dimension",
                 view="front",
-                data={"start": [base_x0, -r], "end": [base_x1, -r], "label": f"L = πD = {circ:.1f} mm", "offset": -dim_drop},
+                data={"start": [base_x0, -r], "end": [base_x1, -r], "label": f"L = πD = {circ:.2f} mm", "offset": dim_drop},
                 step=1,
-            )
-        )
+            ),
+            Projection2DElement(
+                kind="dimension",
+                view="front",
+                data={"start": [round(x_shift, 3), -r], "end": [round(x_shift, 3), r], "label": f"Ø{2 * r:g} mm", "offset": -(r + 10.0)},
+                step=1,
+            ),
+        ])
 
         # Step 2: Deduplicated Full-Width Horizontal Locus Lines + Vertical Center Lines + Compass Arcs Centered at Ck
         seen_locus_ys: List[float] = []
@@ -401,6 +416,15 @@ def solve_engineering_curve(
             )
             projections_2d.append(Projection2DElement(kind="point", view="front", data={"pos": [cx_k, 0.0], "label": f"C{k}", "color": "#EA580C", "suppressLeader": True}, step=2))
             projections_2d.append(Projection2DElement(kind="point", view="front", data={"pos": [px_k, py_k], "label": f"P{k}", "color": "#059669", "suppressLeader": True}, step=2))
+
+        projections_2d.append(
+            Projection2DElement(
+                kind="text",
+                view="front",
+                data={"pos": [round((base_x0 + base_x1) / 2.0, 2), round(vert_top + 11.5, 2)], "text": "CYCLOID", "color": "#0F172A", "fontSize": 8.0, "textAnchor": "middle", "fixedPosition": True},
+                step=3,
+            )
+        )
 
         if show_tangent_normal:
             # Step 4: Exact Instantaneous Contact Normal & Perpendicular Tangent at t_m = 0.62 * 2*pi*turns

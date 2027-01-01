@@ -40,6 +40,7 @@ import {
   saveSolution,
   interpretQuestion,
   chatWithEngineeringModel,
+  ApiRequestError,
 } from "@/lib/api";
 import {
   getMemoryEntry,
@@ -377,6 +378,8 @@ export function StudioWorkspace({
   const viewportRef = useRef<Viewport3DHandle | null>(null);
   const svg2DRef = useRef<SVGSVGElement | null>(null);
   const requestSeqRef = useRef<number>(0);
+  const activeAbortRef = useRef<AbortController | null>(null);
+  const chatAbortRef = useRef<AbortController | null>(null);
   const memoryEntryIdRef = useRef<string>("");
   const savedToLibraryRef = useRef<boolean>(false);
   const memoryReadyRef = useRef<boolean>(false);
@@ -384,15 +387,32 @@ export function StudioWorkspace({
   const lastAnalyzedQuestionRef = useRef<string>(initialQuestion.trim());
   const [questionId, setQuestionId] = useState<string>(() => `q_${Date.now()}`);
 
+  useEffect(() => {
+    return () => {
+      activeAbortRef.current?.abort("unmount");
+      chatAbortRef.current?.abort("unmount");
+    };
+  }, []);
+
   const runSolve = useCallback(
     async (
       t: EDTopic,
       p: Record<string, unknown>,
       existingReqId?: number,
       qText?: string,
-      opts?: { preserveView2D?: StudioView2D; restoreStep?: number }
+      opts?: { preserveView2D?: StudioView2D; restoreStep?: number; signal?: AbortSignal }
     ) => {
+      const isTopLevel = existingReqId === undefined;
       const reqId = existingReqId ?? ++requestSeqRef.current;
+      let ac: AbortController | null = null;
+      if (!opts?.signal) {
+        if (isTopLevel) {
+          activeAbortRef.current?.abort("superseded");
+        }
+        ac = new AbortController();
+        activeAbortRef.current = ac;
+      }
+      const sig = opts?.signal || ac?.signal;
       setLoading(true);
       setError(null);
       try {
@@ -411,8 +431,8 @@ export function StudioWorkspace({
             delete cleanParams.quadrant;
           }
         }
-        const sol = await solveGeometry(t, cleanParams, qText || undefined);
-        if (reqId !== requestSeqRef.current) return;
+        const sol = await solveGeometry(t, cleanParams, qText || undefined, sig);
+        if (reqId !== requestSeqRef.current || sig?.aborted) return;
         setSolution(sol);
         setQuestionId(`q_${reqId}_${Date.now()}`);
         if (typeof opts?.restoreStep === "number" && opts.restoreStep >= 1) {
@@ -429,6 +449,7 @@ export function StudioWorkspace({
           setView2D("combined");
         }
       } catch (e: unknown) {
+        if (e instanceof ApiRequestError && e.category === "cancelled") return;
         if (reqId !== requestSeqRef.current) return;
         setSolution(null);
         setError(e instanceof Error ? e.message : "Failed to compute geometry");
@@ -612,6 +633,13 @@ export function StudioWorkspace({
     const activeQ =
       typeof overrideQuestion === "string" ? overrideQuestion : originalQuestion;
     const trimmedQ = activeQ.trim();
+    if (!trimmedQ) {
+      setError("Please enter an Engineering Drawing question before clicking Generate.");
+      return;
+    }
+    activeAbortRef.current?.abort("superseded");
+    const ac = new AbortController();
+    activeAbortRef.current = ac;
     const reqId = ++requestSeqRef.current;
     savedToLibraryRef.current = false;
     setChatMessages([]);
@@ -629,13 +657,13 @@ export function StudioWorkspace({
     if (needsAnalysis) {
       setLoading(true);
       try {
-        const res = await interpretQuestion(activeQ);
-        if (reqId !== requestSeqRef.current) return;
+        const res = await interpretQuestion(activeQ, undefined, undefined, ac.signal);
+        if (reqId !== requestSeqRef.current || ac.signal.aborted) return;
         const isContradiction =
           res.clarification_needed &&
           Boolean(res.clarification_question) &&
           (!res.topic ||
-            /contradict|impossible|conflict|exceed|inconsistent|quadrant/i.test(
+            /contradict|impossible|conflict|exceed|inconsistent|quadrant|specify|missing/i.test(
               res.clarification_question || ""
             ));
         if (isContradiction) {
@@ -647,11 +675,11 @@ export function StudioWorkspace({
           setSolution(null);
           setInterpretNotice(
             res.topic
-              ? `Detected ${formatOptionLabel(res.topic as EDTopic)} — Contradiction Flagged`
+              ? `Detected ${formatOptionLabel(res.topic as EDTopic)} — Clarification Needed`
               : null
           );
           setMissingFields(res.missing_fields || []);
-          setError(res.clarification_question || "Question contains contradictory constraints.");
+          setError(res.clarification_question || "Question contains missing or contradictory constraints.");
           setLoading(false);
           return;
         }
@@ -677,8 +705,9 @@ export function StudioWorkspace({
             )}% Confidence)`
           );
         }
-        await runSolve(targetTopic, targetParams, reqId, activeQ);
+        await runSolve(targetTopic, targetParams, reqId, activeQ, { signal: ac.signal });
       } catch (e: unknown) {
+        if (e instanceof ApiRequestError && e.category === "cancelled") return;
         if (reqId !== requestSeqRef.current) return;
         setError(
           e instanceof Error ? e.message : "Failed to analyze and solve question"
@@ -688,26 +717,17 @@ export function StudioWorkspace({
       return;
     }
 
-    await runSolve(topic, params, reqId, activeQ);
+    await runSolve(topic, params, reqId, activeQ, { signal: ac.signal });
   };
 
-  useEffect(() => {
-    const trimmed = originalQuestion.trim();
-    if (!questionEditedRef.current || trimmed.length < 18 || loading) return;
-    const timer = setTimeout(() => {
-      if (questionEditedRef.current && originalQuestion.trim().length >= 18) {
-        void handleGenerateSolution(originalQuestion, true);
-      }
-    }, 1150);
-    return () => clearTimeout(timer);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [originalQuestion]);
-
   const handleResetAll = () => {
-    if (solution && originalQuestion.trim()) {
-      persistActiveSession();
-    }
+    // 1. Immediately abort any pending network requests & invalidate in-flight promises (Part 11)
+    activeAbortRef.current?.abort("reset");
+    activeAbortRef.current = null;
+    chatAbortRef.current?.abort("reset");
+    chatAbortRef.current = null;
     ++requestSeqRef.current;
+
     memoryEntryIdRef.current = `mem_${Date.now()}_${Math.random()
       .toString(36)
       .slice(2, 7)}`;
@@ -715,6 +735,12 @@ export function StudioWorkspace({
     questionEditedRef.current = false;
     lastAnalyzedQuestionRef.current = "";
     setActiveMemorySessionId(null);
+    setLoading(false);
+    setChatLoading(false);
+    setPlaying(false);
+    setCurrentStep(1);
+    setShowWhyStep(false);
+    setSaveMsg(null);
     setOriginalQuestion("");
     setInterpretNotice(null);
     setMissingFields([]);
@@ -723,9 +749,10 @@ export function StudioWorkspace({
     setSolution(null);
     setQuestionId(`q_reset_${Date.now()}`);
     setChatMessages([]);
+    setChatInput("");
+    setParamHistory([]);
+    setParamFuture([]);
     setError(null);
-    setPlaying(false);
-    setCurrentStep(1);
   };
 
   const handleSave = async () => {
@@ -755,6 +782,10 @@ export function StudioWorkspace({
     const userMsg = (presetMsg ?? chatInput).trim();
     if (!userMsg || !solution || chatLoading) return;
     if (!presetMsg) setChatInput("");
+    chatAbortRef.current?.abort("superseded");
+    const chatAc = new AbortController();
+    chatAbortRef.current = chatAc;
+    const chatSeq = requestSeqRef.current;
     setChatMessages((prev) => [...prev, { role: "user", text: userMsg }]);
     setChatLoading(true);
     try {
@@ -767,13 +798,17 @@ export function StudioWorkspace({
         explanation: solution.explanation,
         steps: solution.steps,
       };
-      const res = await chatWithEngineeringModel({
-        message: userMsg,
-        topic,
-        parameters: params,
-        current_step: currentStep,
-        solution_summary: compactSummary,
-      });
+      const res = await chatWithEngineeringModel(
+        {
+          message: userMsg,
+          topic,
+          parameters: params,
+          current_step: currentStep,
+          solution_summary: compactSummary,
+        },
+        chatAc.signal
+      );
+      if (chatAc.signal.aborted || chatSeq !== requestSeqRef.current) return;
       setChatMessages((prev) => [
         ...prev,
         {
@@ -800,6 +835,8 @@ export function StudioWorkspace({
         await runSolve(nextTopic, nextParams, undefined, originalQuestion);
       }
     } catch (err: unknown) {
+      if (err instanceof ApiRequestError && err.category === "cancelled") return;
+      if (chatSeq !== requestSeqRef.current) return;
       setChatMessages((prev) => [
         ...prev,
         {
@@ -811,7 +848,9 @@ export function StudioWorkspace({
         },
       ]);
     } finally {
-      setChatLoading(false);
+      if (chatAbortRef.current === chatAc) {
+        setChatLoading(false);
+      }
     }
   };
 
@@ -1287,7 +1326,7 @@ export function StudioWorkspace({
                   void handleGenerateSolution(originalQuestion, true);
                 }
               }}
-              placeholder="Type, paste, or click Mic for any Engineering Drawing question (Press Enter to auto-detect & draft)..."
+              placeholder="Type, paste, or click Mic for an Engineering Drawing question, then click Generate or Auto-Detect..."
               className="w-full rounded-md border px-3 py-2 text-xs leading-relaxed focus:outline-none transition-colors bg-white border-[#CBD5E1] text-[#0F172A] focus:border-[#2563EB]"
             />
             <div className="grid grid-cols-2 gap-2">

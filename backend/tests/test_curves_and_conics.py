@@ -486,3 +486,68 @@ def test_cycloid_types_initial_positions_and_math_validator():
     with pytest.raises(ValueError, match="Mathematical Validation Failed"):
         validate_geometry_solution(sol_bad, "curves", {"curve_type": "cycloid", "radius": 25.0, "initial_position": "top"})
 
+
+def test_30mm_coin_cycloid_exact_locus_and_dimension_placement():
+    # Mandatory Part 2 regression: coin 30 mm rolling in a straight line on a table must NEVER route to Straight Lines
+    q_coin = (
+        "A coin 30 mm diameter rolls in a straight line on a table. "
+        "Plot and name the locus of a point lying on the circumference for one complete revolution."
+    )
+    r_coin = client.post("/api/interpret", data={"text": q_coin})
+    assert r_coin.status_code == 200
+    d_coin = r_coin.json()
+    assert d_coin["topic"] == "curves"
+    assert d_coin["clarification_needed"] is False
+    p_coin = d_coin["parameters"]
+    assert p_coin["curve_type"] == "cycloid"
+    assert p_coin["radius"] == 15.0
+    assert p_coin["turns"] == 1.0
+    assert p_coin["divisions"] == 12
+    assert d_coin["parameter_provenance"]["radius"]["is_assumed"] is False
+
+    sol_coin = client.post("/api/solve", json={"topic": "curves", "parameters": p_coin}).json()
+    assert sol_coin["validated"] is True
+    assert sol_coin["explanation"]["verification_report"]["status"] == "passed"
+    calcs_coin = {c["label"]: c["value"] for c in sol_coin["calculations"]}
+    assert calcs_coin["Base Tangent Length"] == "94.25"
+    assert math.isclose(float(calcs_coin["Peak Height Above Base Line"]), 30.0, rel_tol=1e-3)
+
+    # Verify parametric point accuracy P0..P12 and positive SVG downward dimension offset (never inside center/arch)
+    pts_coin = {el["data"]["label"]: el["data"]["pos"] for el in sol_coin["projections_2d"] if el["kind"] == "point"}
+    dims_coin = [el["data"] for el in sol_coin["projections_2d"] if el["kind"] == "dimension"]
+    len_dim = next(d for d in dims_coin if "94.25" in d["label"])
+    assert len_dim["offset"] > 15.0  # Positive SVG offset keeps dimension cleanly below acute-angle division ray
+    assert any(
+        el["kind"] == "text" and el["data"].get("text") == "CYCLOID" and el["data"].get("fixedPosition") is True
+        for el in sol_coin["projections_2d"]
+    )
+    x0 = pts_coin["C0"][0]
+    for k in range(13):
+        tk = 2.0 * math.pi * (k / 12.0)
+        exp_x = x0 + 15.0 * (tk - math.sin(tk))
+        exp_y = -15.0 * math.cos(tk)
+        assert math.isclose(pts_coin[f"P{k}"][0], exp_x, abs_tol=0.05)
+        assert math.isclose(pts_coin[f"P{k}"][1], exp_y, abs_tol=0.05)
+
+    # Diameter change scales rolling distance & curve height proportionally (e.g., 40 mm coin -> L = 125.66 mm)
+    r_40 = client.post(
+        "/api/interpret",
+        data={"text": "A coin 40 mm diameter rolls in a straight line on a table for one complete revolution."},
+    ).json()
+    assert r_40["parameters"]["radius"] == 20.0
+    sol_40 = client.post("/api/solve", json={"topic": "curves", "parameters": r_40["parameters"]}).json()
+    calcs_40 = {c["label"]: c["value"] for c in sol_40["calculations"]}
+    assert calcs_40["Base Tangent Length"] == "125.66"
+    assert math.isclose(float(calcs_40["Peak Height Above Base Line"]), 40.0, rel_tol=1e-3)
+
+    # Rolling outside another circle must classify Epicycloid (not Cycloid) with coin radius 15 mm
+    r_epi = client.post(
+        "/api/interpret",
+        data={"text": "A coin 30 mm diameter rolls externally on a 90 mm diameter circle."},
+    ).json()
+    assert r_epi["topic"] == "curves"
+    assert r_epi["parameters"]["curve_type"] == "epicycloid"
+    assert r_epi["parameters"]["radius"] == 15.0
+    assert r_epi["parameters"]["directing_radius"] == 45.0
+
+

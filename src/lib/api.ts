@@ -30,7 +30,8 @@ export type ApiErrorCategory =
   | "calculation"
   | "unsupported"
   | "invalid_ai"
-  | "backend";
+  | "backend"
+  | "cancelled";
 
 export class ApiRequestError extends Error {
   category: ApiErrorCategory;
@@ -57,16 +58,31 @@ export const AI_CONNECTIVITY_MESSAGE =
 async function fetchWithTimeout(
   url: string,
   options: RequestInit = {},
-  timeoutMs = 15000
+  timeoutMs = 15000,
+  externalSignal?: AbortSignal
 ): Promise<Response> {
+  if (externalSignal?.aborted) {
+    throw new ApiRequestError("Request cancelled by user.", "cancelled", undefined, false);
+  }
   if (typeof navigator !== "undefined" && !navigator.onLine) {
     throw new ApiRequestError(AI_CONNECTIVITY_MESSAGE, "offline", undefined, true);
   }
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  let abortedByCaller = false;
+  const onExternalAbort = () => {
+    abortedByCaller = true;
+    controller.abort("cancelled");
+  };
+  if (externalSignal) {
+    externalSignal.addEventListener("abort", onExternalAbort, { once: true });
+  }
+  const timer = setTimeout(() => controller.abort("timeout"), timeoutMs);
   try {
     return await fetch(url, { ...options, signal: controller.signal });
   } catch (err: unknown) {
+    if (abortedByCaller || externalSignal?.aborted) {
+      throw new ApiRequestError("Request cancelled by user.", "cancelled", undefined, false);
+    }
     if (err instanceof DOMException && err.name === "AbortError") {
       throw new ApiRequestError(
         "AI IS NOT RESPONDING\nRequest timed out while waiting for the analysis service.\nPlease check your connection and try again.",
@@ -81,6 +97,9 @@ async function fetchWithTimeout(
     throw new ApiRequestError(AI_CONNECTIVITY_MESSAGE, "connectivity", undefined, true);
   } finally {
     clearTimeout(timer);
+    if (externalSignal) {
+      externalSignal.removeEventListener("abort", onExternalAbort);
+    }
   }
 }
 
@@ -147,7 +166,8 @@ async function buildHttpError(res: Response, fallback: string): Promise<ApiReque
 export async function solveGeometry(
   topic: EDTopic,
   parameters: Record<string, unknown>,
-  questionText?: string
+  questionText?: string,
+  signal?: AbortSignal
 ): Promise<GeometrySolution> {
   const res = await fetchWithTimeout(
     `${API_BASE}/api/solve`,
@@ -156,7 +176,8 @@ export async function solveGeometry(
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ topic, parameters, question_text: questionText }),
     },
-    15000
+    15000,
+    signal
   );
   if (!res.ok) {
     throw await buildHttpError(res, "Failed to calculate geometry");
@@ -171,7 +192,8 @@ export async function solveGeometry(
 export async function interpretQuestion(
   text?: string,
   file?: File | null,
-  teacherMethod?: string
+  teacherMethod?: string,
+  signal?: AbortSignal
 ): Promise<InterpretationResult> {
   const formData = new FormData();
   if (text) formData.append("text", text);
@@ -181,7 +203,8 @@ export async function interpretQuestion(
   const res = await fetchWithTimeout(
     `${API_BASE}/api/interpret`,
     { method: "POST", body: formData },
-    45000
+    45000,
+    signal
   );
   if (!res.ok) {
     throw await buildHttpError(res, "Question interpretation failed");
@@ -234,13 +257,16 @@ export async function deleteSavedSolution(id: number) {
   return res.json();
 }
 
-export async function chatWithEngineeringModel(payload: {
-  message: string;
-  topic: string;
-  parameters: Record<string, unknown>;
-  current_step: number;
-  solution_summary: Partial<GeometrySolution>;
-}) {
+export async function chatWithEngineeringModel(
+  payload: {
+    message: string;
+    topic: string;
+    parameters: Record<string, unknown>;
+    current_step: number;
+    solution_summary: Partial<GeometrySolution>;
+  },
+  signal?: AbortSignal
+) {
   const res = await fetchWithTimeout(
     `${API_BASE}/api/nvidia/chat`,
     {
@@ -248,7 +274,8 @@ export async function chatWithEngineeringModel(payload: {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     },
-    45000
+    45000,
+    signal
   );
   if (!res.ok) throw await buildHttpError(res, "Failed to get AI tutor response");
   return res.json() as Promise<{

@@ -10,7 +10,7 @@ import {
   ArrowLeft,
   X,
 } from "lucide-react";
-import { interpretQuestion } from "@/lib/api";
+import { interpretQuestion, ApiRequestError } from "@/lib/api";
 import { StudioLoader } from "@/components/StudioLoader";
 import { AutoResizeTextarea } from "@/components/AutoResizeTextarea";
 import { VoiceInputButton } from "@/components/VoiceInputButton";
@@ -29,6 +29,13 @@ function UploadContent() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const draftHydratedRef = useRef(false);
+  const abortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    return () => {
+      abortRef.current?.abort("unmount");
+    };
+  }, []);
 
   useEffect(() => {
     const initialQ = sp.get("q");
@@ -65,16 +72,19 @@ function UploadContent() {
       return;
     }
 
+    abortRef.current?.abort("superseded");
+    const ac = new AbortController();
+    abortRef.current = ac;
     setLoading(true);
     setError(null);
     try {
-      const res = await interpretQuestion(questionInput, file, teacherMethod);
+      const res = await interpretQuestion(questionInput, file, teacherMethod, ac.signal);
+      if (abortRef.current !== ac || ac.signal.aborted) return;
       if (!res.topic || (res.clarification_needed && res.clarification_question)) {
         setError(
           res.clarification_question ||
             "Could not identify the Engineering Drawing question. Please clarify the problem statement or upload a clearer image."
         );
-        setLoading(false);
         return;
       }
 
@@ -90,8 +100,13 @@ function UploadContent() {
         )}&q=${encodeURIComponent(preservedOriginal)}${missingParam}&view=2d`
       );
     } catch (err: unknown) {
+      if (err instanceof ApiRequestError && err.category === "cancelled") return;
+      if (abortRef.current !== ac) return;
       setError(err instanceof Error ? err.message : "Failed to analyze question.");
-      setLoading(false);
+    } finally {
+      if (abortRef.current === ac) {
+        setLoading(false);
+      }
     }
   };
 
