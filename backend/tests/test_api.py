@@ -1110,13 +1110,95 @@ def test_chat_professor_7_section_structure():
     reply = cr.json()["reply"]
     for heading in (
         "Given Data",
-        "Required To Find",
-        "Geometrical Interpretation",
-        "Mathematical Calculations",
-        "Construction Procedure",
-        "Final Answer",
+        "Interpretation",
+        "Construction Method",
+        "Geometrical Calculations",
+        "Construction Steps",
+        "Final Result",
         "Verification",
     ):
         assert heading.lower() in reply.lower(), f"Missing heading '{heading}' in chat reply:\n{reply}"
+
+
+def test_knowledge_repository_pdf1_loaded_and_searchable():
+    st = client.get("/api/knowledge/status")
+    assert st.status_code == 200
+    data = st.json()
+    assert data["total_pdfs"] >= 1
+    assert data["total_pages_indexed"] >= 377
+    assert any(d["pdf_number"] == 1 and d["analyzed_pages"] == 377 for d in data["documents"])
+
+    sr = client.get("/api/knowledge/search", params={"q": "apparent angle vertical trace collinearity", "topic": "lines", "top_k": 3})
+    assert sr.status_code == 200
+    results = sr.json()["results"]
+    assert len(results) >= 1
+    assert any("K. Venkata Reddy" in r["source_pdf"] for r in results)
+
+
+def test_sequential_pdf2_integration_never_erases_pdf1(tmp_path):
+    import io
+    from pypdf import PdfWriter
+    from app.knowledge.extractor import UnifiedKnowledgeRepository, ingest_pdf_into_repository
+    from app.knowledge.pdf1_curated import get_pdf1_curated_entries
+
+    def _make_sample_pdf(heading: str) -> bytes:
+        # Build a valid minimal PDF containing ASCII text objects via pypdf + manual stream
+        w = PdfWriter()
+        w.add_blank_page(width=400, height=400)
+        buf = io.BytesIO()
+        w.write(buf)
+        return buf.getvalue()
+
+    repo_file = tmp_path / "repo_test.json"
+    repo = UnifiedKnowledgeRepository(json_path=repo_file)
+    # Seed PDF 1 directly
+    r1 = ingest_pdf_into_repository(
+        pdf_bytes=_make_sample_pdf("PDF1"),
+        filename="pdf1.pdf",
+        title_override="Textbook of Engineering Drawing",
+        author_override="K. Venkata Reddy",
+        curated_entries=get_pdf1_curated_entries(),
+        sync_db=False,
+        persist_json=True,
+        repo=repo,
+    )
+    assert r1.pdf_number == 1
+    assert r1.status_banner == "PDF 1 SUCCESSFULLY ANALYSED. KNOWLEDGE VERIFIED AND SAVED. YOU CAN NOW UPLOAD PDF 2."
+
+    # Sequentially ingest distinct PDF 2
+    pdf2_bytes = _make_sample_pdf("PDF2") + b"\n% Unique PDF2 marker N.D. Bhatt"
+    r2 = ingest_pdf_into_repository(
+        pdf_bytes=pdf2_bytes,
+        filename="pdf2_bhatt.pdf",
+        title_override="Elementary Engineering Drawing",
+        author_override="N. D. Bhatt",
+        sync_db=False,
+        persist_json=True,
+        repo=repo,
+    )
+    assert r2.pdf_number == 2
+    assert r2.status_banner.startswith("PDF 2 SUCCESSFULLY ANALYSED. KNOWLEDGE INTEGRATED WITH PDF 1.")
+    assert r2.total_documents_in_repository == 2
+    # Reload fresh instance from disk to verify permanent retention across sessions
+    reloaded = UnifiedKnowledgeRepository(json_path=repo_file)
+    status = reloaded.get_status()
+    assert status["total_pdfs"] == 2
+    assert {d["pdf_number"] for d in status["documents"]} == {1, 2}
+    assert any(e.pdf_number == 1 and e.topic == "lines" for e in reloaded.entries)
+
+
+def test_interpret_comma_grouped_indian_rf():
+    r = client.post(
+        "/api/interpret",
+        data={"text": "Construct a diagonal scale of R.F = 1 : 32,00,000 to show kilometers up to 400 km and mark 257 km"},
+    )
+    assert r.status_code == 200
+    d = r.json()
+    assert d["topic"] == "scales"
+    assert d["parameters"]["scale_type"] == "diagonal"
+    assert d["parameters"]["rf_denominator"] == 3200000.0
+    assert d["parameters"]["max_length_value"] == 400.0
+    assert d["parameters"]["target_reading"] == 257.0
+
 
 

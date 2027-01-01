@@ -2456,13 +2456,18 @@ const AssistantMessageBody = React.memo(function AssistantMessageBody({
                 .replace(/^#{1,4}\s*/, "")
                 .replace(/\*\*/g, "");
               const headingMatch = normalized.match(
-                /^(Given Data|Given|Required To Find|Required|Geometrical Interpretation|Concept|Mathematical Calculations|Calculations|Construction Procedure|Final Answer|Final Result|Verification|What Happens Here|Why This Step Is Required|Governing Formula|Connection From Previous Step(?:\s*\([^)]+\))?|What This Enables Next(?:\s*\([^)]+\))?|Common Mistake to Avoid|Relevant Calculated Values|Principle|Avoid Common Mistake|Important Tip|First-Angle Vs\.? Third-Angle Projection)(?:\:\s*(.*)|\s*)$/i
+                /^(?:[A-G]\.\s*)?(Given Data|Given|Interpretation|Required To Find|Required|Construction Method|Geometrical Interpretation|Concept|Geometrical Calculations|Mathematical Calculations|Calculations|Construction Steps|Construction Procedure|Final Result|Final Answer|Verification|What Happens Here|Why This Step Is Required|Governing Formula|Connection From Previous Step(?:\s*\([^)]+\))?|What This Enables Next(?:\s*\([^)]+\))?|Common Mistake to Avoid|Relevant Calculated Values|Principle|Avoid Common Mistake|Important Tip|First-Angle Vs\.? Third-Angle Projection)(?:\:\s*(.*)|\s*)$/i
               );
               if (headingMatch) {
+                const rawLabel = trimmed
+                  .replace(/^#{1,4}\s*/, "")
+                  .replace(/\*\*/g, "")
+                  .split(":")[0]
+                  .trim();
                 return (
                   <div key={lIdx} className="pt-0.5">
                     <span className="font-semibold text-[#1D4ED8]">
-                      {headingMatch[1]}:{" "}
+                      {rawLabel}:{" "}
                     </span>
                     {headingMatch[2] && (
                       <span className="text-[#1E293B]">{headingMatch[2]}</span>

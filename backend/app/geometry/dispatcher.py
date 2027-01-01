@@ -106,7 +106,24 @@ def _enrich_measurements(
         _append_calc_if_missing(calcs, CalculationResult(label="Scale (RF)", value=scale_str, unit=""))
 
     sol.calculations = calcs
+    _verify_solution_consistency(sol)
     return sol
+
+
+def _verify_solution_consistency(sol: GeometrySolution) -> None:
+    """Part 8 internal pre-render validation: ensure finite geometry, positive bounds, and valid projections."""
+    if not sol.projections_2d:
+        raise ValueError("Pre-render check failed: 2D projections cannot be empty.")
+    if not (sol.bounds_mm > 0 and sol.bounds_mm < 50000):
+        raise ValueError(f"Pre-render check failed: bounds_mm out of range ({sol.bounds_mm}).")
+    for el in sol.projections_2d:
+        d = el.data or {}
+        for k in ("pos", "start", "end", "target"):
+            pt = d.get(k)
+            if isinstance(pt, list) and len(pt) >= 2:
+                x_v, y_v = float(pt[0]), float(pt[1])
+                if not (-50000 < x_v < 50000 and -50000 < y_v < 50000):
+                    raise ValueError(f"Pre-render check failed: non-finite/out-of-bounds 2D coordinate {pt}.")
 
 
 def dispatch_geometry_solver(topic: str, parameters: Dict[str, Any]) -> GeometrySolution:

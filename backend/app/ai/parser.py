@@ -579,6 +579,9 @@ def normalize_ed_text(text: str) -> str:
     s = text.lower().strip()
     # Clean reference line tags appended internally
     s = re.sub(r"\[teacher reference method:.*?\]", " ", s, flags=re.DOTALL)
+    # Strip Indian & international thousand-grouping commas inside numbers (e.g. 32,00,000 -> 3200000)
+    while re.search(r"(?<=\d),(?=\d{2,3}\b)", s):
+        s = re.sub(r"(?<=\d),(?=\d{2,3}\b)", "", s)
     # Symbols and unicode operators
     s = s.replace("ø", " diameter ").replace("°", " deg ").replace("×", " x ")
     # Correct common ED typos before unit/keyword regex matching

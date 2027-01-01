@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 from ..config import settings
 from ..geometry.lines import resolve_line_geometry_params
 from ..geometry.scales import select_clean_max_capacity
+from ..knowledge import KNOWLEDGE_RETRIEVER
 from ..security import SECURITY_MONITOR, sanitize_filename, scrub_sensitive_text
 from ..ai.parser import (
     InterpretationResult,
@@ -617,10 +618,15 @@ class NvidiaEngineeringIntelligence:
             "for scales: NEVER change an explicitly requested scale_type (plain, diagonal, vernier, comparative, scale_of_chords); when a question only asks to construct/draw a 'scale' without naming the type, automatically classify scale_type as 'diagonal' (3 units e.g. m/dm/cm, 100x span like m & cm, or 2 decimal places e.g. 4.56 m), 'comparative' (two unit systems e.g. km & miles or distance & time), 'vernier' (vernier/retrograde), 'scale_of_chords' (ONLY when explicitly asking for a scale of chords / chord scale without length units), or 'plain' (2 consecutive units / 1 decimal); "
             "for scales with compound readings (e.g. '6 m and 9 dm' -> 6.9, '5 m 6 dm 8 cm' -> 5.68, '4 km 5 hm' -> 4.5), sum all parts strictly in max_unit; NEVER substitute default numbers (like 4.7) over explicit question values."
         )
+        rag_hints = KNOWLEDGE_RETRIEVER.format_rag_context(text, max_chars=950)
+        user_prompt = f"Question:\n{text}"
+        if rag_hints:
+            user_prompt += f"\n\nVerified Textbook Reference Principles:\n{rag_hints}"
+
         raw = await nim_client.chat_completion(
             messages=[
                 {"role": "system", "content": system_prompt},
-                {"role": "user", "content": f"Question:\n{text}"},
+                {"role": "user", "content": user_prompt},
             ],
             model=settings.NVIDIA_REASONING_MODEL,
             temperature=0.1,
@@ -692,23 +698,36 @@ class NvidiaEngineeringIntelligence:
                 "- Provide concrete practical examples when they clarify a concept.\n\n"
                 "Structure:\n"
                 "- For full engineering drawing or construction questions, organize cleanly with these exact section headings (always completing ALL seven headings concisely without truncating):\n"
-                "  Given Data\n"
-                "  Required To Find\n"
-                "  Geometrical Interpretation\n"
-                "  Mathematical Calculations\n"
-                "  Construction Procedure\n"
-                "  Final Answer\n"
-                "  Verification\n"
-                "- Keep each step crisp and readable (~1–2 sentences per step) so every response finishes Final Answer and Verification completely.\n"
+                "  A. Given Data\n"
+                "  B. Interpretation\n"
+                "  C. Construction Method\n"
+                "  D. Geometrical Calculations\n"
+                "  E. Construction Steps\n"
+                "  F. Final Result\n"
+                "  G. Verification\n"
+                "- Cite only verified source PDF chapters/pages provided in the Retrieved Knowledge Context below (never fabricate citations).\n"
+                "- Keep each step crisp and readable (~1–2 sentences per step) so every response finishes F. Final Result and G. Verification completely.\n"
                 "- For focused conceptual or single-step questions (e.g., comparing First-Angle vs Third-Angle, or asking why a specific step is drawn), "
                 "adapt naturally using clear logical headings and numbered steps without forcing unnecessary boilerplate."
             )
+            rag_context = KNOWLEDGE_RETRIEVER.format_rag_context(f"{user_message} {topic}", topic=topic, max_chars=2400)
+            citations = KNOWLEDGE_RETRIEVER.get_source_citations(topic)
+            lean_summary = {
+                "title": solution_summary.get("title"),
+                "method": solution_summary.get("method"),
+                "projection_convention": solution_summary.get("projection_convention"),
+                "calculations": solution_summary.get("calculations", []),
+                "steps": solution_summary.get("steps", []),
+                "explanation": solution_summary.get("explanation", {}),
+            }
             context = (
                 f"Active Module / Topic: {topic}\n"
-                f"Exact Input Parameters: {json.dumps(parameters)[:2000]}\n"
+                f"Exact Input Parameters: {json.dumps(parameters)[:1500]}\n"
                 f"Current Construction Step Focused by Student: {current_step}\n"
-                f"Validated Geometry Solution Data: {json.dumps(solution_summary)[:6000]}\n\n"
-                + f"Student's Question: {user_message[:4000]}"
+                f"Verified Knowledge Citations: {'; '.join(citations) if citations else 'Deterministic CAD Engine'}\n"
+                f"Retrieved Knowledge Context:\n{rag_context or 'None'}\n\n"
+                f"Validated Geometry Solution Data: {json.dumps(lean_summary)[:4000]}\n\n"
+                + f"Student's Question: {user_message[:3000]}"
             )
             try:
                 reply = await nim_client.chat_completion(
@@ -838,8 +857,9 @@ class NvidiaEngineeringIntelligence:
                 "The finished HB curve is an exact parabola tangent to AC, 1-1'..7-7', and CB, symmetric about axis OV with vertex V at exact height OV."
             )
 
-        # 2. Step-focused question ("Why this step?", "Explain step X")
-        if ("why" in low or "step" in low) and step_obj:
+        # 2. Step-focused question ("Why this step?", "Explain step 3") — do not match "step-by-step" full guide requests
+        is_full_guide = any(k in low for k in ("full ", "complete", "step-by-step", "step by step", "all steps"))
+        if not is_full_guide and ("why" in low or re.search(r"\bstep\s*\d+\b|\bthis\s+step\b", low)) and step_obj:
             why_text = step_obj.get("why_required") or step_obj.get("description")
             mistake_text = step_obj.get("common_mistake")
             lines_out = [
@@ -879,27 +899,32 @@ class NvidiaEngineeringIntelligence:
         )
         result_txt = expl.get("exam_answer") or f"Completed {title} in {convention.replace('_', ' ')} projection."
 
+        method_name = summary.get("method") or "Standard Descriptive Geometry & Orthographic Projection"
+        citations = KNOWLEDGE_RETRIEVER.get_source_citations(topic)
+        citation_str = f" Sources consulted: {'; '.join(citations[:2])}." if citations else ""
         verif_txt = (
-            f"All derived lengths, view angles, and projector alignments in {title} were cross-checked directly against the geometric equations above."
+            f"All derived lengths, view angles, and projector alignments in {title} were cross-checked directly against the geometric equations above.{citation_str}"
         )
         if expl.get("common_mistake"):
             verif_txt += f" Common pitfall verified avoided: {expl.get('common_mistake')}"
 
         sections = [
-            f"Given Data:\n{given_txt}\nTools: {', '.join(instruments)}.",
-            f"Required To Find:\n{req_txt}",
+            f"A. Given Data:\n{given_txt}\nTools: {', '.join(instruments)}.",
+            f"B. Interpretation:\n{req_txt}\n{concept_txt}",
             (
-                f"Geometrical Interpretation:\n{concept_txt}\n"
-                "Remember the drafting hierarchy: draw reference lines (XY) and projectors with a thin 2H pencil, axes/centers as thin dash-dot lines, "
-                "hidden edges as uniform short dashes, and final visible object boundaries with a bold HB pencil."
+                f"C. Construction Method:\n{method_name}.{citation_str}\n"
+                "Apply the standard BIS line-weight hierarchy: thin 2H pencil for XY, projectors, locus lines, and arcs; dash-dot for axes; "
+                "uniform short dashes for hidden edges; and bold HB pencil for final visible outlines."
             ),
         ]
         if calc_lines:
-            sections.append(f"Mathematical Calculations:\n{calc_lines}")
+            sections.append(f"D. Geometrical Calculations:\n{calc_lines}")
+        else:
+            sections.append("D. Geometrical Calculations:\nDirect true-size construction from specified dimensions (1:1 scale).")
         sections.extend([
-            f"Construction Procedure:\n{step_lines or 'Follow the numbered timeline steps in order from XY setup to final dimensioning.'}",
-            f"Final Answer:\n{result_txt}",
-            f"Verification:\n{verif_txt}",
+            f"E. Construction Steps:\n{step_lines or 'Follow the numbered timeline steps in order from XY setup to final dimensioning.'}",
+            f"F. Final Result:\n{result_txt}",
+            f"G. Verification:\n{verif_txt}",
         ])
 
         if "simple" in low or "simply" in low or "beginner" in low:

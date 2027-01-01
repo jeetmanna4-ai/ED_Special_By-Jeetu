@@ -511,7 +511,9 @@ class SecurityMiddleware(BaseHTTPMiddleware):
 
         # 4. Request payload size guardrail
         max_body = (
-            settings.MAX_REQUEST_BODY_BYTES
+            26_000_000
+            if path == "/api/knowledge/ingest"
+            else settings.MAX_REQUEST_BODY_BYTES
             if path in ("/api/interpret", "/api/nvidia/construct")
             else 512_000
         )

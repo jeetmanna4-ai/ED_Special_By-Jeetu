@@ -33,3 +33,35 @@ class PracticeAttempt(Base):
     status = Column(String(32), default="completed")
     score = Column(Integer, default=100)
     created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+
+
+class KnowledgeDocument(Base):
+    __tablename__ = "knowledge_documents"
+
+    id = Column(Integer, primary_key=True, index=True)
+    pdf_number = Column(Integer, nullable=False, index=True)
+    doc_id = Column(String(32), nullable=False, unique=True, index=True)
+    title = Column(String(255), nullable=False)
+    author = Column(String(180), nullable=False, default="Unknown")
+    filename = Column(String(255), nullable=False)
+    file_sha256 = Column(String(64), nullable=False, unique=True, index=True)
+    total_pages = Column(Integer, nullable=False)
+    analyzed_pages = Column(Integer, nullable=False)
+    visual_inspected = Column(Integer, nullable=False, default=0)
+    metadata_json = Column(JSON, nullable=False, default=dict)
+    ingested_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+
+
+class KnowledgeEntry(Base):
+    __tablename__ = "knowledge_entries"
+
+    id = Column(Integer, primary_key=True, index=True)
+    entry_id = Column(String(96), nullable=False, unique=True, index=True)
+    pdf_number = Column(Integer, nullable=False, index=True)
+    source_pdf = Column(String(255), nullable=False)
+    chapter = Column(String(255), nullable=False)
+    topic = Column(String(64), nullable=False, index=True)
+    subtopic = Column(String(255), nullable=False)
+    page_numbers = Column(JSON, nullable=False, default=list)
+    content_json = Column(JSON, nullable=False, default=dict)
+    updated_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))

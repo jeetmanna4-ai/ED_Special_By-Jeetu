@@ -7,7 +7,7 @@ import logging
 from contextlib import asynccontextmanager
 from typing import Any, Dict, Optional
 
-from fastapi import Depends, FastAPI, File, Form, HTTPException, Path, Request, Response, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Path, Query, Request, Response, UploadFile
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -21,6 +21,12 @@ from .config import settings
 from .db.models import SavedSolution
 from .db.session import ensure_schema_migrations, get_db
 from .geometry import GeometrySolution
+from .knowledge import (
+    KNOWLEDGE_REPOSITORY,
+    KNOWLEDGE_RETRIEVER,
+    KnowledgeIngestionReport,
+    ingest_pdf_into_repository,
+)
 from .nvidia import EG_CONSTRUCTION_AGENT, NVIDIA_ENGINEERING_INTELLIGENCE, nim_client
 from .nvidia.agents import AgentPipelineResult
 from .nvidia.intelligence import ChatResponse
@@ -227,6 +233,52 @@ def security_events(request: Request, limit: int = 50):
         "config_warnings": settings.validate_security_config(),
         "events": SECURITY_MONITOR.get_events(limit=limit),
     }
+
+
+@app.get("/api/knowledge/status")
+def knowledge_status():
+    return KNOWLEDGE_REPOSITORY.get_status()
+
+
+@app.get("/api/knowledge/search")
+def knowledge_search(
+    q: str = Query(..., min_length=2, max_length=300),
+    topic: Optional[str] = Query(default=None, max_length=64),
+    top_k: int = Query(default=3, ge=1, le=10),
+):
+    return {
+        "query": q,
+        "topic": topic,
+        "results": KNOWLEDGE_RETRIEVER.search_entries(query=q, topic=topic, top_k=top_k),
+    }
+
+
+@app.post("/api/knowledge/ingest", response_model=KnowledgeIngestionReport)
+async def ingest_knowledge_pdf(
+    request: Request,
+    file: UploadFile = File(...),
+    title: Optional[str] = Form(default=None, max_length=200),
+    author: Optional[str] = Form(default=None, max_length=150),
+):
+    if settings.is_production or (settings.ADMIN_API_KEY or "").strip():
+        require_admin_access(request)
+    fname = (file.filename or "document.pdf").strip()
+    if not fname.lower().endswith(".pdf"):
+        raise HTTPException(status_code=400, detail="Only .pdf textbooks or documents are accepted.")
+    raw = await file.read(25_000_001)
+    if len(raw) > 25_000_000:
+        raise HTTPException(status_code=413, detail="Uploaded PDF exceeds 25 MB size limit.")
+    if not raw.startswith(b"%PDF-"):
+        raise HTTPException(status_code=400, detail="Invalid PDF file header.")
+    try:
+        return ingest_pdf_into_repository(
+            pdf_bytes=raw,
+            filename=fname,
+            title_override=title,
+            author_override=author,
+        )
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=scrub_sensitive_text(str(ve), max_len=160))
 
 
 @app.post("/api/solve", response_model=GeometrySolution)
