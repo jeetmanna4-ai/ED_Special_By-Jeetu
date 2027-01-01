@@ -14,6 +14,7 @@ import json
 import logging
 import os
 import re
+import tempfile
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
@@ -131,7 +132,11 @@ class UnifiedKnowledgeRepository:
         with self._lock:
             if self._loaded:
                 return
-            runtime_tmp = Path("/tmp/ed_knowledge_repository.json") if os.environ.get("VERCEL") else None
+            runtime_tmp = (
+                Path(tempfile.gettempdir()) / "ed_knowledge_repository.json"
+                if os.environ.get("VERCEL")
+                else None
+            )
             load_target = runtime_tmp if (runtime_tmp and runtime_tmp.exists()) else self._json_path
             if load_target.exists():
                 try:
@@ -187,10 +192,19 @@ class UnifiedKnowledgeRepository:
             os.replace(tmp_path, self._json_path)
         except OSError:
             if os.environ.get("VERCEL"):
-                # Vercel serverless bundles are read-only outside /tmp
-                fallback = Path("/tmp/ed_knowledge_repository.json")
-                tmp_fallback = Path("/tmp/ed_knowledge_repository.tmp")
-                tmp_fallback.write_text(payload, encoding="utf-8")
+                # Vercel serverless bundles are read-only outside the OS temp directory
+                tmp_dir = Path(tempfile.gettempdir())
+                fallback = tmp_dir / "ed_knowledge_repository.json"
+                with tempfile.NamedTemporaryFile(
+                    mode="w",
+                    encoding="utf-8",
+                    dir=tmp_dir,
+                    prefix="ed_repo_",
+                    suffix=".tmp",
+                    delete=False,
+                ) as tf:
+                    tf.write(payload)
+                    tmp_fallback = tf.name
                 os.replace(tmp_fallback, fallback)
             else:
                 raise
