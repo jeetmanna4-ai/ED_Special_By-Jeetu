@@ -879,19 +879,20 @@ export const Projection2DViewer = React.memo(
     const majorGridMm = maxSheetDim > 480 ? 50 : maxSheetDim > 260 ? 20 : 10;
 
     return (
-      <div
-        ref={containerRef}
-        className="relative w-full h-full overflow-hidden touch-none bg-white"
-        onPointerDown={handlePointerDown}
-        onPointerMove={handlePointerMove}
-        onPointerUp={handlePointerUp}
-        onPointerCancel={handlePointerUp}
-        onPointerLeave={handlePointerUp}
-        onDoubleClick={() => {
-          setZoom(1);
-          setPan({ x: 0, y: 0 });
-        }}
-      >
+      <div className="flex flex-col w-full h-full bg-white min-w-0">
+        <div
+          ref={containerRef}
+          className="relative flex-1 min-h-0 w-full overflow-hidden touch-none bg-white"
+          onPointerDown={handlePointerDown}
+          onPointerMove={handlePointerMove}
+          onPointerUp={handlePointerUp}
+          onPointerCancel={handlePointerUp}
+          onPointerLeave={handlePointerUp}
+          onDoubleClick={() => {
+            setZoom(1);
+            setPan({ x: 0, y: 0 });
+          }}
+        >
         <svg
           ref={ref}
           viewBox={`${vbX} ${vbY} ${vbW} ${vbH}`}
@@ -1457,94 +1458,99 @@ export const Projection2DViewer = React.memo(
         {/* Selected Point Inspector Pill */}
         {selectedPoint && (
           <div
-            className="absolute top-2.5 right-2.5 px-2.5 py-1 rounded-md bg-[#EFF6FF] border border-[#93C5FD] text-[11px] font-mono text-[#1D4ED8] shadow-sm flex items-center gap-2"
+            className="absolute top-2 right-2 max-w-[calc(100%-1rem)] truncate px-2.5 py-1 rounded-md bg-[#EFF6FF]/95 border border-[#93C5FD] text-[10.5px] sm:text-[11px] font-mono text-[#1D4ED8] shadow-sm flex items-center gap-2"
             onPointerDown={(e) => e.stopPropagation()}
           >
-            <span>
+            <span className="truncate">
               Point <strong>{selectedPoint.label}</strong> ({selectedPoint.view.toUpperCase()}): (
               {selectedPoint.coords[0].toFixed(1)}, {selectedPoint.coords[1].toFixed(1)}) mm
             </span>
             <button
               type="button"
               onClick={() => setSelectedPoint(null)}
-              className="text-[#475569] hover:text-[#0F172A]"
+              className="text-[#475569] hover:text-[#0F172A] shrink-0 px-1"
             >
               ×
             </button>
           </div>
         )}
-
-        {/* Technical Line-Type Legend (Bottom-Left) */}
-        <div className="hidden sm:flex items-center gap-3 absolute bottom-2.5 left-2.5 px-2.5 py-1 rounded-md border border-[#E2E8F0] bg-white/95 text-[10px] font-mono text-[#334155] pointer-events-none shadow-2xs">
-          <span className="flex items-center gap-1.5">
-            <span className="w-3.5 h-[2px] bg-[#1D4ED8] inline-block" /> Object
-          </span>
-          <span className="flex items-center gap-1.5">
-            <span className="w-3.5 h-0 border-t-[1.5px] border-dashed border-[#475569] inline-block" /> Hidden
-          </span>
-          <span className="flex items-center gap-1.5">
-            <span className="w-3.5 h-0 border-t border-dotted border-[#64748B] inline-block" /> Projector
-          </span>
-          <span className="flex items-center gap-1.5">
-            <span className="w-3.5 h-0 border-t border-dashed border-[#D97706] inline-block" /> Dimension
-          </span>
-          {solution.topic !== "scales" && (
-            <span className="pl-2 border-l border-[#E2E8F0] font-semibold text-[#1D4ED8]">
-              ALL DIMENSIONS IN MM
-            </span>
-          )}
         </div>
 
-        {/* Zoom / Pan / Fit Controls */}
+        {/* Dedicated Non-Overlapping CAD Footer: Legend + Touch-Friendly Zoom / Pan / Fit Bar */}
         <div
-          className="absolute bottom-2 right-2 flex items-center gap-0.5 bg-white/95 border border-[#E2E8F0] rounded-md p-0.5 sm:p-1 text-[10px] sm:text-[11px] font-mono text-[#0F172A] shadow-sm max-w-[calc(100%-1rem)]"
+          className="shrink-0 border-t border-[#E2E8F0] bg-[#F8FAFC] px-2 py-1 flex flex-wrap items-center justify-between gap-1.5 text-[10px] font-mono text-[#334155]"
           onPointerDown={(e) => e.stopPropagation()}
         >
-          <button
-            type="button"
-            onClick={() => setZoom((z) => Math.min(8, Number((z * 1.25).toFixed(2))))}
-            className="p-1.5 rounded hover:bg-[#EFF6FF] hover:text-[#2563EB] transition-colors"
-            title="Zoom In"
-          >
-            <ZoomIn className="w-3.5 h-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={() => setZoom((z) => Math.max(0.25, Number((z * 0.8).toFixed(2))))}
-            className="p-1.5 rounded hover:bg-[#EFF6FF] hover:text-[#2563EB] transition-colors"
-            title="Zoom Out"
-          >
-            <ZoomOut className="w-3.5 h-3.5" />
-          </button>
-          <span className="hidden sm:inline px-1.5 text-[10px] font-mono text-[#64748B] select-none border-r border-[#E2E8F0]">
-            {Math.round(sheetFrame.w)}×{Math.round(sheetFrame.h)}mm
-          </span>
-          <span className="px-1.5 text-[10px] font-mono text-[#64748B] select-none">
-            {Math.round(zoom * 100)}%
-          </span>
-          <button
-            type="button"
-            onClick={() => {
-              setZoom(1);
-              setPan({ x: 0, y: 0 });
-            }}
-            className="px-2 py-1 rounded hover:bg-[#EFF6FF] text-[#2563EB] flex items-center gap-1 font-semibold transition-colors"
-            title="Fit Drawing To Screen"
-          >
-            <Maximize className="w-3 h-3" />
-            <span>Fit</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setZoom(1);
-              setPan({ x: 0, y: 0 });
-            }}
-            className="p-1.5 rounded hover:bg-[#F1F5F9] text-[#64748B] hover:text-[#0F172A] transition-colors"
-            title="Reset Zoom"
-          >
-            <RotateCcw className="w-3.5 h-3.5" />
-          </button>
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 pointer-events-none">
+            <span className="flex items-center gap-1">
+              <span className="w-3 h-[2px] bg-[#1D4ED8] inline-block" /> Obj
+            </span>
+            <span className="flex items-center gap-1">
+              <span className="w-3 h-0 border-t-[1.5px] border-dashed border-[#475569] inline-block" /> Hid
+            </span>
+            <span className="hidden sm:flex items-center gap-1">
+              <span className="w-3 h-0 border-t border-dotted border-[#64748B] inline-block" /> Proj
+            </span>
+            <span className="hidden sm:flex items-center gap-1">
+              <span className="w-3 h-0 border-t border-dashed border-[#D97706] inline-block" /> Dim
+            </span>
+            {solution.topic !== "scales" && (
+              <span className="pl-1.5 border-l border-[#E2E8F0] text-[#1D4ED8]">
+                MM
+              </span>
+            )}
+          </div>
+
+          <div className="flex items-center gap-0.5 bg-white border border-[#E2E8F0] rounded-md p-0.5 text-[10px] sm:text-[11px] font-mono text-[#0F172A] ml-auto">
+            <button
+              type="button"
+              onClick={() => setZoom((z) => Math.min(8, Number((z * 1.25).toFixed(2))))}
+              className="min-h-[28px] min-w-[28px] inline-flex items-center justify-center p-1 rounded hover:bg-[#EFF6FF] hover:text-[#2563EB] transition-colors"
+              title="Zoom In"
+              aria-label="Zoom In"
+            >
+              <ZoomIn className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setZoom((z) => Math.max(0.25, Number((z * 0.8).toFixed(2))))}
+              className="min-h-[28px] min-w-[28px] inline-flex items-center justify-center p-1 rounded hover:bg-[#EFF6FF] hover:text-[#2563EB] transition-colors"
+              title="Zoom Out"
+              aria-label="Zoom Out"
+            >
+              <ZoomOut className="w-3.5 h-3.5" />
+            </button>
+            <span className="hidden xl:inline px-1.5 text-[10px] font-mono text-[#64748B] select-none border-r border-[#E2E8F0]">
+              {Math.round(sheetFrame.w)}×{Math.round(sheetFrame.h)}mm
+            </span>
+            <span className="px-1.5 text-[10px] font-mono text-[#64748B] select-none">
+              {Math.round(zoom * 100)}%
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                setZoom(1);
+                setPan({ x: 0, y: 0 });
+              }}
+              className="min-h-[28px] px-2 py-1 rounded hover:bg-[#EFF6FF] text-[#2563EB] flex items-center gap-1 transition-colors"
+              title="Fit Drawing To Screen"
+            >
+              <Maximize className="w-3 h-3" />
+              <span>Fit</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setZoom(1);
+                setPan({ x: 0, y: 0 });
+              }}
+              className="min-h-[28px] min-w-[28px] inline-flex items-center justify-center p-1 rounded hover:bg-[#F1F5F9] text-[#64748B] hover:text-[#0F172A] transition-colors"
+              title="Reset Zoom"
+              aria-label="Reset Zoom"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+            </button>
+          </div>
         </div>
       </div>
     );

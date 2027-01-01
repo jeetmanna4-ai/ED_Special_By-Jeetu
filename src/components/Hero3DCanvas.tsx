@@ -395,7 +395,7 @@ export function Hero3DCanvas() {
   return (
     <div
       ref={containerRef}
-      className={`relative w-full h-[360px] sm:h-[430px] overflow-hidden bg-white touch-none select-none ${
+      className={`relative w-full h-[290px] sm:h-[430px] overflow-hidden bg-white touch-none select-none ${
         hoverLabel ? "cursor-pointer" : "cursor-grab active:cursor-grabbing"
       }`}
       onPointerMove={handlePointerMove}
@@ -434,13 +434,13 @@ export function Hero3DCanvas() {
       </CanvasErrorBoundary>
 
       {/* Top HUD Controls */}
-      <div className="absolute top-3 left-3 right-3 flex items-center justify-between pointer-events-none">
+      <div className="absolute top-2.5 sm:top-3 left-2.5 sm:left-3 right-2.5 sm:right-3 flex items-center justify-between gap-2 pointer-events-none">
         {hoverLabel ? (
-          <div className="px-2.5 py-1 rounded-md bg-[#EFF6FF] border border-[#93C5FD] text-[10px] font-mono text-[#1D4ED8] shadow-2xs">
+          <div className="px-2.5 py-1 rounded-md bg-[#EFF6FF] border border-[#93C5FD] text-[10px] font-mono text-[#1D4ED8] shadow-2xs truncate max-w-[calc(100%-3rem)]">
             {hoverLabel}
           </div>
         ) : (
-          <div className="px-2.5 py-1 rounded-md bg-white/90 border border-[#E2E8F0] text-[10px] font-mono text-[#475569] shadow-2xs">
+          <div className="px-2.5 py-1 rounded-md bg-white/90 border border-[#E2E8F0] text-[10px] font-mono text-[#475569] shadow-2xs truncate max-w-[calc(100%-3rem)]">
             Interactive 3D Preview
           </div>
         )}
@@ -450,7 +450,7 @@ export function Hero3DCanvas() {
             e.stopPropagation();
             handleReset();
           }}
-          className="pointer-events-auto p-1.5 rounded-md bg-white/95 hover:bg-[#EFF6FF] border border-[#E2E8F0] hover:border-[#93C5FD] text-[#0F172A] hover:text-[#2563EB] transition-colors shadow-2xs"
+          className="pointer-events-auto shrink-0 p-2 sm:p-1.5 rounded-md bg-white/95 hover:bg-[#EFF6FF] border border-[#E2E8F0] hover:border-[#93C5FD] text-[#0F172A] hover:text-[#2563EB] transition-colors shadow-2xs"
           title="Reset Camera View (Or Double-Click)"
           aria-label="Reset Camera View"
         >
@@ -459,9 +459,10 @@ export function Hero3DCanvas() {
       </div>
 
       {/* Bottom Controls Hint */}
-      <div className="absolute bottom-3 left-3 right-3 flex justify-center pointer-events-none">
-        <div className="px-3 py-1 rounded-full bg-white/95 border border-[#E2E8F0] text-[10px] font-mono text-[#475569] shadow-2xs truncate max-w-full">
-          Move Cursor To Tilt · Left-Drag Orbit · Right-Drag Pan · Scroll Zoom · Double-Click Reset
+      <div className="absolute bottom-2.5 sm:bottom-3 left-2.5 sm:left-3 right-2.5 sm:right-3 flex justify-center pointer-events-none">
+        <div className="px-2.5 sm:px-3 py-1 rounded-full bg-white/95 border border-[#E2E8F0] text-[9px] sm:text-[10px] font-mono text-[#475569] shadow-2xs truncate max-w-full">
+          <span className="sm:hidden">Drag To Orbit · Pinch To Zoom · Double-Tap Reset</span>
+          <span className="hidden sm:inline">Move Cursor To Tilt · Left-Drag Orbit · Right-Drag Pan · Scroll Zoom · Double-Click Reset</span>
         </div>
       </div>
     </div>

@@ -43,19 +43,19 @@ export default function ProfilePage() {
   };
 
   return (
-    <div className="flex-1 bg-white py-10 px-4 sm:px-6">
-      <div className="max-w-xl mx-auto space-y-6">
-        <div className="border-b border-[#E2E8F0] pb-5 space-y-2">
-          <div className="flex items-center gap-2.5">
+    <div className="flex-1 bg-white py-6 sm:py-10 px-3 sm:px-6">
+      <div className="max-w-xl mx-auto space-y-5 sm:space-y-6">
+        <div className="border-b border-[#E2E8F0] pb-4 sm:pb-5 space-y-2">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={handleBack}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-white hover:bg-[#EFF6FF] border border-[#CBD5E1] hover:border-[#93C5FD] text-xs font-medium text-[#0F172A] hover:text-[#1D4ED8] transition-colors"
+              className="inline-flex items-center gap-1.5 px-3 py-2 sm:py-1.5 rounded-md bg-white hover:bg-[#EFF6FF] border border-[#CBD5E1] hover:border-[#93C5FD] text-xs font-medium text-[#0F172A] hover:text-[#1D4ED8] transition-colors shrink-0"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
               <span>Back</span>
             </button>
-            <div className="text-[11px] font-mono tracking-[0.14em] text-[#2563EB]">
+            <div className="text-[11px] font-mono tracking-[0.12em] text-[#2563EB]">
               Workspace Settings
             </div>
           </div>
@@ -70,7 +70,7 @@ export default function ProfilePage() {
 
         <form
           onSubmit={handleSave}
-          className="studio-card p-6 rounded-lg bg-[#F8FAFC] space-y-5 text-sm"
+          className="studio-card p-4 sm:p-6 rounded-lg bg-[#F8FAFC] space-y-5 text-sm"
         >
           <div>
             <label className="text-xs font-mono tracking-wider text-[#475569] block mb-1.5">
@@ -100,7 +100,7 @@ export default function ProfilePage() {
 
           <button
             type="submit"
-            className={`px-5 py-2.5 rounded-md text-white text-xs font-semibold inline-flex items-center gap-2 transition-colors ${
+            className={`w-full sm:w-auto px-5 py-3 sm:py-2.5 rounded-md text-white text-xs font-semibold inline-flex items-center justify-center gap-2 transition-colors ${
               saved
                 ? "bg-[#059669] hover:bg-[#047857]"
                 : "bg-[#2563EB] hover:bg-[#1D4ED8]"

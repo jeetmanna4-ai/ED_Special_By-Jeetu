@@ -706,7 +706,7 @@ export function StudioWorkspace({
             )}
           </button>
 
-          <span className="text-[11px] font-mono font-semibold text-[#1D4ED8] px-2 py-1 rounded-md bg-[#EFF6FF] border border-[#BFDBFE] truncate max-w-[130px] xl:max-w-[190px]">
+          <span className="hidden sm:inline-block text-[11px] font-mono font-semibold text-[#1D4ED8] px-2 py-1 rounded-md bg-[#EFF6FF] border border-[#BFDBFE] truncate max-w-[140px] xl:max-w-[190px]">
             {solution?.title || "Jeetu Drafting Studio"}
           </span>
 
@@ -721,7 +721,7 @@ export function StudioWorkspace({
             <button
               type="button"
               onClick={() => setViewMode("2d")}
-              className={`px-2 py-0.5 rounded transition-colors ${
+              className={`min-h-[26px] px-2.5 py-0.5 rounded transition-colors ${
                 viewMode === "2d"
                   ? "bg-[#2563EB] text-white"
                   : "text-[#475569] hover:text-[#1D4ED8]"
@@ -732,7 +732,7 @@ export function StudioWorkspace({
             <button
               type="button"
               onClick={() => setViewMode("split")}
-              className={`hidden md:inline-flex items-center gap-1 px-2 py-0.5 rounded transition-colors ${
+              className={`hidden md:inline-flex items-center gap-1 min-h-[26px] px-2 py-0.5 rounded transition-colors ${
                 viewMode === "split"
                   ? "bg-[#2563EB] text-white"
                   : "text-[#475569] hover:text-[#1D4ED8]"
@@ -744,7 +744,7 @@ export function StudioWorkspace({
             <button
               type="button"
               onClick={() => setViewMode("3d")}
-              className={`px-2 py-0.5 rounded transition-colors ${
+              className={`min-h-[26px] px-2.5 py-0.5 rounded transition-colors ${
                 viewMode === "3d"
                   ? "bg-[#2563EB] text-white"
                   : "text-[#475569] hover:text-[#1D4ED8]"
@@ -755,40 +755,8 @@ export function StudioWorkspace({
           </div>
         </div>
 
-        {/* Visibility toggles */}
-        <div className="hidden md:flex flex-wrap items-center gap-1 text-[10px] font-mono">
-          {(
-            [
-              ["hp", "HP"],
-              ["vp", "VP"],
-              ["xy", "XY"],
-              ["projectors", "Proj"],
-              ["dimensions", "Dim"],
-              ["labels", "Lbl"],
-              ["hiddenEdges", "Hidden"],
-              ["axes", "Axes"],
-            ] as [keyof ViewportVisibility, string][]
-          ).map(([key, label]) => (
-            <button
-              key={key}
-              type="button"
-              onClick={() =>
-                setVisibility((v) => ({ ...v, [key]: !v[key] }))
-              }
-              title={`Toggle ${label}`}
-              className={`px-1.5 py-0.5 rounded border transition-colors ${
-                visibility[key]
-                  ? VISIBILITY_ACTIVE_CLASSES[key]
-                  : "bg-white text-[#64748B] border-[#E2E8F0] hover:text-[#0F172A]"
-              }`}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-
         {/* Camera & Export (always inside monitor screen) */}
-        <div className="flex items-center gap-1 ml-auto shrink-0">
+        <div className="flex flex-wrap items-center gap-1 ml-auto shrink-0 md:order-3">
           <button
             type="button"
             onClick={() =>
@@ -796,7 +764,7 @@ export function StudioWorkspace({
                 m === "perspective" ? "orthographic" : "perspective"
               )
             }
-            className="px-2 py-1 rounded-md text-[11px] font-mono bg-white hover:bg-[#EFF6FF] text-[#0F172A] border border-[#E2E8F0] hover:border-[#93C5FD] flex items-center gap-1 transition-colors"
+            className="min-h-[28px] px-2 py-1 rounded-md text-[11px] font-mono bg-white hover:bg-[#EFF6FF] text-[#0F172A] border border-[#E2E8F0] hover:border-[#93C5FD] flex items-center gap-1 transition-colors"
             title="Switch Camera Projection"
           >
             <Camera className="w-3.5 h-3.5 text-[#2563EB]" />
@@ -824,7 +792,7 @@ export function StudioWorkspace({
               });
               viewportRef.current?.resetCamera();
             }}
-            className="px-2 py-1 rounded-md bg-white hover:bg-[#F1F5F9] text-[11px] font-mono text-[#0F172A] border border-[#E2E8F0] flex items-center gap-1 transition-colors"
+            className="min-h-[28px] px-2 py-1 rounded-md bg-white hover:bg-[#F1F5F9] text-[11px] font-mono text-[#0F172A] border border-[#E2E8F0] flex items-center gap-1 transition-colors"
             title="Reset Camera & Visibility"
           >
             <RotateCcw className="w-3 h-3" />
@@ -846,7 +814,7 @@ export function StudioWorkspace({
 
           <Link
             href="/memory"
-            className="hidden sm:inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium bg-[#FFFBEB] hover:bg-[#FEF3C7] text-[#B45309] border border-[#FDE68A] transition-colors"
+            className="min-h-[28px] inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium bg-[#FFFBEB] hover:bg-[#FEF3C7] text-[#B45309] border border-[#FDE68A] transition-colors"
             title="View Auto-Saved & Unsaved Work In Memory"
           >
             <History className="w-3.5 h-3.5" />
@@ -856,7 +824,7 @@ export function StudioWorkspace({
           <button
             type="button"
             onClick={handleSave}
-            className="px-2 py-1 rounded-md text-[11px] font-medium bg-[#ECFDF5] hover:bg-[#D1FAE5] text-[#047857] border border-[#A7F3D0] flex items-center gap-1 transition-colors"
+            className="min-h-[28px] px-2 py-1 rounded-md text-[11px] font-medium bg-[#ECFDF5] hover:bg-[#D1FAE5] text-[#047857] border border-[#A7F3D0] flex items-center gap-1 transition-colors"
           >
             <Bookmark className="w-3.5 h-3.5" />
             <span>{saveMsg || "Save"}</span>
@@ -866,13 +834,25 @@ export function StudioWorkspace({
             <button
               type="button"
               onClick={() => setExportMenuOpen((o) => !o)}
-              className="px-2.5 py-1 rounded-md text-[11px] font-medium bg-[#2563EB] hover:bg-[#1D4ED8] text-white flex items-center gap-1 transition-colors shadow-2xs"
+              aria-expanded={exportMenuOpen}
+              aria-haspopup="menu"
+              className="min-h-[28px] px-2.5 py-1 rounded-md text-[11px] font-medium bg-[#2563EB] hover:bg-[#1D4ED8] text-white flex items-center gap-1 transition-colors shadow-2xs"
             >
               <Download className="w-3.5 h-3.5" />
               <span>Export</span>
             </button>
             {exportMenuOpen && (
-              <div className="flex flex-col absolute right-0 top-full mt-1 w-48 bg-white border border-[#E2E8F0] rounded-md shadow-lg z-50 p-1 text-xs">
+              <>
+                <div
+                  className="fixed inset-0 z-40"
+                  onClick={() => setExportMenuOpen(false)}
+                  aria-hidden="true"
+                />
+                <div
+                  data-menu="export"
+                  role="menu"
+                  className="flex flex-col absolute right-0 top-full mt-1 w-48 max-w-[calc(100vw-1rem)] bg-white border border-[#E2E8F0] rounded-md shadow-lg z-50 p-1 text-xs"
+                >
                 <button
                   type="button"
                   onClick={() => {
@@ -932,7 +912,8 @@ export function StudioWorkspace({
                 >
                   Export Full Plate (PDF)
                 </button>
-              </div>
+                </div>
+              </>
             )}
           </div>
 
@@ -949,45 +930,77 @@ export function StudioWorkspace({
             )}
           </button>
         </div>
+
+        {/* Visibility toggles (scrollable strip on mobile, inline flex-wrap on desktop) */}
+        <div className="w-full md:w-auto md:order-2 flex items-center gap-1 overflow-x-auto pb-0.5 md:pb-0 md:flex-wrap text-[10px] font-mono pt-1 md:pt-0 border-t border-[#E2E8F0]/70 md:border-t-0">
+          {(
+            [
+              ["hp", "HP"],
+              ["vp", "VP"],
+              ["xy", "XY"],
+              ["projectors", "Proj"],
+              ["dimensions", "Dim"],
+              ["labels", "Lbl"],
+              ["hiddenEdges", "Hidden"],
+              ["axes", "Axes"],
+            ] as [keyof ViewportVisibility, string][]
+          ).map(([key, label]) => (
+            <button
+              key={key}
+              type="button"
+              onClick={() =>
+                setVisibility((v) => ({ ...v, [key]: !v[key] }))
+              }
+              title={`Toggle ${label}`}
+              className={`min-h-[24px] px-2 py-0.5 rounded border shrink-0 transition-colors ${
+                visibility[key]
+                  ? VISIBILITY_ACTIVE_CLASSES[key]
+                  : "bg-white text-[#64748B] border-[#E2E8F0] hover:text-[#0F172A]"
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
       </div>
 
       {/* Mobile / Tablet Quick Panel Switcher */}
-      <div className="lg:hidden grid grid-cols-3 border-b border-[#E2E8F0] bg-white text-xs font-medium shrink-0">
+      <div className="lg:hidden grid grid-cols-3 border-b border-[#E2E8F0] bg-white text-[11px] sm:text-xs font-medium shrink-0">
         <button
           type="button"
           onClick={() => setMobileTab("canvas")}
-          className={`py-2.5 flex items-center justify-center gap-1.5 border-b-2 transition-colors ${
+          className={`py-2.5 px-1 flex items-center justify-center gap-1 border-b-2 transition-colors min-w-0 ${
             mobileTab === "canvas"
               ? "border-[#2563EB] text-[#2563EB] bg-[#EFF6FF]/40"
               : "border-transparent text-[#64748B]"
           }`}
         >
-          <Square className="w-3.5 h-3.5" />
-          <span>Workspace</span>
+          <Square className="w-3.5 h-3.5 shrink-0" />
+          <span className="truncate">Workspace</span>
         </button>
         <button
           type="button"
           onClick={() => setMobileTab("controls")}
-          className={`py-2.5 flex items-center justify-center gap-1.5 border-b-2 transition-colors ${
+          className={`py-2.5 px-1 flex items-center justify-center gap-1 border-b-2 transition-colors min-w-0 ${
             mobileTab === "controls"
               ? "border-[#2563EB] text-[#2563EB] bg-[#EFF6FF]/40"
               : "border-transparent text-[#64748B]"
           }`}
         >
-          <SlidersHorizontal className="w-3.5 h-3.5" />
-          <span>Parameters</span>
+          <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
+          <span className="truncate">Parameters</span>
         </button>
         <button
           type="button"
           onClick={() => setMobileTab("steps")}
-          className={`py-2.5 flex items-center justify-center gap-1.5 border-b-2 transition-colors ${
+          className={`py-2.5 px-1 flex items-center justify-center gap-1 border-b-2 transition-colors min-w-0 ${
             mobileTab === "steps"
               ? "border-[#2563EB] text-[#2563EB] bg-[#EFF6FF]/40"
               : "border-transparent text-[#64748B]"
           }`}
         >
-          <ListChecks className="w-3.5 h-3.5" />
-          <span>Given &amp; Steps</span>
+          <ListChecks className="w-3.5 h-3.5 shrink-0" />
+          <span className="truncate">Data &amp; Steps</span>
         </button>
       </div>
 
@@ -1112,7 +1125,7 @@ export function StudioWorkspace({
               </select>
             </div>
 
-            <div className="grid grid-cols-2 gap-2 text-xs">
+            <div className="grid grid-cols-1 min-[360px]:grid-cols-2 gap-2 text-xs">
               {topic === "intro" && (
                 <>
                   <ParamSelect
@@ -1586,11 +1599,11 @@ export function StudioWorkspace({
               </div>
             ) : viewMode === "2d" ? (
               <div className="flex-1 flex flex-col min-h-0 bg-white">
-                <div className="h-8 px-3 bg-[#F8FAFC] border-b border-[#E2E8F0] flex items-center justify-between text-[10px] font-mono text-[#0F172A] shrink-0">
-                  <span className="font-semibold text-[#1D4ED8]">
-                    2D Orthographic Sheet ({solution?.projection_convention === "third_angle" ? "Third-Angle" : "First-Angle"})
+                <div className="min-h-8 px-2.5 py-1 bg-[#F8FAFC] border-b border-[#E2E8F0] flex flex-wrap items-center justify-between gap-1.5 text-[10px] font-mono text-[#0F172A] shrink-0">
+                  <span className="font-semibold text-[#1D4ED8] truncate">
+                    2D Sheet ({solution?.projection_convention === "third_angle" ? "Third-Angle" : "First-Angle"})
                   </span>
-                  <div className="flex items-center gap-1">
+                  <div className="flex flex-wrap items-center gap-1">
                     {(
                       [
                         ["combined", "FV+TV"],
@@ -1605,7 +1618,7 @@ export function StudioWorkspace({
                         key={vKey}
                         type="button"
                         onClick={() => setView2D(vKey)}
-                        className={`px-2 py-0.5 rounded transition-colors ${
+                        className={`min-h-[24px] px-2 py-0.5 rounded transition-colors ${
                           view2D === vKey
                             ? "bg-[#2563EB] text-white"
                             : "text-[#475569] hover:text-[#1D4ED8]"
@@ -1618,7 +1631,9 @@ export function StudioWorkspace({
                 </div>
                 <div
                   className={`flex-1 ${
-                    needsExpandedGraph ? "min-h-[440px] sm:min-h-[540px]" : "min-h-[380px] sm:min-h-[480px]"
+                    needsExpandedGraph
+                      ? "h-[56vh] min-h-[360px] max-h-[540px] lg:h-auto lg:max-h-none"
+                      : "h-[52vh] min-h-[330px] max-h-[500px] lg:h-auto lg:max-h-none"
                   } bg-white`}
                 >
                   {solution && !solution.validated ? (
@@ -1645,7 +1660,7 @@ export function StudioWorkspace({
 
                 {/* Mobile & Tablet Top Dual Preview: Keep Small Interactive 3D Visible At Top */}
                 {!isDesktop && (
-                  <div className="h-56 border-t border-[#E2E8F0] flex flex-col bg-white shrink-0">
+                  <div className="h-52 sm:h-60 border-t border-[#E2E8F0] flex flex-col bg-white shrink-0">
                     <div className="h-7 px-3 bg-[#F8FAFC] border-b border-[#E2E8F0] flex items-center justify-between text-[10px] font-mono text-[#0F172A] shrink-0">
                       <span className="font-semibold text-[#047857]">
                         3D Interactive Preview
@@ -1693,7 +1708,7 @@ export function StudioWorkspace({
                 </div>
 
                 {!isDesktop && (
-                  <div className="h-56 border-t border-[#E2E8F0] flex flex-col bg-white shrink-0">
+                  <div className="h-52 sm:h-60 border-t border-[#E2E8F0] flex flex-col bg-white shrink-0">
                     <div className="h-7 px-3 bg-[#F8FAFC] border-b border-[#E2E8F0] flex items-center justify-between text-[10px] font-mono text-[#0F172A] shrink-0">
                       <span className="font-semibold text-[#1D4ED8]">
                         2D Orthographic Preview
@@ -1722,7 +1737,7 @@ export function StudioWorkspace({
           </div>
 
           {/* Step-by-Step Construction Timeline */}
-          <div className="border-t border-[#E2E8F0] bg-[#F8FAFC] px-4 py-2.5 flex flex-col gap-2 shrink-0">
+          <div className="border-t border-[#E2E8F0] bg-[#F8FAFC] px-3 sm:px-4 py-2 flex flex-col gap-2 shrink-0">
             <div className="flex items-center justify-between gap-3 flex-wrap">
               <div className="flex items-center gap-1.5">
                 <button
@@ -1780,7 +1795,7 @@ export function StudioWorkspace({
                 </select>
               </div>
 
-              <div className="flex-1 min-w-[160px] flex items-center gap-3">
+              <div className="flex-1 min-w-[130px] flex items-center gap-2 sm:gap-3">
                 <input
                   type="range"
                   min={1}
@@ -1799,8 +1814,8 @@ export function StudioWorkspace({
             </div>
 
             {activeStepObj && (
-              <div className="flex items-center justify-between gap-2 text-xs text-[#0F172A]">
-                <div className="truncate">
+              <div className="flex items-start sm:items-center justify-between gap-2 text-xs text-[#0F172A]">
+                <div className="min-w-0 flex-1 line-clamp-2 sm:truncate">
                   <span className="font-mono font-semibold text-[#2563EB] mr-2">
                     Step {activeStepObj.step}: {activeStepObj.title}
                   </span>
@@ -1809,7 +1824,7 @@ export function StudioWorkspace({
                 <button
                   type="button"
                   onClick={() => setShowWhyStep((w) => !w)}
-                  className="px-2.5 py-0.5 rounded bg-[#FFFBEB] hover:bg-[#FEF3C7] border border-[#FDE68A] text-[#B45309] text-[10px] font-mono shrink-0 transition-colors"
+                  className="px-2.5 py-1 sm:py-0.5 rounded bg-[#FFFBEB] hover:bg-[#FEF3C7] border border-[#FDE68A] text-[#B45309] text-[10px] font-mono shrink-0 transition-colors"
                 >
                   {showWhyStep ? "Hide Why" : "Why This Step?"}
                 </button>
@@ -1944,11 +1959,11 @@ export function StudioWorkspace({
                   <div className="text-[10px] font-mono uppercase tracking-wider text-[#475569] mb-1">
                     Given Parameters
                   </div>
-                  <div className="grid grid-cols-2 gap-1">
+                  <div className="grid grid-cols-1 min-[360px]:grid-cols-2 gap-1">
                     {buildGivenDataRows(topic, params).map((row, idx) => (
                       <div
                         key={idx}
-                        className="flex items-center justify-between gap-1 text-[10.5px] bg-white px-2 py-1 rounded border border-[#E2E8F0]"
+                        className="flex items-center justify-between gap-1 text-[10.5px] bg-white px-2 py-1 rounded border border-[#E2E8F0] min-w-0"
                         title={`${row.label}: ${row.value}`}
                       >
                         <span className="text-[#475569] truncate">{row.label}</span>
@@ -2210,8 +2225,8 @@ function ParamNumber({
   };
 
   return (
-    <div>
-      <label className="text-[10px] font-mono text-[#475569] block mb-1">
+    <div className="min-w-0">
+      <label className="text-[10px] font-mono text-[#475569] block mb-1 truncate">
         {label}
       </label>
       <input
@@ -2223,7 +2238,7 @@ function ParamNumber({
         }}
         onChange={handleChange}
         onBlur={handleBlur}
-        className="w-full rounded-md bg-white border border-[#CBD5E1] px-2.5 py-1.5 text-xs font-mono text-[#0F172A] focus:outline-none focus:border-[#2563EB]"
+        className="w-full min-w-0 rounded-md bg-white border border-[#CBD5E1] px-2.5 py-2 sm:py-1.5 text-xs font-mono text-[#0F172A] focus:outline-none focus:border-[#2563EB]"
       />
     </div>
   );
@@ -2239,15 +2254,15 @@ function ParamText({
   onChange: (v: string) => void;
 }) {
   return (
-    <div>
-      <label className="text-[10px] font-mono text-[#475569] block mb-1">
+    <div className="min-w-0">
+      <label className="text-[10px] font-mono text-[#475569] block mb-1 truncate">
         {label}
       </label>
       <input
         type="text"
         value={value}
         onChange={(e) => onChange(e.target.value)}
-        className="w-full rounded-md bg-white border border-[#CBD5E1] px-2.5 py-1.5 text-xs font-mono text-[#0F172A] focus:outline-none focus:border-[#2563EB]"
+        className="w-full min-w-0 rounded-md bg-white border border-[#CBD5E1] px-2.5 py-2 sm:py-1.5 text-xs font-mono text-[#0F172A] focus:outline-none focus:border-[#2563EB]"
       />
     </div>
   );
@@ -2265,14 +2280,14 @@ function ParamSelect({
   onChange: (v: string) => void;
 }) {
   return (
-    <div>
-      <label className="text-[10px] font-mono text-[#475569] block mb-1">
+    <div className="min-w-0">
+      <label className="text-[10px] font-mono text-[#475569] block mb-1 truncate">
         {label}
       </label>
       <select
         value={value}
         onChange={(e) => onChange(e.target.value)}
-        className="w-full rounded-md bg-white border border-[#CBD5E1] px-2 py-1.5 text-xs font-mono text-[#0F172A] focus:outline-none focus:border-[#2563EB]"
+        className="w-full min-w-0 rounded-md bg-white border border-[#CBD5E1] px-2 py-2 sm:py-1.5 text-xs font-mono text-[#0F172A] focus:outline-none focus:border-[#2563EB]"
       >
         {options.map((opt) => (
           <option key={opt} value={opt}>

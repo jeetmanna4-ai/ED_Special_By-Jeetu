@@ -30,10 +30,10 @@ export function Navbar() {
 
   return (
     <header className="sticky top-0 z-50 border-b border-[#E2E8F0] bg-white/95 backdrop-blur-md">
-      <div className="max-w-[1600px] mx-auto h-16 px-4 sm:px-6 flex items-center justify-between gap-4">
+      <div className="max-w-[1600px] mx-auto h-16 px-3 sm:px-6 flex items-center justify-between gap-2 sm:gap-4">
         <Link
           href="/"
-          className="shrink-0 group focus:outline-none"
+          className="min-w-0 flex-1 md:flex-none group focus:outline-none"
           onClick={() => setMobileOpen(false)}
         >
           <BrandLogo size="md" showSubtitle />
@@ -70,7 +70,7 @@ export function Navbar() {
           onClick={() => setMobileOpen((o) => !o)}
           aria-label={mobileOpen ? "Close Navigation Menu" : "Open Navigation Menu"}
           aria-expanded={mobileOpen}
-          className="md:hidden p-2 rounded-md border border-[#E2E8F0] text-[#0F172A] hover:bg-[#F8FAFC] transition-colors"
+          className="md:hidden shrink-0 min-h-[40px] min-w-[40px] inline-flex items-center justify-center p-2 rounded-md border border-[#E2E8F0] text-[#0F172A] hover:bg-[#F8FAFC] transition-colors"
         >
           {mobileOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
         </button>
@@ -78,7 +78,7 @@ export function Navbar() {
 
       {/* Mobile Drawer */}
       {mobileOpen && (
-        <div className="md:hidden border-t border-[#E2E8F0] bg-white px-4 py-3 space-y-1 shadow-lg">
+        <div className="md:hidden border-t border-[#E2E8F0] bg-white px-3 sm:px-4 py-3 space-y-1 shadow-lg max-h-[calc(100dvh-4rem)] overflow-y-auto">
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const active =

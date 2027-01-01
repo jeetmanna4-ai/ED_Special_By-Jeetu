@@ -71,19 +71,19 @@ export default function SavedSolutionsPage() {
   };
 
   return (
-    <div className="flex-1 bg-white py-10 px-4 sm:px-6">
-      <div className="max-w-5xl mx-auto space-y-6">
-        <div className="border-b border-[#E2E8F0] pb-5 space-y-2">
-          <div className="flex items-center gap-2.5">
+    <div className="flex-1 bg-white py-6 sm:py-10 px-3 sm:px-6">
+      <div className="max-w-5xl mx-auto space-y-5 sm:space-y-6">
+        <div className="border-b border-[#E2E8F0] pb-4 sm:pb-5 space-y-2">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={handleBack}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-white hover:bg-[#EFF6FF] border border-[#CBD5E1] hover:border-[#93C5FD] text-xs font-medium text-[#0F172A] hover:text-[#1D4ED8] transition-colors"
+              className="inline-flex items-center gap-1.5 px-3 py-2 sm:py-1.5 rounded-md bg-white hover:bg-[#EFF6FF] border border-[#CBD5E1] hover:border-[#93C5FD] text-xs font-medium text-[#0F172A] hover:text-[#1D4ED8] transition-colors shrink-0"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
               <span>Back</span>
             </button>
-            <div className="text-[11px] font-mono tracking-[0.14em] text-[#4F46E5]">
+            <div className="text-[11px] font-mono tracking-[0.12em] text-[#4F46E5]">
               Project Archive
             </div>
           </div>

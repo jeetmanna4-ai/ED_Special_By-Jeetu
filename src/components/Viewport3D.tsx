@@ -1101,20 +1101,20 @@ export const Viewport3D = React.memo(
 
         {/* Top-Left Hover Inspection HUD */}
         {hoverInfo && (
-          <div className="absolute top-2.5 left-2.5 px-2.5 py-1 rounded-md bg-[#EFF6FF] border border-[#93C5FD] text-[11px] font-mono text-[#1D4ED8] shadow-sm pointer-events-none">
+          <div className="absolute top-2 left-2 max-w-[calc(100%-6rem)] truncate px-2.5 py-1 rounded-md bg-[#EFF6FF] border border-[#93C5FD] text-[10.5px] sm:text-[11px] font-mono text-[#1D4ED8] shadow-sm pointer-events-none">
             {hoverInfo}
           </div>
         )}
 
         {/* Top-Right Cursor Tilt Toggle & Reset */}
         <div
-          className="absolute top-2.5 right-2.5 flex items-center gap-1"
+          className="absolute top-2 right-2 flex items-center gap-1"
           onPointerDown={(e) => e.stopPropagation()}
         >
           <button
             type="button"
             onClick={() => setCursorTiltEnabled((v) => !v)}
-            className={`px-2 py-1 rounded-md border text-[10px] font-mono flex items-center gap-1 transition-colors shadow-2xs ${
+            className={`min-h-[28px] px-2 py-1 rounded-md border text-[10px] font-mono flex items-center gap-1 transition-colors shadow-2xs ${
               cursorTiltEnabled
                 ? "bg-[#2563EB] text-white border-[#2563EB]"
                 : "bg-white/95 text-[#475569] border-[#E2E8F0] hover:text-[#1D4ED8]"
@@ -1127,8 +1127,9 @@ export const Viewport3D = React.memo(
           <button
             type="button"
             onClick={() => triggerCameraView("iso")}
-            className="p-1.5 rounded-md bg-white/95 hover:bg-[#EFF6FF] border border-[#E2E8F0] hover:border-[#93C5FD] text-[#0F172A] hover:text-[#2563EB] shadow-2xs transition-colors"
+            className="min-h-[28px] min-w-[28px] inline-flex items-center justify-center p-1.5 rounded-md bg-white/95 hover:bg-[#EFF6FF] border border-[#E2E8F0] hover:border-[#93C5FD] text-[#0F172A] hover:text-[#2563EB] shadow-2xs transition-colors"
             title="Reset Camera View (Or Double-Click)"
+            aria-label="Reset Camera View"
           >
             <RotateCcw className="w-3.5 h-3.5" />
           </button>
@@ -1136,7 +1137,7 @@ export const Viewport3D = React.memo(
 
         {/* Bottom-Left Camera Angle Presets */}
         <div
-          className="absolute bottom-2.5 left-2.5 flex items-center gap-0.5 bg-white/95 border border-[#E2E8F0] rounded-md p-1 text-[10px] font-mono text-[#0F172A] shadow-sm"
+          className="absolute bottom-2 left-2 max-w-[calc(100%-1rem)] flex flex-wrap items-center gap-0.5 bg-white/95 border border-[#E2E8F0] rounded-md p-0.5 sm:p-1 text-[10px] font-mono text-[#0F172A] shadow-sm"
           onPointerDown={(e) => e.stopPropagation()}
         >
           {(
@@ -1151,7 +1152,7 @@ export const Viewport3D = React.memo(
               key={preset}
               type="button"
               onClick={() => triggerCameraView(preset)}
-              className="px-2 py-1 rounded hover:bg-[#EFF6FF] hover:text-[#1D4ED8] transition-colors"
+              className="min-h-[26px] px-2 py-1 rounded hover:bg-[#EFF6FF] hover:text-[#1D4ED8] transition-colors"
             >
               {lbl}
             </button>

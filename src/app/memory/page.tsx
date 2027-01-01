@@ -157,12 +157,12 @@ export default function MemoryPage() {
   const savedEntries = entries.filter((e) => e.savedToLibrary);
 
   return (
-    <div className="flex-1 bg-white py-8 px-4 sm:px-6">
-      <div className="max-w-6xl mx-auto space-y-6">
+    <div className="flex-1 bg-white py-6 sm:py-8 px-3 sm:px-6">
+      <div className="max-w-6xl mx-auto space-y-5 sm:space-y-6">
         {/* Header with Back Button */}
-        <div className="border-b border-[#E2E8F0] pb-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="space-y-1.5">
-            <div className="flex items-center gap-2.5">
+        <div className="border-b border-[#E2E8F0] pb-4 sm:pb-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="space-y-1.5 min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 onClick={handleBack}
@@ -204,24 +204,24 @@ export default function MemoryPage() {
 
         {/* Dedicated Unsaved Work Window */}
         <section className="rounded-xl border border-[#FDE68A] bg-[#FFFBEB]/45 overflow-hidden">
-          <div className="px-5 py-3.5 border-b border-[#FDE68A] bg-[#FFFBEB] flex items-center justify-between gap-3">
+          <div className="px-4 sm:px-5 py-3 border-b border-[#FDE68A] bg-[#FFFBEB] flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <FileWarning className="w-4 h-4 text-[#D97706]" />
+              <FileWarning className="w-4 h-4 text-[#D97706] shrink-0" />
               <h2 className="text-sm font-bold text-[#92400E] font-display">
                 Unsaved Work Window
               </h2>
             </div>
-            <span className="text-[11px] font-mono font-semibold px-2.5 py-0.5 rounded-full bg-white border border-[#FCD34D] text-[#B45309]">
+            <span className="text-[11px] font-mono font-semibold px-2.5 py-0.5 rounded-full bg-white border border-[#FCD34D] text-[#B45309] shrink-0">
               {unsavedEntries.length + (uploadDraft?.text.trim() ? 1 : 0)} Active Drafts
             </span>
           </div>
 
-          <div className="p-5 space-y-4">
+          <div className="p-3.5 sm:p-5 space-y-4">
             {/* Unsubmitted Upload Question Draft */}
             {uploadDraft && uploadDraft.text.trim() && (
-              <div className="p-4 rounded-lg bg-white border border-[#FCD34D] flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-2xs">
-                <div className="space-y-1.5">
-                  <div className="flex items-center gap-2">
+              <div className="p-3.5 sm:p-4 rounded-lg bg-white border border-[#FCD34D] flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4 shadow-2xs">
+                <div className="space-y-1.5 min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
                     <span className="text-[10px] font-mono uppercase px-2 py-0.5 rounded bg-[#FFFBEB] border border-[#FDE68A] text-[#B45309]">
                       Unsaved Question Draft
                     </span>
@@ -230,11 +230,11 @@ export default function MemoryPage() {
                       {formatRelativeTime(uploadDraft.updatedAt)}
                     </span>
                   </div>
-                  <p className="text-xs sm:text-sm text-[#0F172A] leading-relaxed">
+                  <p className="text-xs sm:text-sm text-[#0F172A] leading-relaxed break-words">
                     {uploadDraft.text}
                   </p>
                 </div>
-                <div className="flex items-center gap-2 shrink-0">
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
                   <Link
                     href={`/upload?q=${encodeURIComponent(uploadDraft.text)}`}
                     className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-md bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-medium transition-colors"
@@ -324,10 +324,10 @@ export default function MemoryPage() {
                         </div>
                       </div>
 
-                      <div className="flex items-center gap-2 pt-2 border-t border-[#F1F5F9]">
+                      <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-[#F1F5F9]">
                         <Link
                           href={`/studio?memoryId=${encodeURIComponent(entry.id)}`}
-                          className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-md bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-medium transition-colors"
+                          className="flex-1 min-w-[120px] inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-md bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-medium transition-colors"
                         >
                           <span>Resume Work</span>
                           <ArrowRight className="w-3.5 h-3.5" />
@@ -363,7 +363,7 @@ export default function MemoryPage() {
         {/* Previously Saved Sessions */}
         {savedEntries.length > 0 && (
           <section className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] overflow-hidden">
-            <div className="px-5 py-3.5 border-b border-[#E2E8F0] bg-white flex items-center justify-between gap-3">
+            <div className="px-4 sm:px-5 py-3.5 border-b border-[#E2E8F0] bg-white flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <CheckCircle2 className="w-4 h-4 text-[#059669]" />
                 <h2 className="text-sm font-bold text-[#0F172A] font-display">
@@ -375,7 +375,7 @@ export default function MemoryPage() {
               </span>
             </div>
 
-            <div className="p-5 grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            <div className="p-3.5 sm:p-5 grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
               {savedEntries.map((entry) => (
                 <div
                   key={entry.id}

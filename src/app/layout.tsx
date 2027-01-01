@@ -23,7 +23,7 @@ export default function RootLayout({
   return (
     <html lang="en">
       <body
-        className="antialiased min-h-screen flex flex-col bg-white text-[#111111] overflow-x-hidden"
+        className="antialiased min-h-screen flex flex-col bg-white text-[#111111] overflow-x-clip"
         style={
           {
             "--font-sans": "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif",

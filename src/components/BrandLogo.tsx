@@ -23,7 +23,7 @@ export function BrandLogo({
   const border = variant === "dark" ? "#334155" : "#CBD5E1";
 
   return (
-    <div className="inline-flex items-center gap-3 select-none">
+    <div className="inline-flex items-center gap-2 sm:gap-3 select-none min-w-0 max-w-full">
       <svg
         width={dims}
         height={dims}
@@ -31,7 +31,9 @@ export function BrandLogo({
         fill="none"
         xmlns="http://www.w3.org/2000/svg"
         aria-hidden="true"
-        className="shrink-0"
+        className={`shrink-0 ${
+          size === "md" ? "w-8 h-8 sm:w-[38px] sm:h-[38px]" : ""
+        }`}
       >
         <rect
           x="1"
@@ -96,22 +98,22 @@ export function BrandLogo({
         <circle cx="20" cy="20.6" r="2.2" fill={primary} />
       </svg>
 
-      <div className="leading-none">
+      <div className="leading-none min-w-0">
         <div
-          className={`font-semibold tracking-tight ${
+          className={`font-semibold tracking-tight truncate ${
             size === "lg"
-              ? "text-lg"
+              ? "text-base sm:text-lg"
               : size === "sm"
-              ? "text-sm"
-              : "text-[15px]"
+              ? "text-xs sm:text-sm"
+              : "text-[13.5px] sm:text-[15px]"
           } ${variant === "dark" ? "text-white" : "text-[#0F172A]"}`}
         >
           Jeetu Drafting Studio
         </div>
         {showSubtitle && (
           <div
-            className={`font-mono uppercase tracking-[0.15em] mt-1 ${
-              size === "lg" ? "text-[11px]" : "text-[9.5px]"
+            className={`font-mono uppercase tracking-[0.06em] sm:tracking-[0.15em] mt-1 truncate ${
+              size === "lg" ? "text-[10px] sm:text-[11px]" : "text-[8px] sm:text-[9.5px]"
             } ${variant === "dark" ? "text-sky-400" : "text-[#2563EB]"}`}
           >
             Engineering CAD &amp; 3D Drafting

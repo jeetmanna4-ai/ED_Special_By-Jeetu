@@ -16,7 +16,7 @@ const Hero3DCanvas = dynamic(
   {
     ssr: false,
     loading: () => (
-      <div className="h-[360px] sm:h-[430px] w-full flex items-center justify-center bg-white text-xs font-mono text-[#64748B]">
+      <div className="h-[290px] sm:h-[430px] w-full flex items-center justify-center bg-white text-xs font-mono text-[#64748B]">
         Initializing 3D Viewport...
       </div>
     ),
@@ -28,27 +28,27 @@ export default function HomePage() {
     <div className="flex-1 bg-white">
       {/* Hero Section */}
       <section className="cad-grid-surface border-b border-[#E2E8F0]">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-12 lg:py-16 grid lg:grid-cols-12 gap-10 items-center">
-          <div className="lg:col-span-6 space-y-6">
-            <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-[#EFF6FF] border border-[#BFDBFE] text-[#1D4ED8] text-[11px] font-mono tracking-[0.12em]">
-              <span className="w-1.5 h-1.5 rounded-full bg-[#2563EB]" />
-              <span>Jeetu Drafting Studio · Precision Engineering CAD</span>
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-8 sm:py-12 lg:py-16 grid lg:grid-cols-12 gap-8 lg:gap-10 items-center">
+          <div className="lg:col-span-6 space-y-5 sm:space-y-6 min-w-0">
+            <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-[#EFF6FF] border border-[#BFDBFE] text-[#1D4ED8] text-[10px] sm:text-[11px] font-mono tracking-[0.06em] sm:tracking-[0.12em] max-w-full">
+              <span className="w-1.5 h-1.5 rounded-full bg-[#2563EB] shrink-0" />
+              <span className="truncate">Jeetu Drafting Studio · Precision Engineering CAD</span>
             </div>
 
-            <h1 className="text-3xl sm:text-5xl font-bold tracking-tight text-[#0F172A] leading-[1.14] font-display">
+            <h1 className="text-2xl sm:text-5xl font-bold tracking-tight text-[#0F172A] leading-[1.15] font-display">
               Modern 2D &amp; 3D{" "}
               <span className="text-[#2563EB]">Engineering Drafting</span>{" "}
               Studio
             </h1>
 
-            <p className="text-[#475569] text-base max-w-xl leading-relaxed">
+            <p className="text-[#475569] text-sm sm:text-base max-w-xl leading-relaxed">
               Transform engineering drawing problems into crisp 2D technical plates and interactive 3D spatial models. Built on deterministic linear algebra for accurate orthographic projections and step-by-step verification.
             </p>
 
-            <div className="pt-2 flex flex-wrap items-center gap-3">
+            <div className="pt-1 flex flex-wrap items-center gap-3">
               <Link
                 href="/upload"
-                className="px-7 py-3.5 rounded-md bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-sm font-semibold inline-flex items-center justify-center gap-2.5 shadow-sm transition-colors"
+                className="w-full sm:w-auto px-6 sm:px-7 py-3.5 rounded-md bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-sm font-semibold inline-flex items-center justify-center gap-2.5 shadow-sm transition-colors"
               >
                 <span>Analyze &amp; Draft</span>
                 <ArrowRight className="w-4 h-4" />
@@ -56,8 +56,8 @@ export default function HomePage() {
             </div>
           </div>
 
-          <div className="lg:col-span-6">
-            <div className="p-1.5 rounded-xl bg-white">
+          <div className="lg:col-span-6 min-w-0">
+            <div className="p-1 sm:p-1.5 rounded-xl bg-white">
               <Hero3DCanvas />
             </div>
           </div>

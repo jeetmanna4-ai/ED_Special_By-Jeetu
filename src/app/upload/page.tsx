@@ -101,19 +101,19 @@ function UploadContent() {
   };
 
   return (
-    <div className="flex-1 bg-white py-10 px-4 sm:px-6">
-      <div className="max-w-3xl mx-auto space-y-6">
-        <div className="border-b border-[#E2E8F0] pb-5 space-y-2">
-          <div className="flex items-center gap-2.5">
+    <div className="flex-1 bg-white py-6 sm:py-10 px-3 sm:px-6">
+      <div className="max-w-3xl mx-auto space-y-5 sm:space-y-6">
+        <div className="border-b border-[#E2E8F0] pb-4 sm:pb-5 space-y-2">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={handleBack}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-white hover:bg-[#EFF6FF] border border-[#CBD5E1] hover:border-[#93C5FD] text-xs font-medium text-[#0F172A] hover:text-[#1D4ED8] transition-colors"
+              className="inline-flex items-center gap-1.5 px-3 py-2 sm:py-1.5 rounded-md bg-white hover:bg-[#EFF6FF] border border-[#CBD5E1] hover:border-[#93C5FD] text-xs font-medium text-[#0F172A] hover:text-[#1D4ED8] transition-colors shrink-0"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
               <span>Back</span>
             </button>
-            <div className="text-[11px] font-mono tracking-[0.14em] text-[#2563EB]">
+            <div className="text-[11px] font-mono tracking-[0.12em] text-[#2563EB]">
               Question Input &amp; Analysis
             </div>
           </div>
@@ -127,11 +127,11 @@ function UploadContent() {
 
         <form
           onSubmit={handleAnalyze}
-          className="studio-card p-6 rounded-lg bg-[#F8FAFC] space-y-5"
+          className="studio-card p-4 sm:p-6 rounded-lg bg-[#F8FAFC] space-y-4 sm:space-y-5"
         >
           {/* Upload Image / PDF or Capture Photo */}
           <div className="grid sm:grid-cols-2 gap-3">
-            <label className="flex flex-col items-center justify-center border-2 border-dashed border-[#CBD5E1] hover:border-[#2563EB] rounded-lg p-6 cursor-pointer bg-white transition-colors">
+            <label className="flex flex-col items-center justify-center border-2 border-dashed border-[#CBD5E1] hover:border-[#2563EB] rounded-lg p-4 sm:p-6 cursor-pointer bg-white transition-colors">
               <span className="w-10 h-10 rounded-full bg-[#EFF6FF] text-[#2563EB] flex items-center justify-center mb-2">
                 <Upload className="w-5 h-5" />
               </span>
@@ -152,7 +152,7 @@ function UploadContent() {
               />
             </label>
 
-            <label className="flex flex-col items-center justify-center border-2 border-dashed border-[#CBD5E1] hover:border-[#059669] rounded-lg p-6 cursor-pointer bg-white transition-colors">
+            <label className="flex flex-col items-center justify-center border-2 border-dashed border-[#CBD5E1] hover:border-[#059669] rounded-lg p-4 sm:p-6 cursor-pointer bg-white transition-colors">
               <span className="w-10 h-10 rounded-full bg-[#ECFDF5] text-[#059669] flex items-center justify-center mb-2">
                 <Camera className="w-5 h-5" />
               </span>
@@ -191,7 +191,7 @@ function UploadContent() {
 
           {/* Manual Question Input */}
           <div>
-            <div className="flex items-center justify-between gap-2 mb-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
               <label className="text-xs font-mono tracking-wider text-[#475569]">
                 Type, Paste Or Speak Question
               </label>
