@@ -11,13 +11,21 @@ const configuredApiOrigin = (() => {
   }
 })();
 
+const connectSrcList = isProd
+  ? [
+      "'self'",
+      ...(configuredApiOrigin !== "http://localhost:8000" ? [configuredApiOrigin] : []),
+      "https:",
+    ].join(" ")
+  : ["'self'", configuredApiOrigin, "http://localhost:8000", "http://127.0.0.1:8000", "https:"].join(" ");
+
 const cspDirectives = [
   "default-src 'self'",
   `script-src 'self' 'unsafe-inline'${isProd ? "" : " 'unsafe-eval'"}`,
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob:",
   "font-src 'self' data:",
-  `connect-src 'self' ${configuredApiOrigin} http://localhost:8000 http://127.0.0.1:8000 https:`,
+  `connect-src ${connectSrcList}`,
   "worker-src 'self' blob:",
   "object-src 'none'",
   "base-uri 'self'",

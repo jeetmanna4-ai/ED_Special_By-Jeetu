@@ -201,6 +201,7 @@ def test_vercel_entrypoint_and_runtime_settings(monkeypatch):
     v_settings = Settings()
     assert v_settings.is_vercel is True
     assert v_settings.is_production is True
+    assert v_settings.effective_nvidia_timeout_sec <= 18.0
     assert "*.vercel.app" in v_settings.trusted_hosts_list
     assert "https://ed-special-by-jeetu.vercel.app" in v_settings.cors_origins_list
 

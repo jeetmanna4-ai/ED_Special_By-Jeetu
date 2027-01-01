@@ -131,9 +131,11 @@ class UnifiedKnowledgeRepository:
         with self._lock:
             if self._loaded:
                 return
-            if self._json_path.exists():
+            runtime_tmp = Path("/tmp/ed_knowledge_repository.json") if os.environ.get("VERCEL") else None
+            load_target = runtime_tmp if (runtime_tmp and runtime_tmp.exists()) else self._json_path
+            if load_target.exists():
                 try:
-                    raw = json.loads(self._json_path.read_text(encoding="utf-8"))
+                    raw = json.loads(load_target.read_text(encoding="utf-8"))
                     self._documents = [KnowledgeDocumentRecord(**d) for d in raw.get("documents", [])]
                     self._entries = [KnowledgeTopicEntry(**e) for e in raw.get("entries", [])]
                     self._chunks = [KnowledgeChunk(**c) for c in raw.get("chunks", [])]
@@ -168,17 +170,30 @@ class UnifiedKnowledgeRepository:
         return list(self._chunks)
 
     def _save_to_disk(self) -> None:
-        self._json_path.parent.mkdir(parents=True, exist_ok=True)
-        payload = {
-            "schema_version": 1,
-            "updated_at": datetime.now(timezone.utc).isoformat(),
-            "documents": [d.model_dump() for d in self._documents],
-            "entries": [e.model_dump() for e in self._entries],
-            "chunks": [c.model_dump() for c in self._chunks],
-        }
-        tmp_path = self._json_path.with_suffix(".tmp")
-        tmp_path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
-        os.replace(tmp_path, self._json_path)
+        payload = json.dumps(
+            {
+                "schema_version": 1,
+                "updated_at": datetime.now(timezone.utc).isoformat(),
+                "documents": [d.model_dump() for d in self._documents],
+                "entries": [e.model_dump() for e in self._entries],
+                "chunks": [c.model_dump() for c in self._chunks],
+            },
+            ensure_ascii=False,
+        )
+        try:
+            self._json_path.parent.mkdir(parents=True, exist_ok=True)
+            tmp_path = self._json_path.with_suffix(".tmp")
+            tmp_path.write_text(payload, encoding="utf-8")
+            os.replace(tmp_path, self._json_path)
+        except OSError:
+            if os.environ.get("VERCEL"):
+                # Vercel serverless bundles are read-only outside /tmp
+                fallback = Path("/tmp/ed_knowledge_repository.json")
+                tmp_fallback = Path("/tmp/ed_knowledge_repository.tmp")
+                tmp_fallback.write_text(payload, encoding="utf-8")
+                os.replace(tmp_fallback, fallback)
+            else:
+                raise
 
     def _sync_doc_to_db(self, doc: KnowledgeDocumentRecord, doc_entries: List[KnowledgeTopicEntry]) -> None:
         try:

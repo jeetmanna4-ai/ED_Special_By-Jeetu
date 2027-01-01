@@ -48,6 +48,11 @@ class Settings(BaseSettings):
         return bool(os.environ.get("VERCEL"))
 
     @property
+    def effective_nvidia_timeout_sec(self) -> float:
+        # Keep AI retry budget comfortably beneath frontend 45s and Vercel 60s maxDuration.
+        return min(float(self.NVIDIA_TIMEOUT_SEC), 18.0) if self.is_vercel else float(self.NVIDIA_TIMEOUT_SEC)
+
+    @property
     def is_production(self) -> bool:
         return self.ENVIRONMENT == "production" or os.environ.get("VERCEL_ENV") == "production"
 

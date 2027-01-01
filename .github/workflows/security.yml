@@ -36,6 +36,10 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt pytest bandit pip-audit
+      - name: Validate Python Syntax & Vercel Entrypoint Import
+        run: |
+          python -m compileall -q api backend/app
+          python -c "from api.index import app; assert app.title; print('Loaded:', app.title)"
       - name: Run Bandit SAST
         working-directory: backend
         run: bandit -r app -q

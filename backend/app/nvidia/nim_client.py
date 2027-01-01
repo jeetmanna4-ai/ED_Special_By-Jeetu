@@ -84,7 +84,7 @@ class NvidiaNimClient:
         for attempt in range(settings.NVIDIA_MAX_RETRIES + 1):
             t0 = time.perf_counter()
             try:
-                async with httpx.AsyncClient(timeout=settings.NVIDIA_TIMEOUT_SEC, follow_redirects=False) as client:
+                async with httpx.AsyncClient(timeout=settings.effective_nvidia_timeout_sec, follow_redirects=False) as client:
                     resp = await client.post(url, headers=self._headers(), json=payload)
                     latency = (time.perf_counter() - t0) * 1000.0
                     if resp.status_code in (429, 500, 502, 503, 504) and attempt < settings.NVIDIA_MAX_RETRIES:
