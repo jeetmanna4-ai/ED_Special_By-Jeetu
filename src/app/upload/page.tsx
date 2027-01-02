@@ -9,23 +9,22 @@ import {
   AlertTriangle,
   ArrowLeft,
   X,
-  BookOpen,
-  ChevronDown,
-  ChevronUp,
-  ExternalLink,
-  Search,
-  CheckCircle2,
+  Crop,
+  FileText,
+  Image as ImageIcon,
 } from "lucide-react";
 import {
-  interpretQuestion,
+  interpretQuestionBatch,
   ApiRequestError,
-  fetchPlaylistInventory,
-  contributeVideoStudyNotes,
 } from "@/lib/api";
-import type { PlaylistVideoItem } from "@/types/geometry";
+import {
+  buildQuestionQueueFromBatch,
+  saveQuestionQueueSession,
+} from "@/lib/questionQueue";
 import { StudioLoader } from "@/components/StudioLoader";
 import { AutoResizeTextarea } from "@/components/AutoResizeTextarea";
 import { VoiceInputButton } from "@/components/VoiceInputButton";
+import { CameraCaptureCropModal } from "@/components/CameraCaptureCropModal";
 import {
   saveUploadDraft,
   loadUploadDraft,
@@ -37,46 +36,11 @@ function UploadContent() {
   const router = useRouter();
   const [text, setText] = useState(sp.get("q") || "");
   const [teacherMethod, setTeacherMethod] = useState("");
-  const [file, setFile] = useState<File | null>(null);
+  const [files, setFiles] = useState<File[]>([]);
+  const [cropPreviewUrl, setCropPreviewUrl] = useState<string | null>(null);
+  const [cameraModalOpen, setCameraModalOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [showPlaylistExplorer, setShowPlaylistExplorer] = useState(false);
-  const [playlistLoading, setPlaylistLoading] = useState(false);
-  const [playlistError, setPlaylistError] = useState<string | null>(null);
-  const [playlistData, setPlaylistData] = useState<{
-    total_videos: number;
-    filtered_count: number;
-    status_breakdown: Record<string, number>;
-    access_honesty_policy: string;
-    videos: PlaylistVideoItem[];
-  } | null>(null);
-  const [plSearch, setPlSearch] = useState("");
-  const [plTopic, setPlTopic] = useState("all");
-  const [plStatus, setPlStatus] = useState("all");
-  const [selectedVideo, setSelectedVideo] = useState<PlaylistVideoItem | null>(null);
-  const [contribTranscript, setContribTranscript] = useState("");
-  const [contribNotes, setContribNotes] = useState("");
-  const [contribArtifact, setContribArtifact] = useState("");
-  const [contribVisual, setContribVisual] = useState(false);
-  const [contribStatusMsg, setContribStatusMsg] = useState<string | null>(null);
-
-  const loadPlaylist = async (searchVal = plSearch, topicVal = plTopic, statusVal = plStatus) => {
-    setPlaylistLoading(true);
-    setPlaylistError(null);
-    try {
-      const res = await fetchPlaylistInventory({
-        search: searchVal,
-        topic: topicVal,
-        status: statusVal,
-        limit: 25,
-      });
-      setPlaylistData(res);
-    } catch (err) {
-      setPlaylistError(err instanceof Error ? err.message : "Could not load playlist catalog.");
-    } finally {
-      setPlaylistLoading(false);
-    }
-  };
 
   const draftHydratedRef = useRef(false);
   const abortRef = useRef<AbortController | null>(null);
@@ -116,9 +80,15 @@ function UploadContent() {
     }
   };
 
-  const runAnalyze = async (questionInput: string) => {
-    if (!questionInput.trim() && !file) {
-      setError("Please upload an image or PDF, or type an Engineering Drawing question.");
+  const runAnalyze = async (
+    questionInput: string,
+    overrideFiles?: File[]
+  ) => {
+    const activeFiles = overrideFiles ?? files;
+    if (!questionInput.trim() && activeFiles.length === 0) {
+      setError(
+        "Please upload one or more images or a PDF, capture a photo, or paste one or more Engineering Drawing questions."
+      );
       return;
     }
 
@@ -128,27 +98,40 @@ function UploadContent() {
     setLoading(true);
     setError(null);
     try {
-      const res = await interpretQuestion(questionInput, file, teacherMethod, ac.signal);
+      const batch = await interpretQuestionBatch(
+        questionInput,
+        activeFiles,
+        teacherMethod,
+        ac.signal
+      );
       if (abortRef.current !== ac || ac.signal.aborted) return;
-      if (!res.topic || (res.clarification_needed && res.clarification_question)) {
+
+      if (!batch.items || batch.items.length === 0) {
         setError(
-          res.clarification_question ||
+          "Could not identify an Engineering Drawing question. Please clarify the problem statement or crop closer to the question."
+        );
+        return;
+      }
+
+      const first = batch.items[0];
+      if (
+        batch.total_questions === 1 &&
+        (!first.interpretation.topic ||
+          (first.interpretation.clarification_needed &&
+            first.interpretation.clarification_question))
+      ) {
+        setError(
+          first.interpretation.clarification_question ||
             "Could not identify the Engineering Drawing question. Please clarify the problem statement or upload a clearer image."
         );
         return;
       }
 
-      const preservedOriginal = questionInput.trim() || res.extracted_text;
+      const queueSession = buildQuestionQueueFromBatch(batch);
+      saveQuestionQueueSession(queueSession);
       clearUploadDraft();
-      const missingParam =
-        res.missing_fields && res.missing_fields.length > 0
-          ? `&missing=${encodeURIComponent(JSON.stringify(res.missing_fields))}`
-          : "";
-      router.push(
-        `/studio?topic=${encodeURIComponent(res.topic)}&params=${encodeURIComponent(
-          JSON.stringify(res.parameters)
-        )}&q=${encodeURIComponent(preservedOriginal)}${missingParam}&view=2d`
-      );
+
+      router.push(`/studio?queueId=${encodeURIComponent(queueSession.queueId)}&view=split`);
     } catch (err: unknown) {
       if (err instanceof ApiRequestError && err.category === "cancelled") return;
       if (abortRef.current !== ac) return;
@@ -165,6 +148,19 @@ function UploadContent() {
     await runAnalyze(text);
   };
 
+  const handleFilesSelected = (incoming: FileList | null) => {
+    if (!incoming || incoming.length === 0) return;
+    const picked = Array.from(incoming).slice(0, 15);
+    setCropPreviewUrl(null);
+    setFiles((prev) => [...prev, ...picked].slice(0, 15));
+    setError(null);
+  };
+
+  const removeFileAt = (index: number) => {
+    setFiles((prev) => prev.filter((_, idx) => idx !== index));
+    if (files.length <= 1) setCropPreviewUrl(null);
+  };
+
   return (
     <div className="flex-1 bg-white py-6 sm:py-10 px-3 sm:px-6">
       <div className="max-w-3xl mx-auto space-y-5 sm:space-y-6">
@@ -179,14 +175,14 @@ function UploadContent() {
               <span>Back</span>
             </button>
             <div className="text-[11px] font-mono tracking-[0.12em] text-[#2563EB]">
-              Question Input &amp; Analysis
+              Unified Multi-Question Input &amp; Analysis
             </div>
           </div>
           <h1 className="text-2xl sm:text-3xl font-bold text-[#0F172A] font-display">
-            Analyze &amp; Draft Engineering Question
+            Analyze &amp; Draft Engineering Questions
           </h1>
           <p className="text-sm text-[#475569]">
-            Upload an Engineering Drawing question image or type the problem statement below to generate the construction directly inside the studio.
+            Upload single or multiple question images, upload a multi-question PDF, capture &amp; crop via camera, or paste multiple questions to generate complete 2D and 3D constructions with Next / Previous question navigation.
           </p>
         </div>
 
@@ -194,71 +190,105 @@ function UploadContent() {
           onSubmit={handleAnalyze}
           className="studio-card p-4 sm:p-6 rounded-lg bg-[#F8FAFC] space-y-4 sm:space-y-5"
         >
-          {/* Upload Image / PDF or Capture Photo */}
+          {/* Upload Multiple Images / PDF or Launch High Camera + Cropper */}
           <div className="grid sm:grid-cols-2 gap-3">
             <label className="flex flex-col items-center justify-center border-2 border-dashed border-[#CBD5E1] hover:border-[#2563EB] rounded-lg p-4 sm:p-6 cursor-pointer bg-white transition-colors">
               <span className="w-10 h-10 rounded-full bg-[#EFF6FF] text-[#2563EB] flex items-center justify-center mb-2">
                 <Upload className="w-5 h-5" />
               </span>
               <span className="text-xs text-[#0F172A] font-medium text-center break-all">
-                {file ? file.name : "Upload Question Image Or PDF"}
+                {files.length > 0
+                  ? `${files.length} File${files.length > 1 ? "s" : ""} Ready — Add More`
+                  : "Upload Question Image(s) Or PDF"}
               </span>
-              <span className="text-[11px] text-[#64748B] mt-0.5">
-                .jpg, .jpeg, .png, .webp, .pdf
+              <span className="text-[11px] text-[#64748B] mt-0.5 text-center">
+                Multiple images or multi-page PDF (.jpg, .png, .webp, .pdf)
               </span>
               <input
                 type="file"
                 accept=".jpg,.jpeg,.png,.webp,.pdf"
+                multiple
                 className="hidden"
                 onChange={(e) => {
-                  setFile(e.target.files?.[0] || null);
-                  setError(null);
+                  handleFilesSelected(e.target.files);
+                  e.target.value = "";
                 }}
               />
             </label>
 
-            <label className="flex flex-col items-center justify-center border-2 border-dashed border-[#CBD5E1] hover:border-[#059669] rounded-lg p-4 sm:p-6 cursor-pointer bg-white transition-colors">
+            <button
+              type="button"
+              onClick={() => {
+                setError(null);
+                setCameraModalOpen(true);
+              }}
+              className="flex flex-col items-center justify-center border-2 border-dashed border-[#CBD5E1] hover:border-[#059669] rounded-lg p-4 sm:p-6 cursor-pointer bg-white transition-colors text-center"
+            >
               <span className="w-10 h-10 rounded-full bg-[#ECFDF5] text-[#059669] flex items-center justify-center mb-2">
                 <Camera className="w-5 h-5" />
               </span>
-              <span className="text-xs text-[#0F172A] font-medium text-center">
-                Capture Via Camera
+              <span className="text-xs text-[#0F172A] font-semibold">
+                CAPTURE HIGH CAMERA
               </span>
-              <span className="text-[11px] text-[#64748B] mt-0.5">
-                Photograph Textbook Or Exam Problem
+              <span className="text-[11px] text-[#64748B] mt-0.5 inline-flex items-center gap-1">
+                <Crop className="w-3 h-3 text-[#059669]" />
+                <span>Photograph, Rotate, Zoom &amp; Crop Question</span>
               </span>
-              <input
-                type="file"
-                accept="image/*"
-                capture="environment"
-                className="hidden"
-                onChange={(e) => {
-                  setFile(e.target.files?.[0] || null);
-                  setError(null);
-                }}
-              />
-            </label>
+            </button>
           </div>
 
-          {file && (
-            <div className="flex items-center justify-between px-3 py-2 rounded-md bg-[#EFF6FF] border border-[#BFDBFE] text-xs text-[#1D4ED8]">
-              <span className="truncate font-mono">Selected File: {file.name}</span>
-              <button
-                type="button"
-                onClick={() => setFile(null)}
-                className="p-1 rounded hover:bg-[#DBEAFE] text-[#1D4ED8]"
-                aria-label="Remove Selected File"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
+          {files.length > 0 && (
+            <div className="space-y-2">
+              {cropPreviewUrl && (
+                <div className="p-2.5 rounded-md bg-[#ECFDF5] border border-[#A7F3D0] flex items-center gap-3">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={cropPreviewUrl}
+                    alt="Cropped Question Preview"
+                    className="w-16 h-12 object-contain rounded border border-[#6EE7B7] bg-white shrink-0"
+                  />
+                  <div className="text-xs text-[#065F46] min-w-0">
+                    <div className="font-semibold">Cropped Camera Selection Ready</div>
+                    <div className="text-[11px] truncate">Only the selected question area will be processed.</div>
+                  </div>
+                </div>
+              )}
+              <div className="flex flex-wrap gap-2">
+                {files.map((f, idx) => {
+                  const isPdf = f.type === "application/pdf" || f.name.toLowerCase().endsWith(".pdf");
+                  return (
+                    <div
+                      key={`${f.name}_${idx}`}
+                      className="flex items-center gap-2 px-3 py-1.5 rounded-md bg-[#EFF6FF] border border-[#BFDBFE] text-xs text-[#1D4ED8] max-w-full"
+                    >
+                      {isPdf ? (
+                        <FileText className="w-3.5 h-3.5 shrink-0" />
+                      ) : (
+                        <ImageIcon className="w-3.5 h-3.5 shrink-0" />
+                      )}
+                      <span className="truncate font-mono max-w-[200px] sm:max-w-[260px]">
+                        {f.name}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => removeFileAt(idx)}
+                        className="p-0.5 rounded hover:bg-[#DBEAFE] text-[#1D4ED8]"
+                        aria-label={`Remove ${f.name}`}
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
             </div>
           )}
 
-          {/* Manual Question Input */}
+          {/* Manual / Multi-Question Input */}
           <div>
             <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
               <label className="text-xs font-mono tracking-wider text-[#475569]">
-                Type, Paste Or Speak Question
+                Type, Paste One Or Multiple Questions, Or Speak
               </label>
               <VoiceInputButton
                 currentText={text}
@@ -272,13 +302,15 @@ function UploadContent() {
               />
             </div>
             <AutoResizeTextarea
-              minHeightPx={116}
+              minHeightPx={124}
               value={text}
               onChange={(e) => {
                 setText(e.target.value);
                 setError(null);
               }}
-              placeholder="Example: A pentagonal prism having a base side of 30 mm and an axis length of 60 mm is resting on HP on one of its rectangular faces, with its axis parallel to HP and VP."
+              placeholder={
+                "Example (Single or Multiple Questions):\nQuestion 1: Draw an ellipse using the concentric circle method.\nQuestion 2: Construct a cycloid for one complete revolution.\nQuestion 3: Draw an involute of a circle."
+              }
               className="w-full rounded-md bg-white border border-[#CBD5E1] px-3.5 py-2.5 text-sm text-[#0F172A] focus:outline-none focus:border-[#2563EB]"
             />
           </div>
@@ -291,7 +323,7 @@ function UploadContent() {
               type="text"
               value={teacherMethod}
               onChange={(e) => setTeacherMethod(e.target.value)}
-              placeholder="e.g., First-angle projection, name base corners 1,2,3,4,5 and top corners a,b,c,d,e"
+              placeholder="e.g., First-angle projection, concentric circle method, tangent and normal"
               className="w-full rounded-md bg-white border border-[#CBD5E1] px-3.5 py-2 text-xs text-[#0F172A] focus:outline-none focus:border-[#2563EB]"
             />
           </div>
@@ -303,7 +335,9 @@ function UploadContent() {
           >
             <Sparkles className="w-4 h-4" />
             <span>
-              {loading ? "Analyzing & Generating 2D Drawing..." : "Analyze Question"}
+              {loading
+                ? "Detecting Questions & Generating 2D + 3D..."
+                : "ANALYZE & GENERATE 2D + 3D"}
             </span>
           </button>
         </form>
@@ -327,272 +361,18 @@ function UploadContent() {
             </button>
           </div>
         )}
-
-        {/* Tikle's Academy 872-Video Playlist & Study Reference Explorer */}
-        <div className="rounded-lg border border-[#E2E8F0] bg-[#FFFFFF] shadow-2xs overflow-hidden">
-          <button
-            type="button"
-            onClick={() => {
-              const next = !showPlaylistExplorer;
-              setShowPlaylistExplorer(next);
-              if (next && !playlistData && !playlistLoading) {
-                void loadPlaylist();
-              }
-            }}
-            className="w-full px-5 py-3.5 flex items-center justify-between text-left hover:bg-[#F8FAFC] transition-colors"
-          >
-            <div className="flex items-center gap-2.5">
-              <BookOpen className="w-4 h-4 text-[#2563EB]" />
-              <div>
-                <div className="text-sm font-semibold text-[#0F172A]">
-                  Tikle&apos;s Academy Playlist Knowledge Inventory (872 Videos)
-                </div>
-                <div className="text-[11px] text-[#64748B]">
-                  Browse honest caption/visual study status per video or submit transcripts &amp; screenshot notes
-                </div>
-              </div>
-            </div>
-            {showPlaylistExplorer ? (
-              <ChevronUp className="w-4 h-4 text-[#64748B]" />
-            ) : (
-              <ChevronDown className="w-4 h-4 text-[#64748B]" />
-            )}
-          </button>
-
-          {showPlaylistExplorer && (
-            <div className="p-5 pt-2 border-t border-[#E2E8F0] space-y-4">
-              {playlistData && (
-                <div className="p-3 rounded-md bg-[#F8FAFC] border border-[#E2E8F0] text-[11px] text-[#334155] space-y-1.5">
-                  <div className="flex flex-wrap gap-2 items-center">
-                    <span className="font-mono font-semibold text-[#0F172A]">
-                      Total: {playlistData.total_videos} videos | Matching: {playlistData.filtered_count}
-                    </span>
-                    {Object.entries(playlistData.status_breakdown).map(([st, cnt]) => (
-                      <span
-                        key={st}
-                        className="px-2 py-0.5 rounded bg-white border border-[#E2E8F0] font-mono text-[10px]"
-                      >
-                        {st}: {cnt}
-                      </span>
-                    ))}
-                  </div>
-                  <p className="text-[#64748B]">{playlistData.access_honesty_policy}</p>
-                </div>
-              )}
-
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                <div className="relative">
-                  <Search className="w-3.5 h-3.5 text-[#94A3B8] absolute left-2.5 top-2.5" />
-                  <input
-                    type="text"
-                    value={plSearch}
-                    onChange={(e) => setPlSearch(e.target.value)}
-                    placeholder="Search cycloid, perspective..."
-                    className="w-full pl-8 pr-2.5 py-1.5 text-xs rounded border border-[#CBD5E1] focus:outline-none focus:border-[#2563EB]"
-                  />
-                </div>
-                <select
-                  value={plTopic}
-                  onChange={(e) => {
-                    const v = e.target.value;
-                    setPlTopic(v);
-                    void loadPlaylist(plSearch, v, plStatus);
-                  }}
-                  className="px-2.5 py-1.5 text-xs rounded border border-[#CBD5E1] bg-white"
-                >
-                  <option value="all">All Topics</option>
-                  <option value="curves">Curves (Cycloids / Involutes)</option>
-                  <option value="conics">Conic Sections</option>
-                  <option value="scales">Scales</option>
-                  <option value="points">Points</option>
-                  <option value="lines">Straight Lines</option>
-                  <option value="planes">Planes</option>
-                  <option value="solids">Solids</option>
-                  <option value="sections">Sections</option>
-                  <option value="development">Development</option>
-                  <option value="isometric_orthographic">Isometric &amp; Orthographic</option>
-                  <option value="oblique_auxiliary">Auxiliary / Oblique</option>
-                </select>
-                <div className="flex gap-2">
-                  <select
-                    value={plStatus}
-                    onChange={(e) => {
-                      const v = e.target.value;
-                      setPlStatus(v);
-                      void loadPlaylist(plSearch, plTopic, v);
-                    }}
-                    className="flex-1 px-2.5 py-1.5 text-xs rounded border border-[#CBD5E1] bg-white"
-                  >
-                    <option value="all">All Statuses</option>
-                    <option value="VERIFIED">VERIFIED</option>
-                    <option value="VISUAL METHOD STUDIED">VISUAL METHOD STUDIED</option>
-                    <option value="TRANSCRIPT STUDIED">TRANSCRIPT STUDIED</option>
-                    <option value="NOT STUDIED">NOT STUDIED</option>
-                  </select>
-                  <button
-                    type="button"
-                    onClick={() => void loadPlaylist(plSearch, plTopic, plStatus)}
-                    className="px-3 py-1.5 text-xs font-medium rounded bg-[#2563EB] text-white hover:bg-[#1D4ED8]"
-                  >
-                    Filter
-                  </button>
-                </div>
-              </div>
-
-              {playlistError && (
-                <div className="text-xs text-[#BE123C] bg-[#FFF1F2] p-2.5 rounded border border-[#FECDD3]">
-                  {playlistError}
-                </div>
-              )}
-
-              {playlistLoading ? (
-                <div className="text-xs text-[#64748B] py-4 text-center">
-                  Loading Tikle&apos;s Academy playlist index...
-                </div>
-              ) : (
-                <div className="max-h-72 overflow-y-auto divide-y divide-[#E2E8F0] border border-[#E2E8F0] rounded-md">
-                  {playlistData?.videos.map((vid) => (
-                    <div
-                      key={vid.video_id}
-                      className="p-2.5 flex items-start justify-between gap-3 text-xs hover:bg-[#F8FAFC]"
-                    >
-                      <div className="min-w-0 space-y-0.5">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <span className="font-mono text-[10px] text-[#64748B]">
-                            #{vid.index} ({vid.duration || "--:--"})
-                          </span>
-                          <span
-                            className={`font-mono text-[10px] px-1.5 py-0.5 rounded border ${
-                              vid.implementation_status === "VERIFIED"
-                                ? "bg-[#ECFDF5] border-[#A7F3D0] text-[#065F46]"
-                                : "bg-[#F8FAFC] border-[#E2E8F0] text-[#475569]"
-                            }`}
-                          >
-                            {vid.implementation_status}
-                          </span>
-                          {vid.main_topic && (
-                            <span className="font-mono text-[10px] text-[#2563EB]">
-                              {vid.main_topic}
-                            </span>
-                          )}
-                        </div>
-                        <div className="font-medium text-[#0F172A] truncate" title={vid.title}>
-                          {vid.title}
-                        </div>
-                        <div className="text-[10px] text-[#64748B]">
-                          Transcript: {vid.transcript_status} | Visual: {vid.visual_analysis_status}
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        <a
-                          href={vid.url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="p-1.5 rounded border border-[#E2E8F0] text-[#475569] hover:text-[#2563EB]"
-                          title="Open on YouTube"
-                        >
-                          <ExternalLink className="w-3.5 h-3.5" />
-                        </a>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setSelectedVideo(vid);
-                            setContribStatusMsg(null);
-                          }}
-                          className="px-2 py-1 rounded bg-[#EFF6FF] text-[#1D4ED8] border border-[#BFDBFE] text-[10px] font-medium hover:bg-[#DBEAFE]"
-                        >
-                          Add Notes
-                        </button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              {selectedVideo && (
-                <div className="p-3.5 rounded-md bg-[#F8FAFC] border border-[#CBD5E1] space-y-2.5 text-xs">
-                  <div className="flex items-center justify-between">
-                    <span className="font-semibold text-[#0F172A]">
-                      Contribute Study Material for #{selectedVideo.index}: {selectedVideo.title.slice(0, 60)}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setSelectedVideo(null)}
-                      className="text-[#64748B] hover:text-[#0F172A]"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                  <textarea
-                    rows={2}
-                    value={contribTranscript}
-                    onChange={(e) => setContribTranscript(e.target.value)}
-                    placeholder="Paste verified lecture transcript excerpt or professor steps..."
-                    className="w-full rounded border border-[#CBD5E1] bg-white p-2 text-xs"
-                  />
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    <input
-                      type="text"
-                      value={contribNotes}
-                      onChange={(e) => setContribNotes(e.target.value)}
-                      placeholder="Construction note (e.g., 12 acute-ray divisions)"
-                      className="rounded border border-[#CBD5E1] bg-white px-2.5 py-1.5 text-xs"
-                    />
-                    <input
-                      type="text"
-                      value={contribArtifact}
-                      onChange={(e) => setContribArtifact(e.target.value)}
-                      placeholder="Screenshot / diagram summary"
-                      className="rounded border border-[#CBD5E1] bg-white px-2.5 py-1.5 text-xs"
-                    />
-                  </div>
-                  <div className="flex items-center justify-between gap-2">
-                    <label className="flex items-center gap-1.5 text-[11px] text-[#334155]">
-                      <input
-                        type="checkbox"
-                        checked={contribVisual}
-                        onChange={(e) => setContribVisual(e.target.checked)}
-                      />
-                      Visual frames studied from user upload
-                    </label>
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        setContribStatusMsg(null);
-                        try {
-                          const updated = await contributeVideoStudyNotes({
-                            video_id: selectedVideo.video_id,
-                            user_transcript: contribTranscript,
-                            notes_text: contribNotes,
-                            artifact_summary: contribArtifact,
-                            visual_studied: contribVisual,
-                          });
-                          setContribStatusMsg(`Saved! Status is now ${updated.implementation_status}`);
-                          setContribTranscript("");
-                          setContribNotes("");
-                          setContribArtifact("");
-                          void loadPlaylist(plSearch, plTopic, plStatus);
-                        } catch (err) {
-                          setContribStatusMsg(err instanceof Error ? err.message : "Could not save study notes.");
-                        }
-                      }}
-                      className="px-3 py-1.5 rounded bg-[#2563EB] text-white text-xs font-medium hover:bg-[#1D4ED8]"
-                    >
-                      Save Study Record
-                    </button>
-                  </div>
-                  {contribStatusMsg && (
-                    <div className="flex items-center gap-1.5 text-[11px] text-[#065F46]">
-                      <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                      <span>{contribStatusMsg}</span>
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-          )}
-        </div>
       </div>
+
+      <CameraCaptureCropModal
+        open={cameraModalOpen}
+        onClose={() => setCameraModalOpen(false)}
+        onConfirmCrop={({ file: croppedFile, previewUrl }) => {
+          setCameraModalOpen(false);
+          setFiles([croppedFile]);
+          setCropPreviewUrl(previewUrl);
+          void runAnalyze("", [croppedFile]);
+        }}
+      />
     </div>
   );
 }

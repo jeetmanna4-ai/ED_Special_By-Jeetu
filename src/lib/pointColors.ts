@@ -5,12 +5,16 @@ export interface NamedPointColor {
   name: string;
 }
 
+export type TangentNormalKind = "tangent" | "normal" | null;
+
 export interface PointLegendEntry {
   canonicalId: string;
   hex: string;
   colorName: string;
   labels: string[];
   pointDisplay: string;
+  tnKind: TangentNormalKind;
+  description: string;
   firstStep: number;
   firstOrder: number;
 }
@@ -20,6 +24,8 @@ export interface PointColorAssignment {
   hex: string;
   colorName: string;
   pointDisplay: string;
+  tnKind: TangentNormalKind;
+  description: string;
 }
 
 export interface PointColorRegistry {
@@ -30,7 +36,8 @@ export interface PointColorRegistry {
   ) => PointColorAssignment;
   getFor3DPoint: (
     label: string,
-    pos3d?: [number, number, number]
+    pos3d?: [number, number, number],
+    pointId?: string
   ) => PointColorAssignment;
   getLegendEntries: (
     activeView: "combined" | "front" | "top" | "side" | "true_shape" | "development",
@@ -250,7 +257,38 @@ function logicalViewForPoint(view: string, label: string): string {
   return view;
 }
 
-export function formatPointDisplay(labels: string[]): string {
+function toSubscriptDigits(numStr: string): string {
+  const subs = "₀₁₂₃₄₅₆₇₈₉";
+  return numStr.replace(/[0-9]/g, (d) => subs[Number(d)] || d);
+}
+
+export function classifyTangentNormalKind(
+  label: string,
+  tnRole?: string,
+  topic?: string
+): TangentNormalKind {
+  const clean = label.trim();
+  const role = (tnRole || "").trim().toLowerCase();
+  if (role === "tangent") return "tangent";
+  if (role === "normal") return "normal";
+  if (/^T[1₁]$/i.test(clean) || /^P[_]?T$/i.test(clean)) return "tangent";
+  if (/^T[2-9₀₂-₉]|^T1\d$/i.test(clean) && (topic === "conics" || topic === "curves" || topic === "intro")) {
+    return "tangent";
+  }
+  if (/^N[1₁]$/i.test(clean) || /^N[2-9₂-₉]$/i.test(clean) || /^P[_]?N$/i.test(clean)) {
+    return "normal";
+  }
+  if (clean === "N" && (role === "contact" || topic === "curves" || topic === "conics")) {
+    return "normal";
+  }
+  return null;
+}
+
+export function formatPointDisplay(
+  labels: string[],
+  tnKind?: TangentNormalKind,
+  tnRole?: string
+): string {
   const unique = Array.from(new Set(labels.map((l) => l.trim()).filter(Boolean)));
   if (unique.length === 0) return "Point";
   unique.sort((a, b) => {
@@ -259,7 +297,111 @@ export function formatPointDisplay(labels: string[]): string {
     if (pa !== pb) return pa - pb;
     return a.localeCompare(b);
   });
+
+  const primary = unique[0];
+  const resolvedKind = tnKind ?? classifyTangentNormalKind(primary, tnRole);
+  if (resolvedKind === "tangent") {
+    if (/^T[1₁]?$/i.test(primary) || /^P[_]?T$/i.test(primary)) {
+      return "P_T = TANGENT";
+    }
+    const m = primary.match(/^T([0-9₀-₉]+)(?:\s*\((\d+)\))?$/i);
+    if (m) {
+      const idx = m[1]
+        .replace(/[₀₁₂₃₄₅₆₇₈₉]/g, (c) => String("₀₁₂₃₄₅₆₇₈₉".indexOf(c)));
+      const suffix = m[2] ? ` (${m[2]})` : "";
+      if (idx === "1") return `P_T${suffix} = TANGENT`;
+      return `P_T${toSubscriptDigits(idx)}${suffix} = TANGENT`;
+    }
+    return `P_T (${primary}) = TANGENT`;
+  }
+  if (resolvedKind === "normal") {
+    if (/^N[1₁]?$/i.test(primary) || /^P[_]?N$/i.test(primary)) {
+      return primary === "N" ? "P_N (Contact) = NORMAL" : "P_N = NORMAL";
+    }
+    const m = primary.match(/^N([0-9₀-₉]+)(?:\s*\((\d+)\))?$/i);
+    if (m) {
+      const idx = m[1]
+        .replace(/[₀₁₂₃₄₅₆₇₈₉]/g, (c) => String("₀₁₂₃₄₅₆₇₈₉".indexOf(c)));
+      const suffix = m[2] ? ` (${m[2]})` : "";
+      if (idx === "1") return `P_N${suffix} = NORMAL`;
+      return `P_N${toSubscriptDigits(idx)}${suffix} = NORMAL`;
+    }
+    return `P_N (${primary}) = NORMAL`;
+  }
+
   return `Point ${unique.join(" / ")}`;
+}
+
+export function describePointPurpose(params: {
+  labels: string[];
+  tnKind?: TangentNormalKind;
+  tnRole?: string;
+  pointRole?: string;
+  topic?: string;
+  method?: string | null;
+}): string {
+  const { labels, tnKind, tnRole, pointRole, topic, method } = params;
+  const primary = (labels[0] || "").trim();
+  const base = stripPrimes(primary);
+  const methodLow = (method || "").toLowerCase();
+
+  if (tnKind === "tangent") {
+    if (topic === "intro") {
+      return "Point of tangency where the common tangent line touches the circle circumference cleanly.";
+    }
+    return "Tangent reference point lying on the exact TANGENT line perpendicular (90°) to the normal at the point of tangency.";
+  }
+  if (tnKind === "normal") {
+    if (primary === "N" || tnRole === "contact") {
+      return "Instantaneous contact center along the base / directing curve from which the NORMAL line passes to the curve point.";
+    }
+    return "Normal reference point lying along the NORMAL line perpendicular (90°) to the tangent at the point of tangency.";
+  }
+  if (tnRole === "contact" || (primary === "M" && (topic === "curves" || topic === "conics"))) {
+    return "Point of tangency and normality on the generated curve where TANGENT (P_T) and NORMAL (P_N) intersect at 90°.";
+  }
+  if (/^C[0-9₀-₉]+$/i.test(base)) {
+    return "Rolling circle center position along the center locus path used to strike compass radius arcs.";
+  }
+  if (/^P[0-9₀-₉]+$/i.test(base)) {
+    return "Generated locus / curve point obtained by exact geometric intersection at its construction division.";
+  }
+  if (/^F[0-9]?$/i.test(base) && topic === "conics") {
+    return "Focus of the conic section defining the constant focal distance / eccentricity ratio.";
+  }
+  if (/^V[0-9]?$/i.test(base) && topic === "conics") {
+    return "Vertex of the conic section where the principal axis meets the curve.";
+  }
+  if (/^D$/i.test(base) && topic === "conics") {
+    return "Directrix reference intersection point along the principal axis.";
+  }
+  if (/^(SP|VP1|VP2|VP)$/i.test(base)) {
+    return base === "SP"
+      ? "Station Point (viewer eye position) from which visual rays project through the picture plane."
+      : "Vanishing Point along the horizon line where parallel receding object edges converge.";
+  }
+  if (/^O[0-9]?$/i.test(base)) {
+    return "Geometric center / origin reference point used to construct circles, axes, or symmetry.";
+  }
+  if (/^[0-9]{1,2}$/.test(base) && (topic === "curves" || topic === "conics" || topic === "intro")) {
+    return "Equal angular or linear division point guiding construction projectors and compass arcs.";
+  }
+  if (pointRole === "trace") {
+    return "Projection trace intersection point where the line or section meets HP or VP.";
+  }
+  if (pointRole === "projection_fv" || primary.endsWith("'") || primary.endsWith("′")) {
+    return "Orthographic projection point representing this geometric vertex on the Vertical / Top / Side reference plane.";
+  }
+  if (labels.length > 1) {
+    return `Same physical geometrical vertex across ${labels.length} orthographic projection views (${labels.join(", ")}).`;
+  }
+  if (topic === "sections") {
+    return "Cut-section intersection point where the cutting plane meets a solid edge or generator.";
+  }
+  if (topic === "development") {
+    return `Surface development corner / stretch-out boundary point (${methodLow || "true-length pattern"}).`;
+  }
+  return `Key geometrical vertex or construction reference point in this ${topic?.replace("_", " ") || "engineering"} drawing.`;
 }
 
 interface RawPointRecord {
@@ -268,6 +410,8 @@ interface RawPointRecord {
   view: string;
   logicalView: string;
   label: string;
+  tnRole?: string;
+  tnKind: TangentNormalKind;
   pos: [number, number];
   step: number;
 }
@@ -276,6 +420,9 @@ interface CanonicalGroup {
   canonicalId: string;
   color: NamedPointColor;
   labels: string[];
+  tnKind: TangentNormalKind;
+  tnRole?: string;
+  pointRole?: string;
   viewsByLabel: { view: string; step: number; label: string; pos: [number, number] }[];
   anchorPos2D?: [number, number];
   anchorView2D?: string;
@@ -304,13 +451,17 @@ export function assignPointColours(solution: GeometrySolution | null): PointColo
         canonicalId: label || "Point",
         hex: NAMED_CAD_PALETTE[0].hex,
         colorName: NAMED_CAD_PALETTE[0].name,
-        pointDisplay: `Point ${label || "?"}`,
+        pointDisplay: formatPointDisplay([label || "?"]),
+        tnKind: classifyTangentNormalKind(label || ""),
+        description: "Geometrical construction point.",
       }),
       getFor3DPoint: (label) => ({
         canonicalId: label || "Point",
         hex: NAMED_CAD_PALETTE[0].hex,
         colorName: NAMED_CAD_PALETTE[0].name,
-        pointDisplay: `Point ${label || "?"}`,
+        pointDisplay: formatPointDisplay([label || "?"]),
+        tnKind: classifyTangentNormalKind(label || ""),
+        description: "Geometrical construction point.",
       }),
       getLegendEntries: () => [],
       get3DLegendEntries: () => [],
@@ -325,12 +476,16 @@ export function assignPointColours(solution: GeometrySolution | null): PointColo
     const rawPos = (d.pos as number[]) || [0, 0];
     const view = el.view || "front";
     const finalLabel = label || `Pt${order + 1}`;
+    const tnRole = typeof d.tn_role === "string" ? d.tn_role : undefined;
+    const tnKind = classifyTangentNormalKind(finalLabel, tnRole, solution.topic);
     rawPoints.push({
       order,
       el,
       view,
       logicalView: logicalViewForPoint(view, finalLabel),
       label: finalLabel,
+      tnRole,
+      tnKind,
       pos: [Number(rawPos[0] || 0), Number(rawPos[1] || 0)],
       step: el.step ?? 1,
     });
@@ -443,6 +598,8 @@ export function assignPointColours(solution: GeometrySolution | null): PointColo
           canonicalId: cid,
           color,
           labels: [],
+          tnKind: rec.tnKind,
+          tnRole: rec.tnRole,
           viewsByLabel: [],
           anchorPos2D: rec.pos,
           anchorView2D: rec.logicalView,
@@ -473,6 +630,8 @@ export function assignPointColours(solution: GeometrySolution | null): PointColo
           canonicalId: cid,
           color,
           labels: [],
+          tnKind: rec.tnKind,
+          tnRole: rec.tnRole,
           viewsByLabel: [],
           anchorPos2D: rec.pos,
           anchorView2D: rec.logicalView,
@@ -487,6 +646,8 @@ export function assignPointColours(solution: GeometrySolution | null): PointColo
     }
 
     if (!chosenGroup) continue;
+    if (rec.tnKind && !chosenGroup.tnKind) chosenGroup.tnKind = rec.tnKind;
+    if (rec.tnRole && !chosenGroup.tnRole) chosenGroup.tnRole = rec.tnRole;
 
     // Ensure no two distinct groups ever present identical label strings in the legend
     if (
@@ -548,6 +709,15 @@ export function assignPointColours(solution: GeometrySolution | null): PointColo
           (g) => !g.anchorPos2D || Math.abs(g.anchorPos2D[0] - pt3.position[0]) <= 1.2
         ) || clusters[0];
     }
+    const tnRole3d = pt3.id.includes("pt_tangent")
+      ? "tangent"
+      : pt3.id.includes("pt_normal_contact")
+      ? "contact"
+      : pt3.id.includes("pt_normal")
+      ? "normal"
+      : undefined;
+    const tnKind3d = classifyTangentNormalKind(lbl, tnRole3d, solution.topic);
+
     // 3. Allocate a brand new unique color if no 2D match exists
     if (!matched) {
       let lbl3D = lbl;
@@ -562,6 +732,9 @@ export function assignPointColours(solution: GeometrySolution | null): PointColo
         canonicalId: cid,
         color,
         labels: [lbl3D],
+        tnKind: tnKind3d,
+        tnRole: tnRole3d,
+        pointRole: pt3.role,
         viewsByLabel: [],
         has3D: true,
         firstStep: pt3.step ?? 1,
@@ -571,12 +744,31 @@ export function assignPointColours(solution: GeometrySolution | null): PointColo
       groups.set(cid, matched);
     } else {
       matched.has3D = true;
+      matched.pointRole = pt3.role;
+      if (tnKind3d && !matched.tnKind) matched.tnKind = tnKind3d;
+      if (tnRole3d && !matched.tnRole) matched.tnRole = tnRole3d;
     }
     map3D.set(key3d, matched);
     if (!map3D.has(lbl)) {
       map3D.set(lbl, matched);
     }
   }
+
+  const buildAssignment = (grp: CanonicalGroup): PointColorAssignment => ({
+    canonicalId: grp.canonicalId,
+    hex: grp.color.hex,
+    colorName: grp.color.name,
+    pointDisplay: formatPointDisplay(grp.labels, grp.tnKind, grp.tnRole),
+    tnKind: grp.tnKind,
+    description: describePointPurpose({
+      labels: grp.labels,
+      tnKind: grp.tnKind,
+      tnRole: grp.tnRole,
+      pointRole: grp.pointRole,
+      topic: solution.topic,
+      method: solution.method,
+    }),
+  });
 
   const getFor2DPoint = (
     view: string,
@@ -595,22 +787,19 @@ export function assignPointColours(solution: GeometrySolution | null): PointColo
     }
     const grp = cid ? groups.get(cid) : undefined;
     if (grp) {
-      return {
-        canonicalId: grp.canonicalId,
-        hex: grp.color.hex,
-        colorName: grp.color.name,
-        pointDisplay: formatPointDisplay(grp.labels),
-      };
+      return buildAssignment(grp);
     }
 
     const syntheticId = `syn:${view}:${clean}`;
     let synGrp = groups.get(syntheticId);
     if (!synGrp) {
       const color = allocateUniqueColor(nextSlot++, usedHexes, usedNames, allocatedList);
+      const tnKind = classifyTangentNormalKind(clean, undefined, solution.topic);
       synGrp = {
         canonicalId: syntheticId,
         color,
         labels: [clean || "?"],
+        tnKind,
         viewsByLabel: [{ view, step: 1, label: clean || "?", pos: pos || [0, 0] }],
         has3D: false,
         firstStep: 999,
@@ -618,17 +807,13 @@ export function assignPointColours(solution: GeometrySolution | null): PointColo
       };
       groups.set(syntheticId, synGrp);
     }
-    return {
-      canonicalId: synGrp.canonicalId,
-      hex: synGrp.color.hex,
-      colorName: synGrp.color.name,
-      pointDisplay: formatPointDisplay(synGrp.labels),
-    };
+    return buildAssignment(synGrp);
   };
 
   const getFor3DPoint = (
     label: string,
-    pos3d?: [number, number, number]
+    pos3d?: [number, number, number],
+    pointId?: string
   ): PointColorAssignment => {
     const clean = normalizeLabelText(label);
     let grp: CanonicalGroup | undefined;
@@ -641,12 +826,32 @@ export function assignPointColours(solution: GeometrySolution | null): PointColo
       grp = map3D.get(clean);
     }
     if (grp) {
-      return {
-        canonicalId: grp.canonicalId,
-        hex: grp.color.hex,
-        colorName: grp.color.name,
-        pointDisplay: formatPointDisplay(grp.labels),
-      };
+      return buildAssignment(grp);
+    }
+    if (pointId && (pointId.includes("pt_tangent") || pointId.includes("pt_normal"))) {
+      const tnRole3d = pointId.includes("pt_tangent")
+        ? "tangent"
+        : pointId.includes("pt_normal_contact")
+        ? "contact"
+        : "normal";
+      const syntheticId = `syn3d:${pointId}:${clean}`;
+      let synGrp = groups.get(syntheticId);
+      if (!synGrp) {
+        const color = allocateUniqueColor(nextSlot++, usedHexes, usedNames, allocatedList);
+        synGrp = {
+          canonicalId: syntheticId,
+          color,
+          labels: [clean || "?"],
+          tnKind: tnRole3d === "tangent" ? "tangent" : "normal",
+          tnRole: tnRole3d,
+          viewsByLabel: [],
+          has3D: true,
+          firstStep: 999,
+          firstOrder: 999999 + nextSlot,
+        };
+        groups.set(syntheticId, synGrp);
+      }
+      return buildAssignment(synGrp);
     }
     return getFor2DPoint("front", clean);
   };
@@ -684,7 +889,16 @@ export function assignPointColours(solution: GeometrySolution | null): PointColo
         hex: grp.color.hex,
         colorName: grp.color.name,
         labels: visibleLabels,
-        pointDisplay: formatPointDisplay(visibleLabels),
+        pointDisplay: formatPointDisplay(visibleLabels, grp.tnKind, grp.tnRole),
+        tnKind: grp.tnKind,
+        description: describePointPurpose({
+          labels: visibleLabels,
+          tnKind: grp.tnKind,
+          tnRole: grp.tnRole,
+          pointRole: grp.pointRole,
+          topic: solution.topic,
+          method: solution.method,
+        }),
         firstStep: Number.isFinite(minVisibleStep) ? minVisibleStep : grp.firstStep,
         firstOrder: grp.firstOrder,
       });
@@ -707,7 +921,16 @@ export function assignPointColours(solution: GeometrySolution | null): PointColo
         hex: grp.color.hex,
         colorName: grp.color.name,
         labels: [...grp.labels],
-        pointDisplay: formatPointDisplay(grp.labels),
+        pointDisplay: formatPointDisplay(grp.labels, grp.tnKind, grp.tnRole),
+        tnKind: grp.tnKind,
+        description: describePointPurpose({
+          labels: grp.labels,
+          tnKind: grp.tnKind,
+          tnRole: grp.tnRole,
+          pointRole: grp.pointRole,
+          topic: solution.topic,
+          method: solution.method,
+        }),
         firstStep: grp.firstStep,
         firstOrder: grp.firstOrder,
       });

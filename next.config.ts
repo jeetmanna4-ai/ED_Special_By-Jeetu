@@ -24,6 +24,7 @@ const cspDirectives = [
   `script-src 'self' 'unsafe-inline'${isProd ? "" : " 'unsafe-eval'"}`,
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob:",
+  "media-src 'self' blob: mediastream:",
   "font-src 'self' data:",
   `connect-src ${connectSrcList}`,
   "worker-src 'self' blob:",

@@ -5,7 +5,7 @@ FastAPI Application for Jeetu Drafting Studio — Hardened Backend API.
 import json
 import logging
 from contextlib import asynccontextmanager
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Path, Query, Request, Response, UploadFile
 from fastapi.exceptions import RequestValidationError
@@ -16,6 +16,7 @@ from sqlalchemy import or_
 from sqlalchemy.orm import Session
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
+from .ai.multi_question import BatchInterpretationResponse, analyze_question_batch
 from .ai.parser import InterpretationResult
 from .config import settings
 from .db.models import SavedSolution
@@ -26,8 +27,6 @@ from .knowledge import (
     KNOWLEDGE_REPOSITORY,
     KNOWLEDGE_RETRIEVER,
     KnowledgeIngestionReport,
-    contribute_video_study_material,
-    get_playlist_inventory,
     ingest_pdf_into_repository,
     list_az_course_methods,
     list_candidate_knowledge,
@@ -285,37 +284,9 @@ def knowledge_search(
     }
 
 
-class VideoStudyContributionRequest(BaseModel):
-    video_id: str = Field(..., min_length=4, max_length=32)
-    user_transcript: str = Field(default="", max_length=15000)
-    notes_text: str = Field(default="", max_length=4000)
-    artifact_summary: str = Field(default="", max_length=1000)
-    visual_studied: bool = False
-    implementation_status: Optional[str] = Field(default=None, max_length=48)
-
-
 class CandidatePromoteRequest(BaseModel):
     promoted_by: str = Field(default="professor_verifier", min_length=2, max_length=96)
     verification_notes: str = Field(default="", max_length=2000)
-
-
-@app.get("/api/knowledge/playlist")
-def get_playlist_knowledge(
-    topic: Optional[str] = Query(default=None, max_length=64),
-    status: Optional[str] = Query(default=None, max_length=48),
-    search: Optional[str] = Query(default=None, max_length=120),
-    limit: int = Query(default=50, ge=1, le=200),
-    offset: int = Query(default=0, ge=0),
-    db: Session = Depends(get_db),
-):
-    return get_playlist_inventory(
-        db=db,
-        topic=topic,
-        status=status,
-        search=search,
-        limit=limit,
-        offset=offset,
-    )
 
 
 @app.get("/api/knowledge/course-methods")
@@ -324,28 +295,6 @@ def get_course_methods(
     status: Optional[str] = Query(default=None, max_length=48),
 ):
     return list_az_course_methods(topic=topic, status=status)
-
-
-@app.post("/api/knowledge/contribute-video-notes")
-def post_video_study_contribution(
-    request: Request,
-    req: VideoStudyContributionRequest,
-    db: Session = Depends(get_db),
-):
-    if settings.is_production or (settings.ADMIN_API_KEY or "").strip():
-        require_admin_access(request)
-    try:
-        return contribute_video_study_material(
-            db=db,
-            video_id=req.video_id.strip(),
-            user_transcript=req.user_transcript,
-            notes_text=req.notes_text,
-            artifact_summary=req.artifact_summary,
-            visual_studied=req.visual_studied,
-            implementation_status=req.implementation_status,
-        )
-    except ValueError as ve:
-        raise HTTPException(status_code=400, detail=scrub_sensitive_text(str(ve), max_len=160))
 
 
 @app.get("/api/knowledge/candidates")
@@ -444,19 +393,7 @@ def solve_geometry(req: SolveRequest, db: Session = Depends(get_db)):
                     {"code": m["code"], "title": m["title"], "implementation_status": m["implementation_status"]}
                     for m in cmatch.get("matched_methods", [])
                 ],
-                "matched_videos": [
-                    {
-                        "index": v["index"],
-                        "video_id": v["video_id"],
-                        "title": v["title"],
-                        "url": v["url"],
-                        "duration": v.get("duration", ""),
-                        "implementation_status": v.get("implementation_status", "NOT STUDIED"),
-                        "transcript_status": v.get("transcript_status", "unavailable_without_user_input"),
-                        "visual_analysis_status": v.get("visual_analysis_status", "unavailable_without_user_input"),
-                    }
-                    for v in cmatch.get("matched_videos", [])
-                ],
+                "matched_videos": [],
                 "cycloid_course_record": cmatch.get("cycloid_course_record"),
                 "study_honesty_notice": cmatch.get("study_honesty_notice", ""),
             },
@@ -480,6 +417,33 @@ async def interpret_question(
         file_bytes=file_bytes,
         mime_type=mime_type,
         filename=filename,
+        teacher_method=teacher_method,
+    )
+
+
+@app.post("/api/interpret-batch", response_model=BatchInterpretationResponse)
+async def interpret_question_batch_endpoint(
+    request: Request,
+    text: Optional[str] = Form(default=None, max_length=40000),
+    file: Optional[UploadFile] = File(default=None),
+    files: Optional[List[UploadFile]] = File(default=None),
+    teacher_method: Optional[str] = Form(default=None, max_length=500),
+):
+    raw_uploads: List[UploadFile] = []
+    if file is not None:
+        raw_uploads.append(file)
+    if files:
+        raw_uploads.extend(files[:15])
+
+    validated_files = []
+    for up in raw_uploads:
+        f_bytes, f_mime, f_name = await _read_validated_upload(request, up)
+        if f_bytes is not None and f_mime is not None:
+            validated_files.append((f_bytes, f_mime, f_name or "upload"))
+
+    return await analyze_question_batch(
+        text=text,
+        files=validated_files,
         teacher_method=teacher_method,
     )
 

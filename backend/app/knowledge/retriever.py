@@ -157,18 +157,12 @@ class EngineeringKnowledgeRetriever:
                 )
         course_parts: List[str] = []
         try:
-            course_match = match_question_to_course(query, topic, top_videos=2)
+            course_match = match_question_to_course(query, topic, top_videos=0)
             for m in course_match.get("matched_methods", [])[:1]:
                 course_parts.append(
                     f"[Course Method {m['code']}: {m['title']} | Status: {m['implementation_status']}]\n"
                     f"Summary: {m['method_summary']}"
                 )
-            for v in course_match.get("matched_videos", [])[:2]:
-                course_parts.append(
-                    f"[Tikle's Academy Playlist #{v['index']} ({v['duration']}): {v['title']} | Status: {v['implementation_status']} | URL: {v['url']}]"
-                )
-            if course_match.get("study_honesty_notice"):
-                course_parts.append(f"[Study Verification Disclosure] {course_match['study_honesty_notice']}")
         except Exception as exc:
             _RETRIEVER_LOGGER.debug("Course match skipped during RAG formatting: %s", exc)
         course_block = "\n\n".join(course_parts)
@@ -186,12 +180,6 @@ class EngineeringKnowledgeRetriever:
             p_list = e.page_numbers
             p_range = f"pp. {min(p_list)}–{max(p_list)}" if p_list else "extracted"
             cites.append(f"{e.source_pdf}, {e.chapter} ({p_range})")
-        try:
-            course_match = match_question_to_course(topic, topic, top_videos=2)
-            for v in course_match.get("matched_videos", [])[:2]:
-                cites.append(f"Tikle's Academy #{v['index']}: {v['title']} [{v['implementation_status']}] ({v['url']})")
-        except Exception as exc:
-            _RETRIEVER_LOGGER.debug("Course citation lookup skipped: %s", exc)
         return cites
 
 

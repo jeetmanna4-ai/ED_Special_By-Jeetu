@@ -437,7 +437,7 @@ def validate_csrf_origin(request: Request) -> None:
 
 
 def _route_rate_tier(path: str, method: str) -> tuple[str, int]:
-    if path in ("/api/interpret", "/api/nvidia/construct", "/api/nvidia/chat"):
+    if path in ("/api/interpret", "/api/interpret-batch", "/api/nvidia/construct", "/api/nvidia/chat"):
         return "ai", settings.AI_RATE_LIMIT_PER_MIN
     if method.upper() in ("POST", "DELETE", "PUT", "PATCH") and path.startswith("/api/solutions"):
         return "write", min(settings.RATE_LIMIT_PER_MIN, 60)
@@ -512,7 +512,7 @@ class SecurityMiddleware(BaseHTTPMiddleware):
         # 4. Request payload size guardrail
         max_body = (
             26_000_000
-            if path == "/api/knowledge/ingest"
+            if path in ("/api/knowledge/ingest", "/api/interpret-batch")
             else settings.MAX_REQUEST_BODY_BYTES
             if path in ("/api/interpret", "/api/nvidia/construct")
             else 512_000

@@ -184,19 +184,7 @@ class EgConstructionAgent:
                 {"code": m["code"], "title": m["title"], "implementation_status": m["implementation_status"]}
                 for m in course_match.get("matched_methods", [])
             ],
-            "matched_videos": [
-                {
-                    "index": v["index"],
-                    "video_id": v["video_id"],
-                    "title": v["title"],
-                    "url": v["url"],
-                    "duration": v.get("duration", ""),
-                    "implementation_status": v.get("implementation_status", "NOT STUDIED"),
-                    "transcript_status": v.get("transcript_status", "unavailable_without_user_input"),
-                    "visual_analysis_status": v.get("visual_analysis_status", "unavailable_without_user_input"),
-                }
-                for v in course_match.get("matched_videos", [])
-            ],
+            "matched_videos": [],
             "cycloid_course_record": course_match.get("cycloid_course_record"),
             "study_honesty_notice": course_match.get("study_honesty_notice", ""),
         }
@@ -206,7 +194,7 @@ class EgConstructionAgent:
                 agent_name="PROFESSOR_COURSE_MATCHER",
                 status="ok",
                 duration_ms=0.5,
-                summary=f"Matched {len(expl['course_references']['matched_videos'])} playlist video(s) & {len(expl['course_references']['matched_methods'])} A-Z method(s)",
+                summary=f"Matched {len(expl['course_references']['matched_methods'])} A-Z method(s)",
             )
         )
         traces.append(AgentTrace(agent_name="LEARNING_EXPLANATION_AGENT", status="ok", duration_ms=0.2, summary=f"Prepared {len(sol.steps)} animated construction steps"))

@@ -2468,7 +2468,7 @@ export const Projection2DViewer = React.memo(
                         textAnchor="middle"
                         dominantBaseline="central"
                       >
-                        =
+                        {entry.tnKind ? ":" : "="}
                       </text>
                       <text
                         x={colX + legendBoxData.pointOffset}
@@ -2572,6 +2572,63 @@ export const Projection2DViewer = React.memo(
           )}
 
           {/* Thin, Professional Black Rectangular Workspace Border Around 2D Sheet */}
+          {selectedPoint && (() => {
+            const targetAnn =
+              placedAnnotations.find(
+                (a) => a.canonicalId === selectedPoint.canonicalId && a.view === selectedPoint.view
+              ) || placedAnnotations.find((a) => a.canonicalId === selectedPoint.canonicalId);
+            if (!targetAnn) return null;
+            const badgeText = selectedPoint.pointDisplay || `Point ${selectedPoint.label}`;
+            const bFont = Number((2.8 * symScale).toFixed(2));
+            const bW = Math.max(24 * symScale, badgeText.length * bFont * 0.64 + 8 * symScale);
+            const bH = Number((7.2 * symScale).toFixed(2));
+            const bxRaw = targetAnn.pos[0] + 4.5 * symScale;
+            const bx =
+              bxRaw + bW > sheetFrame.x + sheetFrame.w - 3
+                ? Math.max(sheetFrame.x + 3, targetAnn.pos[0] - bW - 4.5 * symScale)
+                : bxRaw;
+            const byRaw = targetAnn.pos[1] - bH - 3.5 * symScale;
+            const by =
+              byRaw < sheetFrame.y + 3
+                ? targetAnn.pos[1] + 4.2 * symScale
+                : byRaw;
+            return (
+              <g pointerEvents="none">
+                <rect
+                  x={bx}
+                  y={by}
+                  width={bW}
+                  height={bH}
+                  rx={1.4 * symScale}
+                  fill="#FFFFFF"
+                  fillOpacity={0.96}
+                  stroke="#0F172A"
+                  strokeWidth={Number((0.42 * symScale).toFixed(3))}
+                />
+                <circle
+                  cx={bx + 3.2 * symScale}
+                  cy={by + bH * 0.5}
+                  r={Number((1.4 * symScale).toFixed(2))}
+                  fill={selectedPoint.color || "#2563EB"}
+                  stroke="#0F172A"
+                  strokeWidth={Number((0.25 * symScale).toFixed(3))}
+                />
+                <text
+                  x={bx + 6.0 * symScale}
+                  y={by + bH * 0.5}
+                  fill="#0F172A"
+                  fontSize={bFont}
+                  fontFamily="monospace"
+                  fontWeight="700"
+                  textAnchor="start"
+                  dominantBaseline="central"
+                >
+                  {badgeText}
+                </text>
+              </g>
+            );
+          })()}
+
           <rect
             x={sheetFrame.x}
             y={sheetFrame.y}
@@ -2669,7 +2726,8 @@ export const Projection2DViewer = React.memo(
                 />
               )}
               <span>
-                <strong>{selectedPoint.colorName || "Point"}</strong> ={" "}
+                <strong>{selectedPoint.colorName || "Point"}</strong>{" "}
+                {selectedPoint.pointDisplay?.includes("=") ? ":" : "="}{" "}
                 <strong>{selectedPoint.pointDisplay || `Point ${selectedPoint.label}`}</strong> (
                 {selectedPoint.view.toUpperCase()}): ({selectedPoint.coords[0].toFixed(1)},{" "}
                 {selectedPoint.coords[1].toFixed(1)}) mm

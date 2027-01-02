@@ -29,6 +29,10 @@ import {
   Square,
   ArrowLeft,
   History,
+  ChevronLeft,
+  ChevronRight,
+  Upload,
+  CheckCheck,
 } from "lucide-react";
 import {
   EDTopic,
@@ -38,10 +42,18 @@ import {
 import {
   solveGeometry,
   saveSolution,
-  interpretQuestion,
+  interpretQuestionBatch,
   chatWithEngineeringModel,
   ApiRequestError,
 } from "@/lib/api";
+import {
+  QuestionQueueItem,
+  QuestionQueueSession,
+  buildQuestionQueueFromBatch,
+  loadQuestionQueueSession,
+  saveQuestionQueueSession,
+} from "@/lib/questionQueue";
+import { CameraCaptureCropModal } from "./CameraCaptureCropModal";
 import {
   AnimationController,
   DEFAULT_PLAYBACK_SPEED,
@@ -324,6 +336,7 @@ interface StudioWorkspaceProps {
   initialQuestion?: string;
   initialViewMode?: "2d" | "3d" | "split";
   memoryId?: string;
+  initialQueueId?: string;
   hasExplicitParams?: boolean;
 }
 
@@ -332,8 +345,9 @@ export function StudioWorkspace({
   initialParams,
   initialMissingFields = [],
   initialQuestion = "",
-  initialViewMode = "2d",
+  initialViewMode = "split",
   memoryId,
+  initialQueueId,
   hasExplicitParams = false,
 }: StudioWorkspaceProps) {
   const router = useRouter();
@@ -402,6 +416,11 @@ export function StudioWorkspace({
   const questionEditedRef = useRef<boolean>(false);
   const lastAnalyzedQuestionRef = useRef<string>(initialQuestion.trim());
   const [questionId, setQuestionId] = useState<string>(() => `q_${Date.now()}`);
+  const [questionQueue, setQuestionQueue] = useState<QuestionQueueSession | null>(null);
+  const [cameraModalOpen, setCameraModalOpen] = useState(false);
+  const [batchFinishedNotice, setBatchFinishedNotice] = useState<string | null>(null);
+  const questionQueueRef = useRef<QuestionQueueSession | null>(null);
+  const batchUploadInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     return () => {
@@ -468,12 +487,39 @@ export function StudioWorkspace({
           setSpeed(DEFAULT_PLAYBACK_SPEED);
         }
         setPlaying(false);
-        if (opts?.preserveView2D) {
-          setView2D(opts.preserveView2D);
-        } else if (t === "development") {
-          setView2D("development");
-        } else {
-          setView2D("combined");
+        const targetView2D: StudioView2D = opts?.preserveView2D
+          ? opts.preserveView2D
+          : t === "development"
+          ? "development"
+          : "combined";
+        setView2D(targetView2D);
+
+        if (questionQueueRef.current) {
+          const qCur = questionQueueRef.current;
+          const idx = qCur.activeIndex;
+          if (idx >= 0 && idx < qCur.items.length) {
+            const nextItems = qCur.items.map((item, i) =>
+              i === idx
+                ? {
+                    ...item,
+                    topic: t,
+                    parameters: cleanParams,
+                    solution: sol,
+                    currentStep: totalFrames,
+                    view2D: targetView2D,
+                    error: null,
+                  }
+                : item
+            );
+            const updatedQ: QuestionQueueSession = {
+              ...qCur,
+              items: nextItems,
+              updatedAt: new Date().toISOString(),
+            };
+            questionQueueRef.current = updatedQ;
+            setQuestionQueue(updatedQ);
+            saveQuestionQueueSession(updatedQ);
+          }
         }
       } catch (e: unknown) {
         if (e instanceof ApiRequestError && e.category === "cancelled") return;
@@ -509,6 +555,57 @@ export function StudioWorkspace({
       if (window.innerWidth < 1024) {
         setLeftOpen(false);
         setRightOpen(false);
+      }
+
+      const incomingQueue = initialQueueId
+        ? loadQuestionQueueSession(initialQueueId)
+        : null;
+      if (incomingQueue && incomingQueue.items.length > 0) {
+        const clampedIdx = Math.max(
+          0,
+          Math.min(incomingQueue.items.length - 1, incomingQueue.activeIndex || 0)
+        );
+        const normalizedQueue: QuestionQueueSession = {
+          ...incomingQueue,
+          activeIndex: clampedIdx,
+        };
+        questionQueueRef.current = normalizedQueue;
+        setQuestionQueue(normalizedQueue);
+        const activeItem = normalizedQueue.items[clampedIdx];
+        const qTopic = (activeItem.topic || "points") as EDTopic;
+        const qParams = normalizeTopicParams(qTopic, activeItem.parameters);
+        memoryEntryIdRef.current = `mem_${Date.now()}_${Math.random()
+          .toString(36)
+          .slice(2, 7)}`;
+        savedToLibraryRef.current = false;
+        memoryReadyRef.current = true;
+        setTopic(qTopic);
+        setParams(qParams);
+        setOriginalQuestion(activeItem.questionText);
+        setInterpretNotice(activeItem.interpretNotice);
+        setMissingFields(activeItem.missingFields || []);
+        setError(activeItem.error || null);
+        setViewMode(initialViewMode || "split");
+        lastAnalyzedQuestionRef.current = activeItem.questionText.trim();
+
+        if (activeItem.solution) {
+          const cachedSol = activeItem.solution;
+          const totalFrames = getTotalFrames(cachedSol);
+          setSolution(cachedSol);
+          setCurrentStep(activeItem.currentStep ?? totalFrames);
+          setView2D(
+            activeItem.view2D ||
+              (qTopic === "development" ? "development" : "combined")
+          );
+          setQuestionId(`q_queue_${clampedIdx}_${Date.now()}`);
+          return;
+        }
+        if (activeItem.topic && !activeItem.clarificationNeeded) {
+          runSolve(qTopic, qParams, undefined, activeItem.questionText);
+        } else {
+          setSolution(null);
+        }
+        return;
       }
 
       const restored = memoryId
@@ -660,13 +757,15 @@ export function StudioWorkspace({
 
   const handleGenerateSolution = async (
     overrideQuestion?: string,
-    forceReinterpret = false
+    forceReinterpret = false,
+    overrideFiles?: File[]
   ) => {
     const activeQ =
       typeof overrideQuestion === "string" ? overrideQuestion : originalQuestion;
     const trimmedQ = activeQ.trim();
-    if (!trimmedQ) {
-      setError("Please enter an Engineering Drawing question before clicking Generate.");
+    const hasFiles = Boolean(overrideFiles && overrideFiles.length > 0);
+    if (!trimmedQ && !hasFiles) {
+      setError("Please enter one or more Engineering Drawing questions (or upload an image/PDF) before clicking Generate.");
       return;
     }
     activeAbortRef.current?.abort("superseded");
@@ -677,67 +776,86 @@ export function StudioWorkspace({
     setChatMessages([]);
     setPlaying(false);
     setError(null);
+    setBatchFinishedNotice(null);
 
     const needsAnalysis =
-      Boolean(trimmedQ) &&
-      (forceReinterpret ||
-        questionEditedRef.current ||
-        !interpretNotice ||
-        trimmedQ !== lastAnalyzedQuestionRef.current ||
-        typeof overrideQuestion === "string");
+      hasFiles ||
+      (Boolean(trimmedQ) &&
+        (forceReinterpret ||
+          questionEditedRef.current ||
+          !interpretNotice ||
+          trimmedQ !== lastAnalyzedQuestionRef.current ||
+          typeof overrideQuestion === "string"));
 
     if (needsAnalysis) {
       setLoading(true);
       try {
-        const res = await interpretQuestion(activeQ, undefined, undefined, ac.signal);
+        const batch = await interpretQuestionBatch(
+          activeQ,
+          overrideFiles,
+          undefined,
+          ac.signal
+        );
         if (reqId !== requestSeqRef.current || ac.signal.aborted) return;
-        const isContradiction =
-          res.clarification_needed &&
-          Boolean(res.clarification_question) &&
-          (!res.topic ||
-            /contradict|impossible|conflict|exceed|inconsistent|quadrant|specify|missing|unspecified|not specified|rolling surface/i.test(
-              res.clarification_question || ""
-            ));
-        if (isContradiction) {
-          if (res.topic) {
-            const ctTopic = res.topic as EDTopic;
-            setTopic(ctTopic);
-            setParams(normalizeTopicParams(ctTopic, res.parameters));
-          }
+
+        if (!batch.items || batch.items.length === 0) {
           setSolution(null);
-          setInterpretNotice(
-            res.topic
-              ? `Detected ${res.detected_construction || formatOptionLabel(res.topic as EDTopic)} — Clarification Needed`
-              : null
-          );
-          setMissingFields(res.missing_fields || []);
-          setError(res.clarification_question || "Question contains missing or contradictory constraints.");
+          setError("Could not detect any Engineering Drawing question from the supplied input.");
           setLoading(false);
           return;
         }
-        const targetTopic = (res.topic || topic) as EDTopic;
-        const targetParams = res.topic
-          ? normalizeTopicParams(targetTopic, res.parameters)
-          : normalizeTopicParams(targetTopic, { ...params, ...res.parameters });
-        if (trimmedQ !== lastAnalyzedQuestionRef.current) {
+
+        const nextQueue = buildQuestionQueueFromBatch(batch);
+        questionQueueRef.current = nextQueue;
+        setQuestionQueue(nextQueue);
+        saveQuestionQueueSession(nextQueue);
+
+        const first = nextQueue.items[0];
+        const firstTopic = (first.topic || topic) as EDTopic;
+        const firstParams = first.topic
+          ? normalizeTopicParams(firstTopic, first.parameters)
+          : normalizeTopicParams(firstTopic, { ...params, ...first.parameters });
+
+        if (first.questionText.trim() !== lastAnalyzedQuestionRef.current) {
           memoryEntryIdRef.current = `mem_${Date.now()}_${Math.random()
             .toString(36)
             .slice(2, 7)}`;
           setActiveMemorySessionId(null);
         }
-        lastAnalyzedQuestionRef.current = trimmedQ;
+        lastAnalyzedQuestionRef.current = first.questionText.trim();
         questionEditedRef.current = false;
-        setTopic(targetTopic);
-        setParams(targetParams);
-        setMissingFields(res.missing_fields || []);
-        if (res.topic) {
-          const subtypeLabel = res.detected_construction || formatOptionLabel(targetTopic);
-          const tierTag = res.confidence_tier ? ` · ${res.confidence_tier.toUpperCase()}` : "";
-          setInterpretNotice(
-            `Detected ${subtypeLabel} (${Math.round(res.confidence * 100)}%${tierTag})`
+        setOriginalQuestion(first.questionText);
+        setTopic(firstTopic);
+        setParams(firstParams);
+        setMissingFields(first.missingFields || []);
+        setInterpretNotice(first.interpretNotice);
+
+        if (first.clarificationNeeded || !first.topic) {
+          setSolution(null);
+          setError(
+            first.clarificationQuestion ||
+              "Question contains missing or contradictory constraints."
           );
+          setLoading(false);
+          return;
         }
-        await runSolve(targetTopic, targetParams, reqId, activeQ, { signal: ac.signal });
+
+        if (first.solution) {
+          const preSol = first.solution;
+          const totalFrames = getTotalFrames(preSol);
+          const initView2D: StudioView2D =
+            firstTopic === "development" ? "development" : "combined";
+          setSolution(preSol);
+          setView2D(initView2D);
+          setCurrentStep(totalFrames);
+          setQuestionId(`q_batch_${reqId}_1_${Date.now()}`);
+          setLoading(false);
+          return;
+        }
+
+        await runSolve(firstTopic, firstParams, reqId, first.questionText, {
+          signal: ac.signal,
+        });
       } catch (e: unknown) {
         if (e instanceof ApiRequestError && e.category === "cancelled") return;
         if (reqId !== requestSeqRef.current) return;
@@ -750,6 +868,92 @@ export function StudioWorkspace({
     }
 
     await runSolve(topic, params, reqId, activeQ, { signal: ac.signal });
+  };
+
+  const navigateToQuestion = async (targetIdx: number) => {
+    const qCur = questionQueueRef.current;
+    if (!qCur || targetIdx < 0 || targetIdx >= qCur.items.length) return;
+    if (targetIdx === qCur.activeIndex) return;
+
+    if (paramSyncTimerRef.current) {
+      clearTimeout(paramSyncTimerRef.current);
+      paramSyncTimerRef.current = null;
+    }
+    activeAbortRef.current?.abort("question_navigation");
+    chatAbortRef.current?.abort("question_navigation");
+    const reqId = ++requestSeqRef.current;
+
+    const updatedItems: QuestionQueueItem[] = qCur.items.map((item, idx) =>
+      idx === qCur.activeIndex
+        ? {
+            ...item,
+            topic,
+            parameters: params,
+            questionText: originalQuestion,
+            interpretNotice,
+            missingFields,
+            solution,
+            view2D,
+            currentStep,
+            chatMessages,
+            error,
+          }
+        : item
+    );
+
+    const nextQueue: QuestionQueueSession = {
+      ...qCur,
+      activeIndex: targetIdx,
+      items: updatedItems,
+      updatedAt: new Date().toISOString(),
+    };
+    questionQueueRef.current = nextQueue;
+    setQuestionQueue(nextQueue);
+    saveQuestionQueueSession(nextQueue);
+
+    const targetItem = nextQueue.items[targetIdx];
+    const targetTopic = (targetItem.topic || "points") as EDTopic;
+    const targetParams = normalizeTopicParams(targetTopic, targetItem.parameters);
+
+    savedToLibraryRef.current = false;
+    questionEditedRef.current = false;
+    lastAnalyzedQuestionRef.current = targetItem.questionText.trim();
+    setPlaying(false);
+    setBatchFinishedNotice(null);
+    setError(null);
+    setSolution(null);
+    setChatMessages(targetItem.chatMessages || []);
+    setOriginalQuestion(targetItem.questionText);
+    setTopic(targetTopic);
+    setParams(targetParams);
+    setInterpretNotice(targetItem.interpretNotice);
+    setMissingFields(targetItem.missingFields || []);
+    setQuestionId(`q_nav_${targetIdx + 1}_${Date.now()}`);
+
+    if (targetItem.clarificationNeeded || !targetItem.topic) {
+      setError(
+        targetItem.clarificationQuestion ||
+          targetItem.error ||
+          "This question requires additional dimensions or clarification."
+      );
+      setLoading(false);
+      return;
+    }
+
+    if (targetItem.solution) {
+      const cached = targetItem.solution;
+      const totalFrames = getTotalFrames(cached);
+      setSolution(cached);
+      setCurrentStep(targetItem.currentStep ?? totalFrames);
+      setView2D(
+        targetItem.view2D ||
+          (targetTopic === "development" ? "development" : "combined")
+      );
+      setLoading(false);
+      return;
+    }
+
+    await runSolve(targetTopic, targetParams, reqId, targetItem.questionText);
   };
 
   const handleResetAll = () => {
@@ -781,6 +985,9 @@ export function StudioWorkspace({
     setOriginalQuestion("");
     setInterpretNotice(null);
     setMissingFields([]);
+    questionQueueRef.current = null;
+    setQuestionQueue(null);
+    setBatchFinishedNotice(null);
     setTopic("points");
     setParams({ ...TOPIC_DEFAULTS.points });
     setSolution(null);
@@ -1408,6 +1615,82 @@ export function StudioWorkspace({
         </button>
       </div>
 
+      {/* Unified Multi-Question Navigation Bar (Always Visible On Mobile & Desktop) */}
+      {questionQueue && questionQueue.items.length > 1 && (() => {
+        const qTotal = questionQueue.items.length;
+        const qIdx = questionQueue.activeIndex;
+        const curItem = questionQueue.items[qIdx];
+        const isFirstQ = qIdx <= 0;
+        const isLastQ = qIdx >= qTotal - 1;
+        return (
+          <div
+            data-testid="multi-question-nav-bar"
+            className="px-3 py-2 border-b border-[#BFDBFE] bg-[#EFF6FF] flex flex-wrap items-center justify-between gap-2 shrink-0"
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="px-2.5 py-1 rounded-md bg-[#1D4ED8] text-white text-[11px] font-mono font-bold tracking-wide shrink-0">
+                QUESTION {qIdx + 1} OF {qTotal}
+              </span>
+              <span
+                className="text-xs text-[#1E3A8A] font-medium truncate max-w-[220px] sm:max-w-[440px] lg:max-w-[560px]"
+                title={curItem?.questionText}
+              >
+                {curItem?.questionText}
+              </span>
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0 ml-auto">
+              <button
+                type="button"
+                disabled={isFirstQ || loading}
+                onClick={() => void navigateToQuestion(qIdx - 1)}
+                className="min-h-[30px] px-2.5 py-1 rounded-md bg-white hover:bg-[#DBEAFE] disabled:opacity-45 disabled:pointer-events-none border border-[#93C5FD] text-[#1D4ED8] text-[11px] font-semibold inline-flex items-center gap-1 transition-colors"
+              >
+                <ChevronLeft className="w-3.5 h-3.5" />
+                <span>PREVIOUS QUESTION</span>
+              </button>
+              {!isLastQ ? (
+                <button
+                  type="button"
+                  disabled={loading}
+                  onClick={() => void navigateToQuestion(qIdx + 1)}
+                  className="min-h-[30px] px-3 py-1 rounded-md bg-[#059669] hover:bg-[#047857] disabled:opacity-50 text-white text-[11px] font-semibold inline-flex items-center gap-1 shadow-2xs transition-colors"
+                >
+                  <span>NEXT QUESTION</span>
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={loading}
+                  onClick={() =>
+                    setBatchFinishedNotice(
+                      `Completed review of all ${qTotal} detected questions. Use PREVIOUS QUESTION to revisit any drawing or Analyze new questions anytime.`
+                    )
+                  }
+                  className="min-h-[30px] px-3 py-1 rounded-md bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-[11px] font-semibold inline-flex items-center gap-1 shadow-2xs transition-colors"
+                >
+                  <CheckCheck className="w-3.5 h-3.5" />
+                  <span>FINISH</span>
+                </button>
+              )}
+            </div>
+          </div>
+        );
+      })()}
+
+      {batchFinishedNotice && (
+        <div className="px-3 py-2 border-b border-[#A7F3D0] bg-[#ECFDF5] text-[#065F46] text-xs font-medium flex items-center justify-between gap-2 shrink-0">
+          <span>{batchFinishedNotice}</span>
+          <button
+            type="button"
+            onClick={() => setBatchFinishedNotice(null)}
+            className="px-2 py-0.5 rounded bg-white border border-[#6EE7B7] text-[11px] shrink-0"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
       {/* Main 3-Panel CAD Workspace */}
       <div className="flex-1 flex flex-col lg:flex-row min-h-0 lg:overflow-hidden">
         {/* LEFT PANEL */}
@@ -1476,7 +1759,7 @@ export function StudioWorkspace({
                 className="py-2 rounded-md bg-[#EFF6FF] hover:bg-[#DBEAFE] text-[#1D4ED8] border border-[#BFDBFE] text-xs font-medium flex items-center justify-center gap-1.5 transition-colors"
               >
                 <Sparkles className="w-3.5 h-3.5" />
-                {loading ? "Analyzing..." : "Auto-Detect"}
+                {loading ? "Analyzing..." : "ANALYZE"}
               </button>
               <button
                 type="button"
@@ -1484,8 +1767,42 @@ export function StudioWorkspace({
                 disabled={loading}
                 className="py-2 rounded-md bg-[#059669] hover:bg-[#047857] text-white text-xs font-medium flex items-center justify-center gap-1.5 transition-colors"
               >
-                {loading ? "Solving..." : "Generate"}
+                {loading ? "Solving..." : "GENERATE"}
               </button>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                disabled={loading}
+                onClick={() => setCameraModalOpen(true)}
+                className="py-1.5 px-2 rounded-md bg-white hover:bg-[#ECFDF5] text-[#047857] border border-[#A7F3D0] text-[11px] font-medium flex items-center justify-center gap-1 transition-colors"
+              >
+                <Camera className="w-3.5 h-3.5" />
+                <span>CAPTURE HIGH CAMERA</span>
+              </button>
+              <button
+                type="button"
+                disabled={loading}
+                onClick={() => batchUploadInputRef.current?.click()}
+                className="py-1.5 px-2 rounded-md bg-white hover:bg-[#EFF6FF] text-[#1D4ED8] border border-[#BFDBFE] text-[11px] font-medium flex items-center justify-center gap-1 transition-colors"
+              >
+                <Upload className="w-3.5 h-3.5" />
+                <span>Upload Images / PDF</span>
+              </button>
+              <input
+                ref={batchUploadInputRef}
+                type="file"
+                accept=".jpg,.jpeg,.png,.webp,.pdf"
+                multiple
+                className="hidden"
+                onChange={(e) => {
+                  const picked = e.target.files ? Array.from(e.target.files).slice(0, 15) : [];
+                  e.target.value = "";
+                  if (picked.length > 0) {
+                    void handleGenerateSolution("", true, picked);
+                  }
+                }}
+              />
             </div>
             {interpretNotice && (
               <div className="text-[11px] font-mono text-[#047857] bg-[#ECFDF5] border border-[#A7F3D0] rounded px-2.5 py-1.5">
@@ -2734,40 +3051,6 @@ export function StudioWorkspace({
                   );
                 })()}
 
-                {solution.explanation?.course_references && (
-                  <div className="px-2.5 py-2 rounded bg-[#EFF6FF] border border-[#BFDBFE] text-[10px] text-[#1E3A8A] space-y-1">
-                    <div className="font-mono font-semibold flex items-center justify-between gap-2">
-                      <span>Professor Course References (Tikle Playlist)</span>
-                      {solution.explanation.course_references.matched_methods?.[0] && (
-                        <span className="px-1.5 py-0.5 rounded bg-white border border-[#93C5FD] text-[9px]">
-                          Module {solution.explanation.course_references.matched_methods[0].code}: {solution.explanation.course_references.matched_methods[0].implementation_status}
-                        </span>
-                      )}
-                    </div>
-                    {solution.explanation.course_references.matched_videos?.slice(0, 2).map((v) => (
-                      <div key={v.video_id} className="flex items-start justify-between gap-2 bg-white/80 rounded px-2 py-1 border border-[#DBEAFE]">
-                        <a
-                          href={v.url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="text-[#1D4ED8] hover:underline font-medium truncate"
-                          title={v.title}
-                        >
-                          #{v.index} {v.title}
-                        </a>
-                        <span className="font-mono text-[9px] shrink-0 px-1 py-0.5 rounded bg-[#F1F5F9] text-[#334155]">
-                          {v.implementation_status}
-                        </span>
-                      </div>
-                    ))}
-                    {solution.explanation.course_references.study_honesty_notice && (
-                      <p className="text-[9.5px] text-[#475569] leading-snug">
-                        {solution.explanation.course_references.study_honesty_notice}
-                      </p>
-                    )}
-                  </div>
-                )}
-
                 <div>
                   <div className="text-[10px] font-mono uppercase tracking-wider text-[#475569] mb-1">
                     Given Parameters
@@ -2788,7 +3071,7 @@ export function StudioWorkspace({
                   </div>
                 </div>
 
-                {visiblePointRows.length > 0 && (
+                {visiblePointRows.length > 0 && viewMode !== "3d" && (
                   <div>
                     <div className="text-[10px] font-mono uppercase tracking-wider text-[#475569] mb-1">
                       Colour-Coded Point Identification ({visiblePointRows.length})
@@ -2805,7 +3088,8 @@ export function StudioWorkspace({
                               style={{ backgroundColor: pt.color }}
                             />
                             <span className="truncate">
-                              {pt.colorName} = <strong>Point {pt.label}</strong> ({pt.view.toUpperCase()})
+                              {pt.colorName} {pt.pointDisplay.includes("=") ? ":" : "="}{" "}
+                              <strong>{pt.pointDisplay}</strong> ({pt.view.toUpperCase()})
                             </span>
                           </span>
                           <span className="text-[#475569] shrink-0">
@@ -2946,6 +3230,15 @@ export function StudioWorkspace({
           </div>
         </aside>
       </div>
+
+      <CameraCaptureCropModal
+        open={cameraModalOpen}
+        onClose={() => setCameraModalOpen(false)}
+        onConfirmCrop={({ file: croppedFile }) => {
+          setCameraModalOpen(false);
+          void handleGenerateSolution("", true, [croppedFile]);
+        }}
+      />
     </div>
   );
 }

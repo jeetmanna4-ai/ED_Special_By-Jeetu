@@ -36,10 +36,10 @@ class Settings(BaseSettings):
     RATE_LIMIT_ENABLED: bool = True
     RATE_LIMIT_PER_MIN: int = 240
     AI_RATE_LIMIT_PER_MIN: int = 60
-    MAX_REQUEST_BODY_BYTES: int = 6_000_000
+    MAX_REQUEST_BODY_BYTES: int = 12_000_000
     MAX_UPLOAD_BYTES: int = 5_000_000
     MAX_UPLOAD_IMAGE_PIXELS: int = 20_000_000
-    MAX_PDF_PAGES: int = 25
+    MAX_PDF_PAGES: int = 60
 
     model_config = SettingsConfigDict(env_file=(".env", "backend/.env"), env_file_encoding="utf-8", extra="ignore")
 

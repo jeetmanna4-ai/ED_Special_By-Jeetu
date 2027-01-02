@@ -199,8 +199,14 @@ def solve_intro_construction(
             Projection2DElement(kind="point", view="front", data={"pos": c1, "label": "O1", "color": "#38bdf8"}, step=1),
             Projection2DElement(kind="point", view="front", data={"pos": c2, "label": "O2", "color": "#38bdf8"}, step=1),
             Projection2DElement(kind="line", view="front", data={"start": t1, "end": t2, "style": "solid", "color": "#fbbf24", "tn_role": "tangent"}, step=3),
-            Projection2DElement(kind="point", view="front", data={"pos": t1, "label": "T1", "color": "#fbbf24"}, step=2),
-            Projection2DElement(kind="point", view="front", data={"pos": t2, "label": "T2", "color": "#fbbf24"}, step=2),
+            Projection2DElement(kind="point", view="front", data={"pos": t1, "label": "T1", "color": "#fbbf24", "tn_role": "tangent"}, step=2),
+            Projection2DElement(kind="point", view="front", data={"pos": t2, "label": "T2", "color": "#fbbf24", "tn_role": "tangent"}, step=2),
+        ]
+        points = [
+            GeometryPoint(id="o1", label="O1", position=[c1[0], 0.0, c1[1]], color="#38bdf8", radius=1.5, step=1, role="auxiliary"),
+            GeometryPoint(id="o2", label="O2", position=[c2[0], 0.0, c2[1]], color="#38bdf8", radius=1.5, step=1, role="auxiliary"),
+            GeometryPoint(id="pt_tangent_1", label="T1", position=[t1[0], 0.0, t1[1]], color="#fbbf24", radius=1.6, step=2, role="auxiliary"),
+            GeometryPoint(id="pt_tangent_2", label="T2", position=[t2[0], 0.0, t2[1]], color="#fbbf24", radius=1.6, step=2, role="auxiliary"),
         ]
         polygons = [
             GeometryPolygon(id="c1", vertices=[[p[0], 0.0, p[1]] for p in circ1], color="#38bdf8", opacity=0.2, step=1),
@@ -481,8 +487,14 @@ def solve_intro_construction(
             Projection2DElement(kind="point", view="front", data={"pos": c1, "label": "O1", "color": "#38bdf8"}, step=1),
             Projection2DElement(kind="point", view="front", data={"pos": c2, "label": "O2", "color": "#38bdf8"}, step=1),
             Projection2DElement(kind="line", view="front", data={"start": t1, "end": t2, "style": "solid", "color": "#fbbf24", "tn_role": "tangent"}, step=3),
-            Projection2DElement(kind="point", view="front", data={"pos": t1, "label": "T1", "color": "#fbbf24"}, step=2),
-            Projection2DElement(kind="point", view="front", data={"pos": t2, "label": "T2", "color": "#fbbf24"}, step=2),
+            Projection2DElement(kind="point", view="front", data={"pos": t1, "label": "T1", "color": "#fbbf24", "tn_role": "tangent"}, step=2),
+            Projection2DElement(kind="point", view="front", data={"pos": t2, "label": "T2", "color": "#fbbf24", "tn_role": "tangent"}, step=2),
+        ]
+        points = [
+            GeometryPoint(id="o1", label="O1", position=[c1[0], 0.0, c1[1]], color="#38bdf8", radius=1.5, step=1, role="auxiliary"),
+            GeometryPoint(id="o2", label="O2", position=[c2[0], 0.0, c2[1]], color="#38bdf8", radius=1.5, step=1, role="auxiliary"),
+            GeometryPoint(id="pt_tangent_1", label="T1", position=[t1[0], 0.0, t1[1]], color="#fbbf24", radius=1.6, step=2, role="auxiliary"),
+            GeometryPoint(id="pt_tangent_2", label="T2", position=[t2[0], 0.0, t2[1]], color="#fbbf24", radius=1.6, step=2, role="auxiliary"),
         ]
         lines = [
             GeometryLine(id="itan", start=[t1[0], 0.0, t1[1]], end=[t2[0], 0.0, t2[1]], color="#fbbf24", thickness=2.5, step=3),

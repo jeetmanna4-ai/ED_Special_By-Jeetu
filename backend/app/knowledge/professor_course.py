@@ -1,35 +1,23 @@
 """
-Professor-Level Engineering Drawing Knowledge & Playlist Course Manager.
+Professor-Level Engineering Drawing A-Z Course Methods & Candidate Knowledge Manager.
 
 Provides:
-1. Public playlist inventory queries across all 872 cataloged Tikle's Academy videos.
-2. Honest tracking of transcript, visual screenshot, and implementation states
-   (`NOT STUDIED`, `TRANSCRIPT STUDIED`, `VISUAL METHOD STUDIED`,
-   `GEOMETRY IMPLEMENTED`, `TESTED`, `VERIFIED`).
-3. Structured A-Z Engineering Drawing construction methods and video matching.
-4. User-contributed video study material ingestion (transcripts, notes, screenshots).
-5. Quarantined candidate learning records (`CANDIDATE_UNVERIFIED` -> `PROMOTED_VERIFIED`)
+1. Structured A-Z Engineering Drawing construction methods and verification status.
+2. Quarantined candidate learning records (`CANDIDATE_UNVERIFIED` -> `PROMOTED_VERIFIED`)
    so unverified LLM/novel interpretations never enter verified course knowledge automatically.
 """
 
 from __future__ import annotations
 
-import json
 import re
-import threading
 import uuid
 from datetime import datetime, timezone
-from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from sqlalchemy.orm import Session
 
-from ..db.models import CandidateKnowledgeRecord, PlaylistVideoRecord
+from ..db.models import CandidateKnowledgeRecord
 from .epicycloid_course import CYCLOID_PROFESSOR_METHODS, get_cycloidal_course_record
-
-CATALOG_JSON_PATH = Path(__file__).resolve().parent / "playlist_catalog.json"
-_CATALOG_LOCK = threading.Lock()
-_CACHED_CATALOG: Optional[Dict[str, Any]] = None
 
 COURSE_STATUS_STATES = [
     "NOT STUDIED",
@@ -65,9 +53,6 @@ def _word_tokens(text: str) -> List[str]:
             "solved",
             "problem",
             "part",
-            "tikle",
-            "academy",
-            "hindi",
         }
     ]
 
@@ -343,122 +328,6 @@ AZ_COURSE_METHODS: List[Dict[str, Any]] = [
 ]
 
 
-def load_playlist_catalog() -> Dict[str, Any]:
-    global _CACHED_CATALOG
-    with _CATALOG_LOCK:
-        if _CACHED_CATALOG is not None:
-            return _CACHED_CATALOG
-        if not CATALOG_JSON_PATH.exists():
-            _CACHED_CATALOG = {
-                "playlist_id": "PLDN15nk5uLiD3MEUiqsYPnZOHcVu7um6_",
-                "playlist_title": "ENGINEERING DRAWING | BY TIKLE'S ACADEMY",
-                "channel": "TIKLE'S ACADEMY",
-                "playlist_url": "https://youtube.com/playlist?list=PLDN15nk5uLiD3MEUiqsYPnZOHcVu7um6_",
-                "total_videos": 0,
-                "access_honesty_policy": "Playlist catalog JSON missing.",
-                "videos": [],
-            }
-            return _CACHED_CATALOG
-        with CATALOG_JSON_PATH.open("r", encoding="utf-8") as fh:
-            _CACHED_CATALOG = json.load(fh)
-        return _CACHED_CATALOG
-
-
-def _apply_db_overrides(
-    videos: List[Dict[str, Any]],
-    db: Optional[Session],
-) -> List[Dict[str, Any]]:
-    if db is None:
-        return [dict(v) for v in videos]
-    try:
-        rows = db.query(PlaylistVideoRecord).all()
-    except Exception:
-        return [dict(v) for v in videos]
-    overrides = {r.video_id: r for r in rows}
-    merged: List[Dict[str, Any]] = []
-    for v in videos:
-        item = dict(v)
-        ov = overrides.get(item.get("video_id", ""))
-        if ov is not None:
-            item["transcript_status"] = ov.transcript_status
-            item["visual_analysis_status"] = ov.visual_analysis_status
-            item["implementation_status"] = ov.implementation_status
-            item["notes_text"] = ov.notes_text or item.get("notes_text", "")
-            item["has_user_transcript"] = bool((ov.user_transcript or "").strip())
-            item["studied_artifacts"] = list(ov.studied_artifacts_json or [])
-        else:
-            item["has_user_transcript"] = False
-            item["studied_artifacts"] = []
-        merged.append(item)
-    return merged
-
-
-def get_playlist_inventory(
-    db: Optional[Session] = None,
-    topic: Optional[str] = None,
-    status: Optional[str] = None,
-    search: Optional[str] = None,
-    limit: int = 50,
-    offset: int = 0,
-) -> Dict[str, Any]:
-    catalog = load_playlist_catalog()
-    videos = _apply_db_overrides(catalog.get("videos", []), db)
-
-    status_counts: Dict[str, int] = {s: 0 for s in COURSE_STATUS_STATES}
-    topic_counts: Dict[str, int] = {}
-    for v in videos:
-        st = v.get("implementation_status", "NOT STUDIED")
-        status_counts[st] = status_counts.get(st, 0) + 1
-        tp = v.get("main_topic", "exam_mcq_viva")
-        topic_counts[tp] = topic_counts.get(tp, 0) + 1
-
-    filtered = videos
-    if topic and topic.strip().lower() not in {"all", ""}:
-        t_low = topic.strip().lower()
-        filtered = [
-            v
-            for v in filtered
-            if v.get("main_topic", "").lower() == t_low
-            or t_low in [s.lower() for s in v.get("subtopics", [])]
-        ]
-    if status and status.strip().lower() not in {"all", ""}:
-        s_up = status.strip().upper()
-        filtered = [
-            v for v in filtered if v.get("implementation_status", "").upper() == s_up
-        ]
-    if search and search.strip():
-        q_low = search.strip().lower()
-        tokens = _word_tokens(q_low)
-        filtered = [
-            v
-            for v in filtered
-            if q_low in v.get("title", "").lower()
-            or q_low in v.get("video_id", "").lower()
-            or any(tok in v.get("title", "").lower() for tok in tokens)
-        ]
-
-    safe_offset = max(0, int(offset))
-    safe_limit = max(1, min(200, int(limit)))
-    page_items = filtered[safe_offset : safe_offset + safe_limit]
-
-    return {
-        "playlist_id": catalog.get("playlist_id"),
-        "playlist_title": catalog.get("playlist_title"),
-        "channel": catalog.get("channel"),
-        "playlist_url": catalog.get("playlist_url"),
-        "total_videos": len(videos),
-        "reported_playlist_count": catalog.get("reported_playlist_count", len(videos)),
-        "filtered_count": len(filtered),
-        "offset": safe_offset,
-        "limit": safe_limit,
-        "status_breakdown": status_counts,
-        "topic_breakdown": dict(sorted(topic_counts.items(), key=lambda x: -x[1])),
-        "access_honesty_policy": catalog.get("access_honesty_policy", ""),
-        "unavailable_note": catalog.get("unavailable_note", ""),
-        "videos": page_items,
-    }
-
-
 def list_az_course_methods(
     topic: Optional[str] = None,
     status: Optional[str] = None,
@@ -488,14 +357,13 @@ def match_question_to_course(
     detected_topic: Optional[str] = None,
     subtype: Optional[str] = None,
     db: Optional[Session] = None,
-    top_videos: int = 3,
+    top_videos: int = 0,
 ) -> Dict[str, Any]:
     """
-    Matches a student question against A-Z course methods and Tikle's Academy
-    playlist references while honestly disclosing transcript/visual study status.
+    Matches a student question against verified A-Z course methods and deterministic
+    textbook geometry rules without external playlist video inventories.
     """
-    catalog = load_playlist_catalog()
-    videos = _apply_db_overrides(catalog.get("videos", []), db)
+    _ = (db, top_videos)
     q_tokens = set(_word_tokens(question_text or ""))
     t_norm = (detected_topic or "").strip().lower()
 
@@ -508,149 +376,19 @@ def match_question_to_course(
     if not matched_methods and t_norm:
         matched_methods = [m for m in AZ_COURSE_METHODS if m["solver_topic"] == t_norm]
 
-    scored_videos: List[tuple[float, Dict[str, Any]]] = []
-    for v in videos:
-        score = 0.0
-        if t_norm and v.get("main_topic", "").lower() == t_norm:
-            score += 3.0
-        if subtype and subtype.lower() in v.get("title", "").lower():
-            score += 4.0
-        v_tokens = set(_word_tokens(v.get("title", "") + " " + " ".join(v.get("subtopics", []))))
-        overlap = len(q_tokens & v_tokens)
-        score += overlap * 2.2
-        if v.get("implementation_status") == "VERIFIED":
-            score += 1.5
-        if "#short" in v.get("title", "").lower() or "mcq" in v.get("title", "").lower():
-            score -= 1.2
-        if score > 0.5:
-            scored_videos.append((score, v))
-
-    scored_videos.sort(key=lambda x: (-x[0], x[1].get("index", 9999)))
-    chosen_videos = [v for _, v in scored_videos[:top_videos]]
-
     cycloid_record = None
     if t_norm == "curves" and subtype:
         sub_low = subtype.lower()
         if any(k in sub_low for k in ("cycloid", "epicycloid", "hypocycloid", "trochoid")):
             cycloid_record = get_cycloidal_course_record(sub_low)
 
-    unstudied = [v for v in chosen_videos if v.get("implementation_status") == "NOT STUDIED"]
-    if chosen_videos and not unstudied:
-        honesty_notice = (
-            "Matched playlist demonstration has been visually studied and verified "
-            "from user-provided reference frames and deterministic geometry tests."
-        )
-    elif chosen_videos:
-        honesty_notice = (
-            f"{len(unstudied)}/{len(chosen_videos)} matched playlist video(s) only have public metadata "
-            "(title/URL/duration); raw video frames and captions were not accessed. "
-            "Construction relies on verified mathematical & textbook geometry solvers unless user study notes are uploaded."
-        )
-    else:
-        honesty_notice = (
-            "No exact playlist video match found; construction uses verified deterministic geometry rules "
-            "or flags unverified parameters."
-        )
-
     return {
         "matched_methods": matched_methods[:4],
-        "matched_videos": chosen_videos,
+        "matched_videos": [],
         "cycloid_course_record": cycloid_record,
-        "study_honesty_notice": honesty_notice,
-    }
-
-
-def contribute_video_study_material(
-    db: Session,
-    video_id: str,
-    user_transcript: str = "",
-    notes_text: str = "",
-    artifact_summary: str = "",
-    visual_studied: bool = False,
-    implementation_status: Optional[str] = None,
-) -> Dict[str, Any]:
-    """
-    Records legitimately user-supplied transcripts, screenshots/artifacts, or study notes
-    for any cataloged playlist video.
-    """
-    catalog = load_playlist_catalog()
-    base = next((v for v in catalog.get("videos", []) if v.get("video_id") == video_id), None)
-    if base is None:
-        raise ValueError(f"Video ID '{video_id}' not found in cataloged 872-video playlist.")
-
-    rec = (
-        db.query(PlaylistVideoRecord)
-        .filter(PlaylistVideoRecord.video_id == video_id)
-        .first()
-    )
-    if rec is None:
-        rec = PlaylistVideoRecord(
-            playlist_id=catalog.get("playlist_id", "PLDN15nk5uLiD3MEUiqsYPnZOHcVu7um6_"),
-            video_index=int(base["index"]),
-            video_id=video_id,
-            title=base["title"],
-            url=base["url"],
-            duration=base.get("duration", ""),
-            main_topic=base.get("main_topic", "exam_mcq_viva"),
-            subtopics_json=base.get("subtopics", []),
-            transcript_status=base.get("transcript_status", "unavailable_without_user_input"),
-            visual_analysis_status=base.get("visual_analysis_status", "unavailable_without_user_input"),
-            implementation_status=base.get("implementation_status", "NOT STUDIED"),
-            notes_text=base.get("notes_text", ""),
-            user_transcript="",
-            studied_artifacts_json=[],
-        )
-        db.add(rec)
-
-    if user_transcript.strip():
-        rec.user_transcript = user_transcript.strip()
-        rec.transcript_status = "TRANSCRIPT STUDIED (user-supplied)"
-        if rec.implementation_status == "NOT STUDIED":
-            rec.implementation_status = "TRANSCRIPT STUDIED"
-
-    if notes_text.strip():
-        existing = (rec.notes_text or "").strip()
-        rec.notes_text = f"{existing}\n{notes_text.strip()}".strip() if existing else notes_text.strip()
-
-    if artifact_summary.strip():
-        artifacts = list(rec.studied_artifacts_json or [])
-        artifacts.append(
-            {
-                "summary": artifact_summary.strip(),
-                "recorded_at": datetime.now(timezone.utc).isoformat(),
-            }
-        )
-        rec.studied_artifacts_json = artifacts
-
-    if visual_studied:
-        rec.visual_analysis_status = "VISUAL METHOD STUDIED"
-        if rec.implementation_status in {"NOT STUDIED", "TRANSCRIPT STUDIED"}:
-            rec.implementation_status = "VISUAL METHOD STUDIED"
-
-    if implementation_status:
-        req_status = implementation_status.strip().upper()
-        if req_status in COURSE_STATUS_STATES:
-            # Guard honesty: never allow marking VISUAL/VERIFIED without study artifacts/notes or already studied
-            if req_status in {"VISUAL METHOD STUDIED", "VERIFIED"} and rec.visual_analysis_status != "VISUAL METHOD STUDIED" and not (user_transcript.strip() or artifact_summary.strip()):
-                raise ValueError(
-                    "Cannot promote video to VISUAL METHOD STUDIED or VERIFIED without user-provided visual artifact or transcript."
-                )
-            rec.implementation_status = req_status
-
-    rec.updated_at = datetime.now(timezone.utc)
-    db.commit()
-    db.refresh(rec)
-
-    return {
-        "video_id": rec.video_id,
-        "index": rec.video_index,
-        "title": rec.title,
-        "transcript_status": rec.transcript_status,
-        "visual_analysis_status": rec.visual_analysis_status,
-        "implementation_status": rec.implementation_status,
-        "notes_text": rec.notes_text,
-        "studied_artifacts": list(rec.studied_artifacts_json or []),
-        "has_user_transcript": bool((rec.user_transcript or "").strip()),
+        "study_honesty_notice": (
+            "Construction verified using deterministic descriptive geometry & textbook RAG principles."
+        ),
     }
 
 

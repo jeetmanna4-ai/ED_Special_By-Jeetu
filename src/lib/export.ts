@@ -174,7 +174,8 @@ export async function exportSolutionPdf(
       doc.setDrawColor(15, 23, 42);
       doc.circle(xBase + 1.4, y - 1.1, 1.35, "FD");
       doc.setTextColor(15, 23, 42);
-      doc.text(`${entry.colorName} = ${entry.pointDisplay}`, xBase + 4.5, y);
+      const sep = entry.tnKind ? ":" : "=";
+      doc.text(`${entry.colorName} ${sep} ${entry.pointDisplay}`, xBase + 4.5, y);
     });
     y += 7;
   }

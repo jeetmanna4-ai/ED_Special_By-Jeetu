@@ -45,11 +45,12 @@ export function StudioClient() {
   const rawMissing = sp.get("missing");
   const q = (sp.get("q") || "").slice(0, 4000);
   const memoryId = (sp.get("memoryId") || "").slice(0, 128) || undefined;
+  const queueId = (sp.get("queueId") || "").slice(0, 128) || undefined;
   const rawView = sp.get("view");
   const initialViewMode: "2d" | "3d" | "split" =
-    rawView === "3d" ? "3d" : rawView === "split" ? "split" : "2d";
+    rawView === "2d" ? "2d" : rawView === "3d" ? "3d" : "split";
 
-  const hasExplicitParams = Boolean(topicParam || rawParams || q);
+  const hasExplicitParams = Boolean(topicParam || rawParams || q || queueId);
 
   let parsedParams: Record<string, unknown> | undefined = undefined;
   if (rawParams && rawParams.length <= 16000) {
@@ -72,7 +73,7 @@ export function StudioClient() {
     }
   }
 
-  const instanceKey = `${memoryId || ""}:${topic}:${rawParams || ""}:${q}:${initialViewMode}`;
+  const instanceKey = `${queueId || ""}:${memoryId || ""}:${topic}:${rawParams || ""}:${q}:${initialViewMode}`;
 
   return (
     <StudioWorkspace
@@ -83,6 +84,7 @@ export function StudioClient() {
       initialQuestion={q}
       initialViewMode={initialViewMode}
       memoryId={memoryId}
+      initialQueueId={queueId}
       hasExplicitParams={hasExplicitParams}
     />
   );

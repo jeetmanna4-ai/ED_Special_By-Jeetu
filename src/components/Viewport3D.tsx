@@ -18,10 +18,14 @@ import {
 } from "@react-three/drei";
 import * as THREE from "three";
 import type { OrbitControls as OrbitControlsImpl } from "three-stdlib";
-import { RotateCcw, MousePointer } from "lucide-react";
+import { RotateCcw, MousePointer, X } from "lucide-react";
 import { CanvasErrorBoundary, SpriteLabel3D } from "./Canvas3DSafe";
 import { AnimationController } from "@/lib/constructionTimeline";
-import { assignPointColours, sanitizeDimensionLabel } from "@/lib/pointColors";
+import {
+  assignPointColours,
+  sanitizeDimensionLabel,
+  TangentNormalKind,
+} from "@/lib/pointColors";
 import {
   GeometrySolution,
   Point3D,
@@ -903,6 +907,72 @@ export interface Viewport3DHandle {
   capturePng: () => string | null;
 }
 
+interface Selected3DPointState {
+  id: string;
+  label: string;
+  pos3d: Point3D;
+  posThree: [number, number, number];
+  hex: string;
+  pointDisplay: string;
+  tnKind: TangentNormalKind;
+  description: string;
+}
+
+function SelectedPointScreenTracker({
+  targetPosThree,
+  rigRef,
+  containerRef,
+  cardRef,
+}: {
+  targetPosThree: [number, number, number] | null;
+  rigRef: React.RefObject<THREE.Group | null>;
+  containerRef: React.RefObject<HTMLDivElement | null>;
+  cardRef: React.RefObject<HTMLDivElement | null>;
+}) {
+  const { camera, size } = useThree();
+  const vec = useMemo(() => new THREE.Vector3(), []);
+
+  useFrame(() => {
+    const cardEl = cardRef.current;
+    const contEl = containerRef.current;
+    if (!targetPosThree || !cardEl || !contEl) return;
+
+    vec.set(targetPosThree[0], targetPosThree[1], targetPosThree[2]);
+    // Transform through current rig pivot matrix when present so cursor-tilt shifts track seamlessly
+    if (rigRef.current) {
+      rigRef.current.updateWorldMatrix(true, false);
+      const rigParent = rigRef.current.parent;
+      if (rigParent) {
+        vec.sub(rigParent.position);
+        vec.applyMatrix4(rigRef.current.matrixWorld);
+      }
+    }
+    vec.project(camera);
+
+    const sx = (vec.x * 0.5 + 0.5) * size.width;
+    const sy = (-vec.y * 0.5 + 0.5) * size.height;
+    const cardW = cardEl.offsetWidth || 236;
+    const cardH = cardEl.offsetHeight || 96;
+    const pad = 10;
+
+    // Place card close to selected point, flipping side smoothly when near right/bottom edge
+    let left = sx + 16;
+    if (left + cardW > size.width - pad) {
+      left = sx - cardW - 16;
+    }
+    left = Math.max(pad, Math.min(size.width - cardW - pad, left));
+
+    let top = sy - cardH * 0.5;
+    if (top < 42) top = Math.min(size.height - cardH - 46, sy + 18);
+    top = Math.max(42, Math.min(size.height - cardH - 44, top));
+
+    cardEl.style.transform = `translate3d(${Math.round(left)}px, ${Math.round(top)}px, 0)`;
+    cardEl.style.opacity = vec.z > 1 ? "0.25" : "1";
+  });
+
+  return null;
+}
+
 interface Viewport3DProps {
   solution: GeometrySolution | null;
   currentStep: number;
@@ -933,11 +1003,13 @@ export const Viewport3D = React.memo(
     const pointerNorm = useRef({ x: 0, y: 0, active: false });
     const isDraggingRef = useRef(false);
     const rollingTelemetryRef = useRef<HTMLDivElement | null>(null);
+    const selectedCardRef = useRef<HTMLDivElement | null>(null);
 
     const [cursorTiltEnabled, setCursorTiltEnabled] = useState(true);
     const [rollingEnabled, setRollingEnabled] = useState(true);
     const [hoverInfo, setHoverInfo] = useState<string | null>(null);
     const [hoveredPointId, setHoveredPointId] = useState<string | null>(null);
+    const [selectedPoint, setSelectedPoint] = useState<Selected3DPointState | null>(null);
     const [fitRequest, setFitRequest] = useState<{ preset: PresetAngle; seq: number }>({
       preset: "iso",
       seq: 0,
@@ -987,9 +1059,12 @@ export const Viewport3D = React.memo(
       };
     }, [solution, bounds]);
 
-    // Auto re-fit when mode/solution/camera changes
+    // Auto re-fit and clear stale point selection when mode/solution/camera changes
     useEffect(() => {
       queueMicrotask(() => {
+        setSelectedPoint(null);
+        setHoveredPointId(null);
+        setHoverInfo(null);
         setFitRequest((prev) => ({ preset: "iso", seq: prev.seq + 1 }));
       });
     }, [solution, cameraMode, fitTrigger]);
@@ -1074,14 +1149,9 @@ export const Viewport3D = React.memo(
         .filter((pt) => animState3D.visiblePointIds.has(pt.id))
         .map((pt) => ({
           pt,
-          assigned: pointColorRegistry.getFor3DPoint(pt.label, pt.position),
+          assigned: pointColorRegistry.getFor3DPoint(pt.label, pt.position, pt.id),
         }));
     }, [solution, animState3D.visiblePointIds, pointColorRegistry]);
-    const legend3DEntries = useMemo(() => {
-      if (visible3DPointsWithColors.length === 0) return [];
-      const ids = new Set(visible3DPointsWithColors.map((item) => item.assigned.canonicalId));
-      return pointColorRegistry.get3DLegendEntries(ids);
-    }, [visible3DPointsWithColors, pointColorRegistry]);
 
     const labelScale = Math.max(2.4, Math.min(3.6, bounds * 0.026));
     const isPlanarVpTopic = Boolean(
@@ -1116,6 +1186,7 @@ export const Viewport3D = React.memo(
                 antialias: true,
                 powerPreference: "default",
               }}
+              onPointerMissed={() => setSelectedPoint(null)}
               onCreated={({ gl }) => {
                 glRef.current = gl;
               }}
@@ -1342,25 +1413,47 @@ export const Viewport3D = React.memo(
                     {visible3DPointsWithColors.map(({ pt, assigned }) => {
                         const pos = edToThree(pt.position);
                         const isPtHovered = hoveredPointId === pt.id;
-                        const ptRadius = Math.min(pt.radius * 0.9, bounds * 0.022);
+                        const isPtSelected = selectedPoint?.id === pt.id;
+                        const ptRadius = Math.min(pt.radius * 0.92, bounds * 0.022);
+                        const hitRadius = Math.max(ptRadius * 2.1, bounds * 0.045);
                         return (
                           <group key={pt.id} position={pos}>
                             <mesh
                               onPointerOver={(e) => {
                                 e.stopPropagation();
                                 setHoveredPointId(pt.id);
-                                setHoverInfo(
-                                  `${assigned.colorName} = ${assigned.pointDisplay} (${pt.position[0].toFixed(1)}, ${pt.position[1].toFixed(1)}, ${pt.position[2].toFixed(1)} mm)`
-                                );
+                                setHoverInfo(`${assigned.pointDisplay} (Click To Inspect)`);
                               }}
                               onPointerOut={() => {
                                 setHoveredPointId(null);
                                 setHoverInfo(null);
                               }}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                if (e.delta > 6) return;
+                                setSelectedPoint((prev) =>
+                                  prev?.id === pt.id
+                                    ? null
+                                    : {
+                                        id: pt.id,
+                                        label: pt.label,
+                                        pos3d: pt.position,
+                                        posThree: pos,
+                                        hex: assigned.hex,
+                                        pointDisplay: assigned.pointDisplay,
+                                        tnKind: assigned.tnKind,
+                                        description: assigned.description,
+                                      }
+                                );
+                              }}
                             >
                               <sphereGeometry
                                 args={[
-                                  isPtHovered ? ptRadius * 1.38 : ptRadius,
+                                  isPtSelected
+                                    ? ptRadius * 1.48
+                                    : isPtHovered
+                                    ? ptRadius * 1.35
+                                    : ptRadius,
                                   20,
                                   20,
                                 ]}
@@ -1368,11 +1461,55 @@ export const Viewport3D = React.memo(
                               <meshStandardMaterial
                                 color={assigned.hex}
                                 roughness={0.25}
+                                emissive={isPtSelected ? assigned.hex : "#000000"}
+                                emissiveIntensity={isPtSelected ? 0.35 : 0}
                               />
+                            </mesh>
+                            {/* Generous invisible hit target for easy touch/click selection without enlarging visual point */}
+                            <mesh
+                              onPointerOver={(e) => {
+                                e.stopPropagation();
+                                setHoveredPointId(pt.id);
+                                setHoverInfo(`${assigned.pointDisplay} (Click To Inspect)`);
+                              }}
+                              onPointerOut={() => {
+                                setHoveredPointId(null);
+                                setHoverInfo(null);
+                              }}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                if (e.delta > 6) return;
+                                setSelectedPoint((prev) =>
+                                  prev?.id === pt.id
+                                    ? null
+                                    : {
+                                        id: pt.id,
+                                        label: pt.label,
+                                        pos3d: pt.position,
+                                        posThree: pos,
+                                        hex: assigned.hex,
+                                        pointDisplay: assigned.pointDisplay,
+                                        tnKind: assigned.tnKind,
+                                        description: assigned.description,
+                                      }
+                                );
+                              }}
+                            >
+                              <sphereGeometry args={[hitRadius, 12, 12]} />
+                              <meshBasicMaterial transparent opacity={0} depthWrite={false} />
                             </mesh>
                           </group>
                         );
                       })}
+
+                    {selectedPoint && (
+                      <SelectedPointScreenTracker
+                        targetPosThree={selectedPoint.posThree}
+                        rigRef={rigRef}
+                        containerRef={containerRef}
+                        cardRef={selectedCardRef}
+                      />
+                    )}
 
                     {visibility.dimensions &&
                       solution.dimensions
@@ -1428,9 +1565,9 @@ export const Viewport3D = React.memo(
           </React.Suspense>
         </CanvasErrorBoundary>
 
-        {/* Top-Left Camera Controls & Hover Inspection HUD */}
+        {/* Top-Left Camera Controls & Hover Feedback (No Color Names) */}
         <div
-          className="absolute top-2 left-2 flex flex-col items-start gap-1.5 max-w-[calc(100%-12rem)]"
+          className="absolute top-2 left-2 flex flex-col items-start gap-1.5 max-w-[calc(100%-1rem)]"
           onPointerDown={(e) => e.stopPropagation()}
         >
           <div className="flex items-center gap-1">
@@ -1457,35 +1594,54 @@ export const Viewport3D = React.memo(
               <RotateCcw className="w-3.5 h-3.5" />
             </button>
           </div>
-          {hoverInfo && (
+          {hoverInfo && !selectedPoint && (
             <div className="max-w-full truncate px-2.5 py-1 rounded-md bg-[#EFF6FF] border border-[#93C5FD] text-[10.5px] sm:text-[11px] font-mono text-[#1D4ED8] shadow-sm pointer-events-none">
               {hoverInfo}
             </div>
           )}
         </div>
 
-        {/* Top-Right Dedicated 3D Colour-Coded Point Identification Legend */}
-        {legend3DEntries.length > 0 && (
+        {/* Interactive Point Identification Popover (Hidden By Default; Swatch Only — Zero Written Color Name) */}
+        {selectedPoint && (
           <div
-            className="absolute top-2 right-2 max-w-[54%] sm:max-w-[245px] max-h-[175px] overflow-y-auto rounded bg-white/95 border border-[#0F172A] px-2.5 py-1.5 shadow-sm text-[10px] font-mono text-[#0F172A]"
+            ref={selectedCardRef}
+            role="dialog"
+            aria-label="Selected 3D Point Identification"
+            data-testid="selected-3d-point-card"
             onPointerDown={(e) => e.stopPropagation()}
+            onClick={(e) => e.stopPropagation()}
+            style={{ top: 0, left: 0 }}
+            className="absolute z-20 w-[238px] sm:w-[264px] max-w-[calc(100%-20px)] rounded-lg bg-white/95 backdrop-blur-sm border-2 border-[#0F172A] p-2.5 shadow-lg text-[#0F172A] transition-opacity duration-150"
           >
-            <div className="font-semibold text-[9.5px] tracking-tight border-b border-[#CBD5E1] pb-0.5 mb-1">
-              COLOUR-CODED POINT IDENTIFICATION
-            </div>
-            <div className="space-y-0.5">
-              {legend3DEntries.map((entry) => (
-                <div key={`leg3d_${entry.canonicalId}`} className="flex items-center gap-1.5 leading-tight">
-                  <span
-                    className="inline-block w-2.5 h-2.5 rounded-full border border-[#0F172A] shrink-0"
-                    style={{ backgroundColor: entry.hex }}
-                  />
-                  <span className="truncate">
-                    {entry.colorName} = {entry.pointDisplay}
-                  </span>
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span
+                  aria-label="Point color swatch"
+                  data-testid="selected-3d-point-swatch"
+                  className="inline-block w-6 h-6 rounded-full border-2 border-[#0F172A] shadow-2xs shrink-0"
+                  style={{ backgroundColor: selectedPoint.hex }}
+                />
+                <div className="min-w-0">
+                  <div className="text-xs font-mono font-bold tracking-tight text-[#0F172A] break-words">
+                    {selectedPoint.pointDisplay}
+                  </div>
+                  <div className="text-[10px] font-mono text-[#475569]">
+                    ({selectedPoint.pos3d[0].toFixed(1)}, {selectedPoint.pos3d[1].toFixed(1)}, {selectedPoint.pos3d[2].toFixed(1)}) mm
+                  </div>
                 </div>
-              ))}
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedPoint(null)}
+                aria-label="Deselect point"
+                className="p-1 rounded hover:bg-[#F1F5F9] text-[#475569] hover:text-[#0F172A] shrink-0"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
             </div>
+            <p className="mt-1.5 pt-1.5 border-t border-[#E2E8F0] text-[11px] leading-snug text-[#334155]">
+              {selectedPoint.description}
+            </p>
           </div>
         )}
 

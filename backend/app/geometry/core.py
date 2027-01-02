@@ -269,6 +269,25 @@ def emit_tangent_and_normal(
         ),
     ])
 
+    points_3d.extend([
+        GeometryPoint(id=f"{id_prefix}_pt_tangent_1", label="T\u2081", position=[t_start[0], 0.0, t_start[1]], color="#d97706", radius=1.55, step=step, role="auxiliary"),
+        GeometryPoint(id=f"{id_prefix}_pt_tangent_2", label="T\u2082", position=[t_end[0], 0.0, t_end[1]], color="#d97706", radius=1.55, step=step, role="auxiliary"),
+        GeometryPoint(id=f"{id_prefix}_pt_normal_1", label="N\u2081", position=[n_start[0], 0.0, n_start[1]], color="#7c3aed", radius=1.55, step=step, role="auxiliary"),
+        GeometryPoint(id=f"{id_prefix}_pt_normal_2", label="N\u2082", position=[n_end[0], 0.0, n_end[1]], color="#7c3aed", radius=1.55, step=step, role="auxiliary"),
+    ])
+    if pt_contact is not None:
+        points_3d.append(
+            GeometryPoint(
+                id=f"{id_prefix}_pt_normal_contact",
+                label=contact_label,
+                position=[round(float(pt_contact[0]), 3), 0.0, round(float(pt_contact[1]), 3)],
+                color="#a78bfa",
+                radius=1.6,
+                step=step,
+                role="auxiliary",
+            )
+        )
+
     lines_3d.extend([
         GeometryLine(id=f"{id_prefix}_normal", start=[n_start[0], 0.0, n_start[1]], end=[n_end[0], 0.0, n_end[1]], color="#7c3aed", line_type="dash_dot", thickness=1.4, label="N (N\u2081\u2013N\u2082)", step=step),
         GeometryLine(id=f"{id_prefix}_tangent", start=[t_start[0], 0.0, t_start[1]], end=[t_end[0], 0.0, t_end[1]], color="#d97706", line_type="solid", thickness=1.6, label="T (T\u2081\u2013T\u2082)", step=step),
