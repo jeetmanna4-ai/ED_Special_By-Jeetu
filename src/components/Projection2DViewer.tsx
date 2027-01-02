@@ -95,6 +95,188 @@ function normalizePointRoot(lbl: string): string {
   return lbl.replace(/['12\(\)\s]/g, "").toLowerCase();
 }
 
+interface ConstructionInfoRow {
+  text: string;
+  bold?: boolean;
+}
+
+interface ConstructionInfoBoxLayout {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  title: string;
+  fontSize: number;
+  headerH: number;
+  rowStep: number;
+  padX: number;
+  padY: number;
+  rows: ConstructionInfoRow[];
+}
+
+function fmtInfoNum(raw: unknown): string {
+  if (typeof raw === "number") {
+    if (!Number.isFinite(raw)) return "";
+    return Number(raw.toFixed(2)).toString();
+  }
+  const s = String(raw ?? "").trim();
+  if (!s) return "";
+  if (/^-?\d+(?:\.\d+)?$/.test(s)) {
+    const n = Number(s);
+    if (Number.isFinite(n)) return Number(n.toFixed(2)).toString();
+  }
+  return s;
+}
+
+function buildConstructionInfoRows(
+  solution: GeometrySolution
+): { title: string; rows: ConstructionInfoRow[] } {
+  const calcs = solution.calculations || [];
+  const calcByLabel = new Map(calcs.map((c) => [c.label, c]));
+
+  if (solution.topic === "scales") {
+    const rfCalc = calcByLabel.get("Representative Fraction (RF)");
+    const maxCalc = calcByLabel.get("Maximum Capacity");
+    const readCalc = calcByLabel.get("Target Reading");
+    const chordTypeCalc = calcByLabel.get("Scale Type");
+    const rows: ConstructionInfoRow[] = [];
+    if (rfCalc || maxCalc) {
+      if (solution.method) {
+        rows.push({ text: `Scale: ${solution.method}`, bold: true });
+      }
+      if (rfCalc) {
+        const rfRatioClean = rfCalc.value.replace(/\s*\([^)]+\)/, "").replace(/\s*:\s*/, "/");
+        rows.push({ text: `R.F. = ${rfRatioClean}`, bold: true });
+      }
+      if (maxCalc) {
+        rows.push({ text: `Max = ${fmtInfoNum(maxCalc.value)} ${maxCalc.unit}`.trim() });
+      }
+      if (readCalc) {
+        rows.push({ text: `Mark = ${fmtInfoNum(readCalc.value)} ${readCalc.unit}`.trim(), bold: true });
+      }
+    } else if (chordTypeCalc) {
+      rows.push({ text: "Scale: Scale of Chords", bold: true });
+      rows.push({ text: "Range: 0° – 90°" });
+    }
+    return { title: "CONSTRUCTION DATA", rows };
+  }
+
+  const rows: ConstructionInfoRow[] = [];
+  const seenKeys = new Set<string>();
+  const pushRow = (key: string, label: string, valText: string, bold = false) => {
+    const normKey = key.toLowerCase();
+    if (!valText || seenKeys.has(normKey) || rows.length >= 6) return;
+    seenKeys.add(normKey);
+    rows.push({ text: `${label} = ${valText}`, bold });
+  };
+
+  const prov = solution.explanation?.parameter_provenance;
+  const provKeyOrder: [string, string, string, string, boolean?][] = [
+    ["diameter", "diameter", "Diameter", "mm", true],
+    ["circle_diameter", "diameter", "Diameter", "mm", true],
+    ["base_diameter", "diameter", "Diameter", "mm", true],
+    ["radius", "radius", "Radius", "mm", false],
+    ["radius1", "radius", "Radius", "mm", false],
+    ["rolling_radius", "radius", "Radius", "mm", false],
+    ["radius2", "radius2", "Directing Radius", "mm", false],
+    ["directing_radius", "radius2", "Directing Radius", "mm", false],
+    ["major_axis", "major_axis", "Major Axis", "mm", true],
+    ["minor_axis", "minor_axis", "Minor Axis", "mm", false],
+    ["focus_directrix_dist", "focus_directrix", "Focus–Directrix", "mm", false],
+    ["eccentricity", "eccentricity", "Eccentricity (e)", "", false],
+    ["true_length", "length", "True Length", "mm", true],
+    ["length", "length", "Length", "mm", true],
+    ["base_width", "base_width", "Base Width", "mm", false],
+    ["base_size", "base_size", "Base Size", "mm", true],
+    ["side", "base_size", "Side", "mm", true],
+    ["size", "base_size", "Size", "mm", true],
+    ["height", "height", "Height", "mm", false],
+    ["axis_height", "height", "Axis Height", "mm", false],
+    ["pitch", "pitch", "Pitch", "mm", false],
+    ["surface_angle_deg", "incl_hp", "Inclination", "°", false],
+    ["sec_angle_deg", "sec_angle", "Cutting Angle", "°", false],
+    ["section_angle_deg", "sec_angle", "Cutting Angle", "°", false],
+    ["incl_hp", "incl_hp", "HP Inclination", "°", false],
+    ["theta_deg", "incl_hp", "HP Inclination", "°", false],
+    ["alpha_deg", "incl_hp", "HP Inclination", "°", false],
+    ["axis_incl_hp", "incl_hp", "Axis HP Angle", "°", false],
+    ["angle_deg", "incl_hp", "Inclination", "°", false],
+    ["incl_vp", "incl_vp", "VP Inclination", "°", false],
+    ["phi_deg", "incl_vp", "VP Inclination", "°", false],
+    ["beta_deg", "incl_vp", "VP Inclination", "°", false],
+    ["hp_dist", "hp_dist", "Dist from HP", "mm", false],
+    ["vp_dist", "vp_dist", "Dist from VP", "mm", false],
+    ["revolutions", "revolutions", "Revolutions", "", false],
+    ["turns", "revolutions", "Revolutions", "", false],
+    ["divisions", "divisions", "Divisions", "", false],
+    ["parts", "divisions", "Divisions", "", false],
+    ["sides", "sides", "Sides", "", false],
+  ];
+
+  const formatUnitVal = (val: unknown, unit: string) => {
+    const clean = fmtInfoNum(val);
+    if (!clean) return "";
+    if (!unit) return clean;
+    return unit === "°" ? `${clean}°` : `${clean} ${unit}`;
+  };
+
+  if (prov && typeof prov === "object") {
+    for (const [pKey, canonical, displayLabel, fallbackUnit, isBold] of provKeyOrder) {
+      const item = prov[pKey];
+      if (!item || item.value === undefined || item.value === null || item.value === "") continue;
+      if (typeof item.value === "boolean") continue;
+      const u = item.unit ? String(item.unit) : fallbackUnit;
+      const formatted = formatUnitVal(item.value, u);
+      if (formatted) {
+        pushRow(canonical, displayLabel, formatted, Boolean(isBold));
+      }
+    }
+  }
+
+  // Supplement with core solved dimensions (never invented — sourced straight from solution.calculations)
+  const calcMatches: [RegExp, string, string, boolean?][] = [
+    [/diameter|base size \/ diameter/i, "diameter", "Diameter", true],
+    [/rolling circle radius|generating circle radius|base circle radius|^radius$/i, "radius", "Radius", false],
+    [/directing circle radius/i, "radius2", "Directing Radius", false],
+    [/true length/i, "length", "True Length", true],
+    [/axis height|^height$/i, "height", "Height", false],
+    [/surface inclination angle|axis inclination to hp|inclination to hp|cutting plane angle/i, "incl_hp", "Inclination", false],
+    [/inclination to vp/i, "incl_vp", "VP Inclination", false],
+    [/eccentricity/i, "eccentricity", "Eccentricity", false],
+    [/divisions/i, "divisions", "Divisions", false],
+  ];
+
+  for (const [rx, canonical, displayLabel, isBold] of calcMatches) {
+    if (seenKeys.has(canonical) || rows.length >= 6) continue;
+    const found = calcs.find((c) => rx.test(c.label));
+    if (!found) continue;
+    const clean = fmtInfoNum(found.value);
+    if (!clean) continue;
+    const u = found.unit && found.unit !== "parts" && found.unit !== "per arch" ? found.unit.trim() : "";
+    const formatted = u === "°" ? `${clean}°` : u ? `${clean} ${u}` : clean;
+    pushRow(canonical, displayLabel, formatted, Boolean(isBold));
+  }
+
+  // Fallback for calculations-rich topics (e.g. direct API calls without parameter_provenance)
+  if (rows.length < 3) {
+    for (const c of calcs) {
+      if (rows.length >= 5) break;
+      const clean = fmtInfoNum(c.value);
+      if (!clean || clean.length > 26 || c.label.toLowerCase().includes("law")) continue;
+      const shortLbl = c.label.replace(/\s*\([^)]*\)/g, "").trim();
+      const u = c.unit && c.unit !== "parts" ? c.unit.trim() : "";
+      const formatted = u === "°" ? `${clean}°` : u ? `${clean} ${u}` : clean;
+      pushRow(`calc_${shortLbl}`, shortLbl, formatted, rows.length === 0);
+    }
+  }
+
+  if (rows.length === 0 && solution.method) {
+    rows.push({ text: `Method = ${solution.method}`, bold: true });
+  }
+
+  return { title: "CONSTRUCTION DATA", rows: rows.slice(0, 6) };
+}
+
 /**
  * Resolve crisp engineering drawing colors on a pure white (#FFFFFF) sheet.
  * Defaults to strict black-and-white technical CAD ink ("bw"), with an optional
@@ -274,8 +456,8 @@ export const Projection2DViewer = React.memo(
       stepAnimTotal,
       elOrigIdx,
       animFrameState,
-      padTopReserved,
       symScale,
+      infoBoxData,
     } = useMemo(() => {
       const computedAnimState = AnimationController.computeFrameState(solution, currentStep);
       if (!solution) {
@@ -293,8 +475,8 @@ export const Projection2DViewer = React.memo(
           stepAnimTotal: 0,
           elOrigIdx: new Map<Projection2DElement, number>(),
           animFrameState: computedAnimState,
-          padTopReserved: 18,
           symScale: 1,
+          infoBoxData: null as ConstructionInfoBoxLayout | null,
         };
       }
 
@@ -608,15 +790,15 @@ export const Projection2DViewer = React.memo(
             -Math.PI / 2,
             Math.PI / 2,
           ];
-          const initR = 3.8 * symS;
+          const initR = 3.4 * symS;
           let chosenPos: [number, number] = [
             pos[0] + initR * Math.cos(priorityAngles[0]),
             pos[1] + initR * Math.sin(priorityAngles[0]),
           ];
           let chosenBoxX = chosenPos[0] + textLeadPad + bw * 0.5;
           if (!suppressInlineLabel && label) {
-            const tightRadii = [3.6, 4.7, 5.9, 7.2].map((v) => v * symS);
-            const relaxTightRadii = [2.9, 4.0, 5.4, 6.8].map((v) => v * symS);
+            const tightRadii = [3.2, 4.2, 5.4, 6.8, 8.4].map((v) => v * symS);
+            const relaxTightRadii = [2.7, 3.7, 4.9, 6.2, 7.8].map((v) => v * symS);
             const forceOutsideFirst = Boolean(!d.suppressLeader && solution.topic !== "scales" && solution.topic !== "curves");
 
             let found = false;
@@ -654,6 +836,36 @@ export const Projection2DViewer = React.memo(
                 if (found) break;
               }
               if (found) break;
+            }
+            if (!found) {
+              let bestScore = -Infinity;
+              for (const r of [4.2 * symS, 5.8 * symS]) {
+                for (const ang of priorityAngles) {
+                  const cx = pos[0] + r * Math.cos(ang);
+                  const cy = pos[1] + r * Math.sin(ang);
+                  const candAnchor: "start" | "end" | "middle" =
+                    cx - pos[0] > 1.6 * symS ? "start" : cx - pos[0] < -1.6 * symS ? "end" : "middle";
+                  const boxX =
+                    candAnchor === "start"
+                      ? cx + textLeadPad + bw * 0.5
+                      : candAnchor === "end"
+                      ? cx - textLeadPad - bw * 0.5
+                      : cx;
+                  let minDist = Infinity;
+                  for (const ob of placedBoxes) {
+                    const dxBox = Math.max(0, Math.abs(boxX - ob.x) - (bw + ob.w) * 0.5);
+                    const dyBox = Math.max(0, Math.abs(cy - ob.y) - (bh + ob.h) * 0.5);
+                    const gap = Math.hypot(dxBox, dyBox);
+                    if (gap < minDist) minDist = gap;
+                  }
+                  if (showXY && Math.abs(cy) < 4.5 * symS) minDist -= 8 * symS;
+                  if (minDist > bestScore) {
+                    bestScore = minDist;
+                    chosenPos = [cx, cy];
+                    chosenBoxX = boxX;
+                  }
+                }
+              }
             }
             placedBoxes.push({ x: chosenBoxX, y: chosenPos[1], w: bw, h: bh });
           }
@@ -877,11 +1089,20 @@ export const Projection2DViewer = React.memo(
           placedBoxes.push({ x: chosenPos[0] + anchorOffsetX, y: chosenPos[1], w: activeBw, h: activeBh });
         }
 
-        // Compute exact bounding box over ALL rendered geometry + labels + dimension offsets
+        // Compute exact bounding box + element AABBs over ALL rendered geometry + labels + dimension offsets
         let minX = Infinity;
         let maxX = -Infinity;
         let minY = Infinity;
         let maxY = -Infinity;
+
+        const geomBoxes: { x1: number; y1: number; x2: number; y2: number }[] = [];
+        const addGeomBox = (x1: number, y1: number, x2: number, y2: number) => {
+          const ax1 = Math.min(x1, x2);
+          const ay1 = Math.min(y1, y2);
+          const ax2 = Math.max(x1, x2);
+          const ay2 = Math.max(y1, y2);
+          geomBoxes.push({ x1: ax1, y1: ay1, x2: ax2, y2: ay2 });
+        };
 
         const expand = (x: number, y: number) => {
           if (x < minX) minX = x;
@@ -897,6 +1118,7 @@ export const Projection2DViewer = React.memo(
             const e = mapPt(d.end as number[], el.view);
             expand(s[0], s[1]);
             expand(e[0], e[1]);
+            addGeomBox(s[0], s[1], e[0], e[1]);
           } else if (el.kind === "dimension") {
             const s = mapPt(d.start as number[], el.view);
             const e = mapPt(d.end as number[], el.view);
@@ -907,26 +1129,44 @@ export const Projection2DViewer = React.memo(
             const nx = (-dy / len) * (offset >= 0 ? 1 : -1);
             const ny = (dx / len) * (offset >= 0 ? 1 : -1);
             const absOff = Math.abs(offset);
+            const s2x = s[0] + nx * absOff;
+            const s2y = s[1] + ny * absOff;
+            const e2x = e[0] + nx * absOff;
+            const e2y = e[1] + ny * absOff;
             expand(s[0], s[1]);
             expand(e[0], e[1]);
-            expand(s[0] + nx * absOff, s[1] + ny * absOff);
-            expand(e[0] + nx * absOff, e[1] + ny * absOff);
+            expand(s2x, s2y);
+            expand(e2x, e2y);
+            addGeomBox(s[0], s[1], s2x, s2y);
+            addGeomBox(e[0], e[1], e2x, e2y);
+            addGeomBox(s2x, s2y, e2x, e2y);
             const midX = (s[0] + e[0]) / 2 + nx * absOff;
             const midY = (s[1] + e[1]) / 2 + ny * absOff;
             const dimLbl = (d.label as string) || "";
             const dimHalfW = Math.max(14, dimLbl.length * 2.2);
             expand(midX - dimHalfW, midY - 7);
             expand(midX + dimHalfW, midY + 6);
+            addGeomBox(midX - dimHalfW, midY - 7, midX + dimHalfW, midY + 6);
           } else if (el.kind === "polygon" || el.kind === "hatch_polygon") {
+            let pxMin = Infinity;
+            let pyMin = Infinity;
+            let pxMax = -Infinity;
+            let pyMax = -Infinity;
             for (const p of d.points as number[][]) {
               const mp = mapPt(p, el.view);
               expand(mp[0], mp[1]);
+              if (mp[0] < pxMin) pxMin = mp[0];
+              if (mp[1] < pyMin) pyMin = mp[1];
+              if (mp[0] > pxMax) pxMax = mp[0];
+              if (mp[1] > pyMax) pyMax = mp[1];
             }
+            if (Number.isFinite(pxMin)) addGeomBox(pxMin, pyMin, pxMax, pyMax);
           } else if (el.kind === "circle") {
             const c = mapPt((d.center as number[]) || [0, 0], el.view);
             const r = (d.radius as number) || 0;
             expand(c[0] - r, c[1] - r);
             expand(c[0] + r, c[1] + r);
+            addGeomBox(c[0] - r, c[1] - r, c[0] + r, c[1] + r);
           } else if (el.kind === "text") {
             const tp = placedTexts.get(el) ?? mapPt(d.pos as number[], el.view);
             const txt = (d.text as string) || "";
@@ -936,36 +1176,50 @@ export const Projection2DViewer = React.memo(
             if (anchor === "end") {
               expand(tp[0] - fullW, tp[1] - 5);
               expand(tp[0] + 2, tp[1] + 5);
+              addGeomBox(tp[0] - fullW, tp[1] - 5, tp[0] + 2, tp[1] + 5);
             } else if (anchor === "start") {
               expand(tp[0] - 2, tp[1] - 5);
               expand(tp[0] + fullW, tp[1] + 5);
+              addGeomBox(tp[0] - 2, tp[1] - 5, tp[0] + fullW, tp[1] + 5);
             } else {
               expand(tp[0] - halfW, tp[1] - 5);
               expand(tp[0] + halfW, tp[1] + 5);
+              addGeomBox(tp[0] - halfW, tp[1] - 5, tp[0] + halfW, tp[1] + 5);
             }
           }
         }
         for (const ann of annotations) {
           expand(ann.pos[0], ann.pos[1]);
+          addGeomBox(ann.pos[0] - 2 * symS, ann.pos[1] - 2 * symS, ann.pos[0] + 2 * symS, ann.pos[1] + 2 * symS);
           if (!ann.suppressInlineLabel && ann.label) {
             const labelPad = Math.max(8 * symS, ann.label.length * 2.5 * symS);
             expand(ann.labelPos[0] - labelPad, ann.labelPos[1] - 5 * symS);
             expand(ann.labelPos[0] + labelPad, ann.labelPos[1] + 5 * symS);
+            addGeomBox(
+              ann.labelPos[0] - labelPad,
+              ann.labelPos[1] - 4.5 * symS,
+              ann.labelPos[0] + labelPad,
+              ann.labelPos[1] + 4.5 * symS
+            );
           }
         }
         for (const callout of calloutAnnotations) {
           expand(callout.target[0], callout.target[1]);
           expand(callout.elbow[0], callout.elbow[1]);
+          addGeomBox(callout.target[0], callout.target[1], callout.elbow[0], callout.elbow[1]);
           const fullW = Math.max(14 * symS, callout.text.length * 2.35 * symS);
           if (callout.textAnchor === "start") {
             expand(callout.labelPos[0] - 2 * symS, callout.labelPos[1] - 5 * symS);
             expand(callout.labelPos[0] + fullW, callout.labelPos[1] + 5 * symS);
+            addGeomBox(callout.labelPos[0] - 2 * symS, callout.labelPos[1] - 5 * symS, callout.labelPos[0] + fullW, callout.labelPos[1] + 5 * symS);
           } else if (callout.textAnchor === "end") {
             expand(callout.labelPos[0] - fullW, callout.labelPos[1] - 5 * symS);
             expand(callout.labelPos[0] + 2 * symS, callout.labelPos[1] + 5 * symS);
+            addGeomBox(callout.labelPos[0] - fullW, callout.labelPos[1] - 5 * symS, callout.labelPos[0] + 2 * symS, callout.labelPos[1] + 5 * symS);
           } else {
             expand(callout.labelPos[0] - fullW * 0.5, callout.labelPos[1] - 5 * symS);
             expand(callout.labelPos[0] + fullW * 0.5, callout.labelPos[1] + 5 * symS);
+            addGeomBox(callout.labelPos[0] - fullW * 0.5, callout.labelPos[1] - 5 * symS, callout.labelPos[0] + fullW * 0.5, callout.labelPos[1] + 5 * symS);
           }
         }
 
@@ -1002,7 +1256,7 @@ export const Projection2DViewer = React.memo(
         const padX = isExpandedGraphTopic
           ? Math.max(46, geomW * 0.28)
           : Math.max(32, geomW * 0.22);
-        const padTop = isScalesTopic
+        let padTop = isScalesTopic
           ? Math.max(42, geomH * 0.32 + 16)
           : isExpandedGraphTopic
           ? Math.max(36, geomH * 0.26)
@@ -1031,16 +1285,157 @@ export const Projection2DViewer = React.memo(
           : Math.max(205, boundsMm * 1.25);
 
         const naturalW = geomW + 2 * padX;
-        const naturalH = geomH + padTop + padBottom;
+        let naturalH = geomH + padTop + padBottom;
         const extraX = Math.max(0, minSheetW - naturalW) / 2;
-        const extraY = Math.max(0, minSheetH - naturalH) / 2;
+        let extraY = Math.max(0, minSheetH - naturalH) / 2;
 
-        const frame = {
+        const buildFrame = () => ({
           x: minX - padX - extraX,
           y: minY - padTop - extraY,
           w: naturalW + 2 * extraX,
           h: naturalH + 2 * extraY,
-        };
+        });
+
+        let frame = buildFrame();
+
+        // Compute universal empty-corner CONSTRUCTION DATA box for EVERY construction
+        let computedInfoBox: ConstructionInfoBoxLayout | null = null;
+        const infoCard = buildConstructionInfoRows(solution);
+        if (infoCard.rows.length > 0) {
+          const effFont = Number(Math.max(2.35, Math.min(2.85, frame.w * 0.0118)).toFixed(2));
+          const maxBoxW = Math.min(frame.w * 0.38, Math.max(54, 78 * symS));
+          const infoPadX = Number((2.5 * symS).toFixed(2));
+          const infoPadY = Number((1.9 * symS).toFixed(2));
+          const charW = effFont * 0.59;
+          const maxCharsPerLine = Math.max(20, Math.floor((maxBoxW - 2 * infoPadX) / charW));
+
+          const wrappedRows: ConstructionInfoRow[] = [];
+          for (const row of infoCard.rows) {
+            if (row.text.length <= maxCharsPerLine) {
+              wrappedRows.push(row);
+            } else {
+              const words = row.text.split(" ");
+              let curLine = "";
+              for (const w of words) {
+                const cand = curLine ? `${curLine} ${w}` : w;
+                if (cand.length > maxCharsPerLine && curLine) {
+                  wrappedRows.push({ text: curLine, bold: row.bold });
+                  curLine = `  ${w}`;
+                } else {
+                  curLine = cand;
+                }
+              }
+              if (curLine) {
+                wrappedRows.push({ text: curLine, bold: row.bold });
+              }
+            }
+          }
+
+          const infoHeaderH = Number((effFont + 2.0 * symS).toFixed(2));
+          const infoRowStep = Number((effFont * 1.32).toFixed(2));
+          const boxH = Number((infoPadY * 2 + infoHeaderH + wrappedRows.length * infoRowStep).toFixed(2));
+          const longestLine = Math.max(
+            infoCard.title.length,
+            ...wrappedRows.map((r) => r.text.length),
+            18
+          );
+          const boxW = Number(
+            Math.min(maxBoxW, Math.max(46 * symS, longestLine * charW + infoPadX * 2)).toFixed(2)
+          );
+
+          const marginX = 3.5 * symS;
+          const topHeaderBandY = isOrthographicTopic && showXY ? 13.5 * symS : 3.0 * symS;
+          const botHeaderBandY = isOrthographicTopic && showXY ? 11.5 * symS : 3.0 * symS;
+
+          const cornerBoxClear = (cx: number, cy: number): boolean => {
+            const cPad = 2.8 * symS;
+            const rx1 = cx - cPad;
+            const ry1 = cy - cPad;
+            const rx2 = cx + boxW + cPad;
+            const ry2 = cy + boxH + cPad;
+
+            if (showXY && ry1 <= 5.5 * symS && ry2 >= -5.5 * symS) {
+              return false;
+            }
+            if (activeView === "combined" && sideExists) {
+              const sideDividerX = computedSideOffsetX - 24;
+              if (rx1 <= sideDividerX + 6 * symS && rx2 >= sideDividerX - 6 * symS) {
+                return false;
+              }
+            }
+            for (const gb of geomBoxes) {
+              if (gb.x1 <= rx2 && gb.x2 >= rx1 && gb.y1 <= ry2 && gb.y2 >= ry1) {
+                return false;
+              }
+            }
+            for (const seg of obstacleSegments) {
+              if (segmentIntersectsRect(seg, rx1, ry1, rx2, ry2)) {
+                return false;
+              }
+            }
+            for (const pb of placedBoxes) {
+              if (
+                pb.x - pb.w * 0.5 <= rx2 &&
+                pb.x + pb.w * 0.5 >= rx1 &&
+                pb.y - pb.h * 0.5 <= ry2 &&
+                pb.y + pb.h * 0.5 >= ry1
+              ) {
+                return false;
+              }
+            }
+            return true;
+          };
+
+          const candidates: { x: number; y: number }[] = [
+            { x: frame.x + frame.w - boxW - marginX, y: frame.y + topHeaderBandY },
+          ];
+          if (!isScalesTopic) {
+            if (!examSheet) {
+              candidates.push({
+                x: frame.x + frame.w - boxW - marginX,
+                y: frame.y + frame.h - boxH - 3.2 * symS,
+              });
+            }
+            candidates.push({
+              x: frame.x + marginX,
+              y: frame.y + frame.h - boxH - botHeaderBandY,
+            });
+            candidates.push({
+              x: frame.x + marginX,
+              y: frame.y + topHeaderBandY,
+            });
+          }
+
+          let chosenCorner = isScalesTopic ? candidates[0] : candidates.find((c) => cornerBoxClear(c.x, c.y));
+          if (!chosenCorner) {
+            // Reserve clean top sheet margin so top-right sits strictly above ALL geometry
+            const requiredPadTop = topHeaderBandY + boxH + 4.5 * symS;
+            if (padTop < requiredPadTop) {
+              padTop = requiredPadTop;
+              naturalH = geomH + padTop + padBottom;
+              extraY = Math.max(0, minSheetH - naturalH) / 2;
+              frame = buildFrame();
+            }
+            chosenCorner = {
+              x: frame.x + frame.w - boxW - marginX,
+              y: frame.y + topHeaderBandY,
+            };
+          }
+
+          computedInfoBox = {
+            x: Number(chosenCorner.x.toFixed(2)),
+            y: Number(chosenCorner.y.toFixed(2)),
+            w: boxW,
+            h: boxH,
+            title: infoCard.title,
+            fontSize: effFont,
+            headerH: infoHeaderH,
+            rowStep: infoRowStep,
+            padX: infoPadX,
+            padY: infoPadY,
+            rows: wrappedRows,
+          };
+        }
 
         // Viewport viewBox sits slightly outside the black border so the border strokes are 100% visible
         const outerPad = Math.max(4, Math.min(frame.w, frame.h) * 0.025);
@@ -1096,10 +1491,10 @@ export const Projection2DViewer = React.memo(
           stepAnimTotal: animCount,
           elOrigIdx: origIdxMap,
           animFrameState: computedAnimState,
-          padTopReserved: padTop,
           symScale: symS,
+          infoBoxData: computedInfoBox,
         };
-      }, [solution, activeView, currentStep, showXY, showProjectors, showConstruction, showAuxiliary, isOrthographicTopic, inkMode]);
+      }, [solution, activeView, currentStep, showXY, showProjectors, showConstruction, showAuxiliary, isOrthographicTopic, inkMode, examSheet]);
 
     if (!solution) {
       return (
@@ -1203,16 +1598,18 @@ export const Projection2DViewer = React.memo(
 
         const baseWidth =
           style === "construction"
-            ? 0.21
+            ? 0.14
             : style === "projector"
-            ? 0.17
+            ? 0.16
             : style === "dashed"
-            ? 0.42
+            ? 0.32
             : style === "dash_dot"
-            ? 0.28
+            ? 0.22
+            : style === "locus"
+            ? 0.38
             : style === "section_plane"
-            ? 0.95
-            : 0.85;
+            ? 0.78
+            : 0.66;
         const strokeWidth = Number((baseWidth * symScale).toFixed(3));
 
         const isDashed = Boolean(strokeDasharray);
@@ -1286,7 +1683,7 @@ export const Projection2DViewer = React.memo(
             key={`p_${idx}_${animEpoch}`}
             points={ptsStr}
             stroke={strokeColor}
-            strokeWidth={Number((0.82 * symScale).toFixed(3))}
+            strokeWidth={Number((0.64 * symScale).toFixed(3))}
             strokeLinejoin="round"
             fill={fill}
             pathLength={isCurrent && el.kind === "polygon" ? 100 : undefined}
@@ -1390,7 +1787,7 @@ export const Projection2DViewer = React.memo(
                   x2={s2[0]}
                   y2={s2[1]}
                   stroke={extColor}
-                  strokeWidth={Number(((isSolidExt ? 0.3 : 0.18) * symScale).toFixed(3))}
+                  strokeWidth={Number(((isSolidExt ? 0.22 : 0.14) * symScale).toFixed(3))}
                   strokeDasharray={isSolidExt ? undefined : `${(1.4 * symScale).toFixed(2)} ${(1.4 * symScale).toFixed(2)}`}
                 />
                 <line
@@ -1399,7 +1796,7 @@ export const Projection2DViewer = React.memo(
                   x2={e2[0]}
                   y2={e2[1]}
                   stroke={extColor}
-                  strokeWidth={Number(((isSolidExt ? 0.3 : 0.18) * symScale).toFixed(3))}
+                  strokeWidth={Number(((isSolidExt ? 0.22 : 0.14) * symScale).toFixed(3))}
                   strokeDasharray={isSolidExt ? undefined : `${(1.4 * symScale).toFixed(2)} ${(1.4 * symScale).toFixed(2)}`}
                 />
               </>
@@ -1410,7 +1807,7 @@ export const Projection2DViewer = React.memo(
               x2={e2[0]}
               y2={e2[1]}
               stroke={dimColor}
-              strokeWidth={Number(((customColor ? 0.36 : 0.24) * symScale).toFixed(3))}
+              strokeWidth={Number(((customColor ? 0.28 : 0.20) * symScale).toFixed(3))}
               markerStart={`url(#${dimMarkerId})`}
               markerEnd={`url(#${dimMarkerId})`}
             />
@@ -1508,7 +1905,7 @@ export const Projection2DViewer = React.memo(
               patternTransform="rotate(45 0 0)"
               patternUnits="userSpaceOnUse"
             >
-              <line x1="0" y1="0" x2="0" y2="6" stroke="#D97706" strokeWidth="0.75" />
+              <line x1="0" y1="0" x2="0" y2="6" stroke="#D97706" strokeWidth="0.38" />
             </pattern>
             <pattern
               id="hatch45Bw"
@@ -1517,7 +1914,7 @@ export const Projection2DViewer = React.memo(
               patternTransform="rotate(45 0 0)"
               patternUnits="userSpaceOnUse"
             >
-              <line x1="0" y1="0" x2="0" y2="6" stroke="#334155" strokeWidth="0.6" />
+              <line x1="0" y1="0" x2="0" y2="6" stroke="#334155" strokeWidth="0.32" />
             </pattern>
             <marker
               id="arrowBlack"
@@ -1917,163 +2314,76 @@ export const Projection2DViewer = React.memo(
               );
             })}
 
-          {/* Compact Top-Right Corner Given Data Box (Scales Only, Clear of Construction) */}
-          {solution.topic === "scales" && currentStep >= 1 && showLabels && (() => {
-            const calcByLabel = new Map(solution.calculations.map((c) => [c.label, c]));
-            const rfCalc = calcByLabel.get("Representative Fraction (RF)");
-            const maxCalc = calcByLabel.get("Maximum Capacity");
-            const readCalc = calcByLabel.get("Target Reading");
-            const chordTypeCalc = calcByLabel.get("Scale Type");
-            const cleanNumStr = (raw: string) => {
-              const n = Number(raw);
-              return Number.isFinite(n) ? String(n) : raw.trim();
-            };
-
-            const cardRows: { text: string; color: string; bold?: boolean }[] = [];
-            if (rfCalc || maxCalc) {
-              if (solution.method) {
-                cardRows.push({ text: `Scale: ${solution.method}`, color: "#0F172A", bold: true });
-              }
-              if (rfCalc) {
-                const rfRatioClean = rfCalc.value.replace(/\s*\([^)]+\)/, "").replace(/\s*:\s*/, "/");
-                cardRows.push({ text: `R.F. = ${rfRatioClean}`, color: "#0F172A", bold: true });
-              }
-              if (maxCalc) {
-                cardRows.push({
-                  text: `Max = ${cleanNumStr(maxCalc.value)} ${maxCalc.unit}`.trim(),
-                  color: "#0F172A",
-                });
-              }
-              if (readCalc) {
-                cardRows.push({
-                  text: `Mark = ${cleanNumStr(readCalc.value)} ${readCalc.unit}`.trim(),
-                  color: "#0F172A",
-                  bold: true,
-                });
-              }
-            } else if (chordTypeCalc) {
-              cardRows.push({ text: "Scale: Scale of Chords", color: "#0F172A", bold: true });
-              cardRows.push({ text: "Range: 0° – 90°", color: "#0F172A" });
-            }
-
-            if (cardRows.length === 0) return null;
-            const fSize = Number(Math.max(2.4, Math.min(2.95, sheetFrame.w * 0.0125)).toFixed(2));
-            const maxBoxW = sheetFrame.w * 0.42;
-            const padInsideX = 2.6;
-            const padInsideY = 2.0;
-            const charW = fSize * 0.59;
-            const maxCharsPerLine = Math.max(20, Math.floor((maxBoxW - 2 * padInsideX) / charW));
-
-            const wrappedRows: { text: string; color: string; bold?: boolean }[] = [];
-            for (const row of cardRows) {
-              if (row.text.length <= maxCharsPerLine) {
-                wrappedRows.push(row);
-              } else {
-                const words = row.text.split(" ");
-                let curLine = "";
-                for (const w of words) {
-                  const cand = curLine ? `${curLine} ${w}` : w;
-                  if (cand.length > maxCharsPerLine && curLine) {
-                    wrappedRows.push({ text: curLine, color: row.color, bold: row.bold });
-                    curLine = `  ${w}`;
-                  } else {
-                    curLine = cand;
-                  }
-                }
-                if (curLine) {
-                  wrappedRows.push({ text: curLine, color: row.color, bold: row.bold });
-                }
-              }
-            }
-
-            const headerH = fSize + 2.1;
-            const rowStep = fSize * 1.32;
-            const maxAvailH = Math.max(18, padTopReserved - 4.0);
-            const neededH = padInsideY * 2 + headerH + wrappedRows.length * rowStep;
-            const scaleFit = Math.min(1, maxAvailH / neededH);
-            const effFont = Number((fSize * scaleFit).toFixed(2));
-            const effHeaderH = Number((headerH * scaleFit).toFixed(2));
-            const effStep = Number((rowStep * scaleFit).toFixed(2));
-            const effPadY = Number((padInsideY * scaleFit).toFixed(2));
-            const boxH = Number((effPadY * 2 + effHeaderH + wrappedRows.length * effStep).toFixed(2));
-
-            const longestLine = Math.max(...wrappedRows.map((r) => r.text.length), 18);
-            const boxW = Number(
-              Math.min(maxBoxW, Math.max(46, longestLine * (effFont * 0.59) + padInsideX * 2)).toFixed(2)
-            );
-            const boxX = Number((sheetFrame.x + sheetFrame.w - boxW - 3.5).toFixed(2));
-            const boxY = Number((sheetFrame.y + 3.0).toFixed(2));
-
-            return (
-              <g pointerEvents="none">
-                <defs>
-                  <clipPath id="scaleCalcBoxClip">
-                    <rect
-                      x={boxX + 0.8}
-                      y={boxY + 0.8}
-                      width={Math.max(8, boxW - 1.6)}
-                      height={Math.max(8, boxH - 1.6)}
-                      rx={1.2}
-                    />
-                  </clipPath>
-                </defs>
-                <rect
-                  x={boxX}
-                  y={boxY}
-                  width={boxW}
-                  height={boxH}
-                  rx={1.5}
-                  fill="#F8FAFC"
-                  fillOpacity={0.98}
-                  stroke="#94A3B8"
-                  strokeWidth={0.45}
+          {/* Universal Empty-Corner CONSTRUCTION DATA Information Box */}
+          {infoBoxData && currentStep >= 1 && showLabels && (
+            <g pointerEvents="none">
+              <defs>
+                <clipPath id="constructionDataBoxClip">
+                  <rect
+                    x={infoBoxData.x + 0.8}
+                    y={infoBoxData.y + 0.8}
+                    width={Math.max(8, infoBoxData.w - 1.6)}
+                    height={Math.max(8, infoBoxData.h - 1.6)}
+                    rx={1.2}
+                  />
+                </clipPath>
+              </defs>
+              <rect
+                x={infoBoxData.x}
+                y={infoBoxData.y}
+                width={infoBoxData.w}
+                height={infoBoxData.h}
+                rx={1.4}
+                fill="#FFFFFF"
+                fillOpacity={0.97}
+                stroke="#334155"
+                strokeWidth={Number((0.42 * symScale).toFixed(3))}
+              />
+              <g clipPath="url(#constructionDataBoxClip)">
+                <text
+                  x={infoBoxData.x + infoBoxData.padX}
+                  y={infoBoxData.y + infoBoxData.padY}
+                  fill="#0F172A"
+                  stroke="#0F172A"
+                  strokeWidth={Number((0.1 * symScale).toFixed(3))}
+                  paintOrder="stroke"
+                  fontSize={Number((infoBoxData.fontSize * 0.94).toFixed(2))}
+                  fontFamily="monospace"
+                  fontWeight="400"
+                  textAnchor="start"
+                  dominantBaseline="hanging"
+                >
+                  {infoBoxData.title}
+                </text>
+                <line
+                  x1={infoBoxData.x + infoBoxData.padX}
+                  y1={infoBoxData.y + infoBoxData.padY + infoBoxData.headerH - 1.0 * symScale}
+                  x2={infoBoxData.x + infoBoxData.w - infoBoxData.padX}
+                  y2={infoBoxData.y + infoBoxData.padY + infoBoxData.headerH - 1.0 * symScale}
+                  stroke="#CBD5E1"
+                  strokeWidth={Number((0.26 * symScale).toFixed(3))}
                 />
-                <g clipPath="url(#scaleCalcBoxClip)">
+                {infoBoxData.rows.map((row, rIdx) => (
                   <text
-                    x={boxX + padInsideX}
-                    y={boxY + effPadY}
+                    key={`const_info_${rIdx}`}
+                    x={infoBoxData.x + infoBoxData.padX}
+                    y={infoBoxData.y + infoBoxData.padY + infoBoxData.headerH + rIdx * infoBoxData.rowStep}
                     fill="#0F172A"
                     stroke="#0F172A"
-                    strokeWidth={0.1}
+                    strokeWidth={Number(((row.bold ? 0.1 : 0.05) * symScale).toFixed(3))}
                     paintOrder="stroke"
-                    fontSize={Number((effFont * 0.94).toFixed(2))}
+                    fontSize={infoBoxData.fontSize}
                     fontFamily="monospace"
                     fontWeight="400"
                     textAnchor="start"
                     dominantBaseline="hanging"
                   >
-                    GIVEN DATA
+                    {row.text}
                   </text>
-                  <line
-                    x1={boxX + padInsideX}
-                    y1={boxY + effPadY + effHeaderH - 1.1}
-                    x2={boxX + boxW - padInsideX}
-                    y2={boxY + effPadY + effHeaderH - 1.1}
-                    stroke="#CBD5E1"
-                    strokeWidth={0.3}
-                  />
-                  {wrappedRows.map((row, rIdx) => (
-                    <text
-                      key={`sc_given_${rIdx}`}
-                      x={boxX + padInsideX}
-                      y={boxY + effPadY + effHeaderH + rIdx * effStep}
-                      fill={row.color}
-                      stroke={row.color}
-                      strokeWidth={row.bold ? 0.11 : 0.06}
-                      paintOrder="stroke"
-                      fontSize={effFont}
-                      fontFamily="monospace"
-                      fontWeight="400"
-                      textAnchor="start"
-                      dominantBaseline="hanging"
-                    >
-                      {row.text}
-                    </text>
-                  ))}
-                </g>
+                ))}
               </g>
-            );
-          })()}
+            </g>
+          )}
 
           {/* Thin, Professional Black Rectangular Workspace Border Around 2D Sheet */}
           <rect
