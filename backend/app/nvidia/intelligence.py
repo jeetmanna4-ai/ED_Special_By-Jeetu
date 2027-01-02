@@ -914,6 +914,12 @@ def _normalize_and_validate_result(res: InterpretationResult, source_text: str) 
         if p.get("isometric_mode") not in ("isometric_view", "isometric_projection", "orthographic_views"):
             p["isometric_mode"] = (det.parameters.get("isometric_mode") if det and det.topic == "isometric_orthographic" else None) or "isometric_view"
 
+    if res.topic in ("sections", "development", "solids", "planes", "oblique_auxiliary", "mechanisms_gears", "intersections"):
+        det_p = det.parameters if (det and det.topic == res.topic) else {}
+        for k in det_explicit:
+            if k in det_p and det_p[k] is not None:
+                p[k] = det_p[k]
+
     res.parameters = p
     if det is not None and det.topic == res.topic:
         merged_prov = dict(det.parameter_provenance or {})
@@ -1016,6 +1022,16 @@ class NvidiaEngineeringIntelligence:
             pdf_txt = extract_text_from_pdf(file_bytes)
             if pdf_txt:
                 extracted = (extracted + "\n" + pdf_txt).strip() if extracted else pdf_txt
+
+        # 0. Explicit boundary guard for unimplemented Course Modules X/Y (Assembly / GD&T)
+        if extracted and not (file_bytes and mime_type and mime_type.startswith("image/")):
+            det_guard = parse_ed_text_deterministic(extracted)
+            if (
+                det_guard.clarification_needed
+                and det_guard.detected_construction
+                and "Course Modules X-Y" in det_guard.detected_construction
+            ):
+                return det_guard
 
         # 1. Try NVIDIA NIM API when configured
         if nim_client.is_configured:

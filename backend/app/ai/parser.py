@@ -905,6 +905,9 @@ def build_detected_construction_name(topic: Optional[str], params: Dict[str, Any
     if topic == "oblique_auxiliary":
         if params.get("mode") == "auxiliary":
             return "Auxiliary Projection"
+        if params.get("mode") == "perspective":
+            pt = "Two-Point" if params.get("perspective_type") != "one_point" else "One-Point"
+            return f"{pt} Perspective Projection"
         return f"{str(params.get('projection_type') or 'cabinet').title()} Oblique Projection"
     if topic == "intersections":
         return f"Intersection of {str(params.get('intersection_type') or 'cylinder_cylinder').replace('_', ' ').title()}"
@@ -974,7 +977,43 @@ def _parse_ed_text_impl(text: str) -> tuple[Any, ...]:
     low = normalize_ed_text(raw)
     convention = "third_angle" if "third angle" in low or "third-angle" in low else "first_angle"
 
-    # 0Z. Detect Mechanisms, Gears, Oblique, Auxiliary, and Intersections
+    # 0Z. Detect Mechanisms, Gears, Fasteners, Oblique, Auxiliary, Perspective, and Intersections
+    if any(k in low for k in ["hexagonal nut", "hex nut", "hexagonal bolt", "hex bolt", "screw thread", "metric thread", "v-thread", "v thread", "riveted joint", "lap joint", "rivet joint"]) or bool(re.search(r"\bunwin\b", low)):
+        if any(k in low for k in ["riveted", "rivet joint", "lap joint"]) or bool(re.search(r"\bunwin\b", low)):
+            f_mode = "riveted_joint"
+        elif any(k in low for k in ["thread", "v-thread", "v thread"]):
+            f_mode = "screw_thread"
+        else:
+            f_mode = "hexagonal_nut"
+        bolt_d = _extract_dimension_mm(low, [
+            r"(?:bolt|nominal|shank)?\s*diameter\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?",
+            r"(\d+(?:\.\d+)?)\s*(mm|cm)?\s*(?:bolt|nominal|shank)?\s*diameter\b",
+            r"\bm(\d{1,3})\b",
+            r"\bd\s*=\s*(\d+(?:\.\d+)?)\s*(mm|cm)?",
+        ])
+        pitch_v = _extract_dimension_mm(low, [r"pitch\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?"])
+        thick_v = _extract_dimension_mm(low, [
+            r"(?:plate\s*)?thickness\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?",
+            r"\bt\s*=\s*(\d+(?:\.\d+)?)\s*(mm|cm)?",
+        ])
+        f_params: Dict[str, Any] = {"mode": f_mode}
+        exp_f: set[str] = {"mode"}
+        if bolt_d is not None:
+            f_params["bolt_diameter"] = bolt_d
+            exp_f.add("bolt_diameter")
+        if pitch_v is not None:
+            f_params["thread_pitch"] = pitch_v
+            exp_f.add("thread_pitch")
+        if thick_v is not None:
+            f_params["plate_thickness"] = thick_v
+            exp_f.add("plate_thickness")
+        return InterpretationResult(
+            extracted_text=raw,
+            topic="mechanisms_gears",
+            parameters=f_params,
+            confidence=0.95,
+        ), exp_f
+
     if any(k in low for k in ["cam ", "cam profile", "follower", "involute gear", "spur gear", "slider-crank", "slider crank"]):
         mode = "involute_gear" if "gear" in low else ("slider_crank" if "slider" in low else "cam_profile")
         motion = "uniform_velocity" if "uniform velocity" in low else ("uniform_acceleration" if "uniform acceleration" in low else "simple_harmonic")
@@ -1010,6 +1049,42 @@ def _parse_ed_text_impl(text: str) -> tuple[Any, ...]:
             parameters=params,
             confidence=0.95,
         ), exp_z
+
+    if any(k in low for k in ["perspective", "vanishing point", "station point", "picture plane"]):
+        is_one_pt = any(k in low for k in ["one-point", "one point", "1-point", "1 point", "parallel perspective"])
+        p_type = "one_point" if is_one_pt else "two_point"
+        l_v = _extract_dimension_mm(low, [r"length\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?", r"(\d+(?:\.\d+)?)\s*mm\s*(?:long|wide)"])
+        w_v = _extract_dimension_mm(low, [r"width\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?", r"depth\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?"])
+        h_v = _extract_dimension_mm(low, [r"height\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?"])
+        eye_v = _extract_dimension_mm(low, [r"(?:eye\s*level|eye\s*height|horizon(?:\s*line)?)\s*(?:above\s*ground|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?"])
+        sp_v = _extract_dimension_mm(low, [r"station\s*point(?:\s*is)?\s*(?:in\s*front\s*of\s*pp|at|distance)?\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?"])
+        ang_m = re.search(r"inclined\s*(?:at\s*)?(\d+(?:\.\d+)?)\s*deg|(\d+(?:\.\d+)?)\s*deg\s*(?:with|to)\s*(?:picture\s*plane|pp)", low)
+        pp_params: Dict[str, Any] = {"mode": "perspective", "perspective_type": p_type}
+        exp_p: set[str] = {"mode", "perspective_type"}
+        if l_v is not None:
+            pp_params["length"] = l_v
+            exp_p.add("length")
+        if w_v is not None:
+            pp_params["width"] = w_v
+            exp_p.add("width")
+        if h_v is not None:
+            pp_params["height"] = h_v
+            exp_p.add("height")
+        if eye_v is not None:
+            pp_params["eye_height"] = eye_v
+            exp_p.add("eye_height")
+        if sp_v is not None:
+            pp_params["station_dist"] = sp_v
+            exp_p.add("station_dist")
+        if ang_m:
+            pp_params["object_angle_deg"] = float(ang_m.group(1) or ang_m.group(2))
+            exp_p.add("object_angle_deg")
+        return InterpretationResult(
+            extracted_text=raw,
+            topic="oblique_auxiliary",
+            parameters=pp_params,
+            confidence=0.95,
+        ), exp_p
 
     if any(k in low for k in ["oblique", "cabinet projection", "cavalier projection", "auxiliary view", "auxiliary elevation", "x1y1"]):
         is_aux = "auxiliary" in low or "x1y1" in low
@@ -2383,10 +2458,11 @@ def _parse_ed_text_impl(text: str) -> tuple[Any, ...]:
         ang_m = re.search(r"(?:inclined|angle|at)\s*(?:at|to|=)?\s*(\d+(?:\.\d+)?)\s*deg", low)
         apex_dist = _extract_dimension_mm(low, [r"(\d+(?:\.\d+)?)\s*(mm|cm)?\s*from\s*(?:the\s*)?apex"])
         z_m = re.search(
-            r"(?:at\s+a\s+height|at\s+height|bisects|passes\s+through|cut[^.\n]{0,25}?height\s+of)\s*(?:of|=)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?",
+            r"(?:at\s+a\s+height\s*(?:of|=)?|at\s+height\s*(?:of|=)?|bisects|passes\s+through|cut[^.\n]{0,25}?height\s+of)\s*(\d+(?:\.\d+)?)\s*(mm|cm)?|"
+            r"\bat\s+(\d+(?:\.\d+)?)\s*(mm|cm)?\s*(?:height|above(?:\s+the)?\s*(?:hp|base))\b",
             low,
         )
-        z_v = _to_mm(z_m.group(1), z_m.group(2)) if z_m else None
+        z_v = _to_mm(z_m.group(1) or z_m.group(3), z_m.group(2) or z_m.group(4)) if z_m else None
         low_sec_h = low[:z_m.start()] + " " + low[z_m.end():] if z_m else low
         height_v = _extract_dimension_mm(low_sec_h, [
             r"(\d+(?:\.\d+)?)\s*(mm|cm)\s*(?:high|height|tall|long|axis|altitude)\b",
@@ -3202,6 +3278,21 @@ def _parse_ed_text_impl(text: str) -> tuple[Any, ...]:
             parameters={"construction_type": ctype, "length": length_v, "sides": sides},
             confidence=0.95,
             clarification_needed=False,
+        ), explicit, derived_reasons
+
+    if any(k in low for k in ["stuffing box", "plummer block", "assembly drawing", "gd&t", "feature control frame", "geometric tolerance", "cylindricity", "concentricity tolerance"]):
+        return InterpretationResult(
+            extracted_text=raw,
+            detected_construction="Assembly / GD&T (Course Modules X-Y — Candidate Clarification)",
+            confidence=0.35,
+            confidence_tier="low",
+            clarification_needed=True,
+            clarification_question=(
+                "Full multi-part Assembly Drawings and GD&T tolerance frames are marked NOT STUDIED in Course Modules X/Y "
+                "and are logged for candidate review. Specify individual fastener (nut/bolt/thread/rivet) or solid dimensions "
+                "to construct a sub-component directly."
+            ),
+            missing_fields=["subcomponent_geometry", "reference_method"],
         ), explicit, derived_reasons
 
     return InterpretationResult(

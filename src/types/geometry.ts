@@ -166,9 +166,38 @@ export interface GeometrySolution {
       laws_verified?: string[];
       audit_checklist?: Record<string, boolean>;
     };
+    course_references?: CourseReferencesInfo;
   };
   validated: boolean;
   warnings: string[];
+}
+
+export interface CourseMethodMatch {
+  code: string;
+  title: string;
+  implementation_status: string;
+}
+
+export interface PlaylistVideoItem {
+  index: number;
+  video_id: string;
+  title: string;
+  url: string;
+  duration: string;
+  main_topic?: string;
+  subtopics?: string[];
+  implementation_status: string;
+  transcript_status: string;
+  visual_analysis_status: string;
+  notes_text?: string;
+  has_user_transcript?: boolean;
+}
+
+export interface CourseReferencesInfo {
+  matched_methods?: CourseMethodMatch[];
+  matched_videos?: PlaylistVideoItem[];
+  cycloid_course_record?: Record<string, unknown> | null;
+  study_honesty_notice?: string;
 }
 
 export interface ParameterProvenanceItem {

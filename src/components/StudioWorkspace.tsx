@@ -170,10 +170,14 @@ const TOPIC_DEFAULTS: Record<EDTopic, Record<string, unknown>> = {
   oblique_auxiliary: {
     mode: "oblique",
     projection_type: "cabinet",
+    perspective_type: "two_point",
     length: 60,
     width: 40,
     height: 45,
     aux_angle_deg: 35,
+    eye_height: 55,
+    station_dist: 80,
+    object_angle_deg: 30,
   },
   intersections: {
     intersection_type: "cylinder_cylinder",
@@ -191,6 +195,9 @@ const TOPIC_DEFAULTS: Record<EDTopic, Record<string, unknown>> = {
     teeth: 16,
     crank_radius: 22,
     rod_length: 70,
+    bolt_diameter: 24,
+    thread_pitch: 12,
+    plate_thickness: 16,
   },
 };
 
@@ -1770,10 +1777,24 @@ export function StudioWorkspace({
 
               {topic === "oblique_auxiliary" && (
                 <>
-                  <ParamSelect label="Mode" value={String(params.mode ?? "oblique")} options={["oblique", "auxiliary"]} onChange={(v) => updateParam("mode", v)} />
-                  <ParamSelect label="Oblique Type" value={String(params.projection_type ?? "cabinet")} options={["cabinet", "cavalier"]} onChange={(v) => updateParam("projection_type", v)} />
-                  <ParamNumber label="Length (mm)" value={Number(params.length ?? 60)} onChange={(v) => updateParam("length", v)} />
-                  <ParamNumber label="Aux Angle (°)" value={Number(params.aux_angle_deg ?? 35)} onChange={(v) => updateParam("aux_angle_deg", v)} />
+                  <ParamSelect label="Mode" value={String(params.mode ?? "oblique")} options={["oblique", "auxiliary", "perspective"]} onChange={(v) => updateParam("mode", v)} />
+                  {String(params.mode ?? "oblique") === "perspective" ? (
+                    <>
+                      <ParamSelect label="Perspective" value={String(params.perspective_type ?? "two_point")} options={["two_point", "one_point"]} onChange={(v) => updateParam("perspective_type", v)} />
+                      <ParamNumber label="Length (mm)" value={Number(params.length ?? 45)} onChange={(v) => updateParam("length", v)} />
+                      <ParamNumber label="Eye Height (mm)" value={Number(params.eye_height ?? 55)} onChange={(v) => updateParam("eye_height", v)} />
+                      <ParamNumber label="SP Dist (mm)" value={Number(params.station_dist ?? 80)} onChange={(v) => updateParam("station_dist", v)} />
+                      {String(params.perspective_type ?? "two_point") === "two_point" && (
+                        <ParamNumber label="PP Angle (°)" value={Number(params.object_angle_deg ?? 30)} onChange={(v) => updateParam("object_angle_deg", v)} />
+                      )}
+                    </>
+                  ) : (
+                    <>
+                      <ParamSelect label="Oblique Type" value={String(params.projection_type ?? "cabinet")} options={["cabinet", "cavalier"]} onChange={(v) => updateParam("projection_type", v)} />
+                      <ParamNumber label="Length (mm)" value={Number(params.length ?? 60)} onChange={(v) => updateParam("length", v)} />
+                      <ParamNumber label="Aux Angle (°)" value={Number(params.aux_angle_deg ?? 35)} onChange={(v) => updateParam("aux_angle_deg", v)} />
+                    </>
+                  )}
                 </>
               )}
 
@@ -1788,10 +1809,20 @@ export function StudioWorkspace({
 
               {topic === "mechanisms_gears" && (
                 <>
-                  <ParamSelect label="Mode" value={String(params.mode ?? "cam_profile")} options={["cam_profile", "involute_gear", "slider_crank"]} onChange={(v) => updateParam("mode", v)} />
-                  <ParamSelect label="Cam Motion" value={String(params.motion_type ?? "simple_harmonic")} options={["simple_harmonic", "uniform_velocity", "uniform_acceleration"]} onChange={(v) => updateParam("motion_type", v)} />
-                  <ParamNumber label="Base R / Mod" value={Number(params.base_radius ?? 35)} onChange={(v) => updateParam("base_radius", v)} />
-                  <ParamNumber label="Lift / Teeth" value={Number(params.lift ?? 24)} onChange={(v) => updateParam("lift", v)} />
+                  <ParamSelect label="Mode" value={String(params.mode ?? "cam_profile")} options={["cam_profile", "involute_gear", "slider_crank", "hexagonal_nut", "screw_thread", "riveted_joint"]} onChange={(v) => updateParam("mode", v)} />
+                  {String(params.mode ?? "cam_profile") === "hexagonal_nut" ? (
+                    <ParamNumber label="Bolt Dia (mm)" value={Number(params.bolt_diameter ?? 24)} onChange={(v) => updateParam("bolt_diameter", v)} />
+                  ) : String(params.mode ?? "cam_profile") === "screw_thread" ? (
+                    <ParamNumber label="Pitch P (mm)" value={Number(params.thread_pitch ?? 12)} onChange={(v) => updateParam("thread_pitch", v)} />
+                  ) : String(params.mode ?? "cam_profile") === "riveted_joint" ? (
+                    <ParamNumber label="Plate t (mm)" value={Number(params.plate_thickness ?? 16)} onChange={(v) => updateParam("plate_thickness", v)} />
+                  ) : (
+                    <>
+                      <ParamSelect label="Cam Motion" value={String(params.motion_type ?? "simple_harmonic")} options={["simple_harmonic", "uniform_velocity", "uniform_acceleration"]} onChange={(v) => updateParam("motion_type", v)} />
+                      <ParamNumber label="Base R / Mod" value={Number(params.base_radius ?? 35)} onChange={(v) => updateParam("base_radius", v)} />
+                      <ParamNumber label="Lift / Teeth" value={Number(params.lift ?? 24)} onChange={(v) => updateParam("lift", v)} />
+                    </>
+                  )}
                 </>
               )}
 
@@ -2518,6 +2549,40 @@ export function StudioWorkspace({
                     <div className="font-semibold">
                       Construction Audit: {solution.explanation.verification_report.checks_passed}/{solution.explanation.verification_report.checks_total} verified (max err {solution.explanation.verification_report.max_error_mm} mm)
                     </div>
+                  </div>
+                )}
+
+                {solution.explanation?.course_references && (
+                  <div className="px-2.5 py-2 rounded bg-[#EFF6FF] border border-[#BFDBFE] text-[10px] text-[#1E3A8A] space-y-1">
+                    <div className="font-mono font-semibold flex items-center justify-between gap-2">
+                      <span>Professor Course References (Tikle Playlist)</span>
+                      {solution.explanation.course_references.matched_methods?.[0] && (
+                        <span className="px-1.5 py-0.5 rounded bg-white border border-[#93C5FD] text-[9px]">
+                          Module {solution.explanation.course_references.matched_methods[0].code}: {solution.explanation.course_references.matched_methods[0].implementation_status}
+                        </span>
+                      )}
+                    </div>
+                    {solution.explanation.course_references.matched_videos?.slice(0, 2).map((v) => (
+                      <div key={v.video_id} className="flex items-start justify-between gap-2 bg-white/80 rounded px-2 py-1 border border-[#DBEAFE]">
+                        <a
+                          href={v.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="text-[#1D4ED8] hover:underline font-medium truncate"
+                          title={v.title}
+                        >
+                          #{v.index} {v.title}
+                        </a>
+                        <span className="font-mono text-[9px] shrink-0 px-1 py-0.5 rounded bg-[#F1F5F9] text-[#334155]">
+                          {v.implementation_status}
+                        </span>
+                      </div>
+                    ))}
+                    {solution.explanation.course_references.study_honesty_notice && (
+                      <p className="text-[9.5px] text-[#475569] leading-snug">
+                        {solution.explanation.course_references.study_honesty_notice}
+                      </p>
+                    )}
                   </div>
                 )}
 

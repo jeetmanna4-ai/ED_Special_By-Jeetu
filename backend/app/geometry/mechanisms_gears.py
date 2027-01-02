@@ -11,6 +11,7 @@ from .schemas import (
     GeometrySolution,
     GeometryLine,
     GeometryPolygon,
+    GeometrySolid,
     Projection2DElement,
     ConstructionStep,
     CalculationResult,
@@ -187,6 +188,245 @@ def solve_mechanism_cam_gear(
             "given": "Parameters derived from L.C. Mott Engineering Drawing and Construction.",
             "concept": "Exact geometric loci, cam follower displacement, and involute gear teeth.",
             "exam_answer": f"{title} constructed accurately.",
+        },
+        validated=True,
+    )
+
+
+def solve_fastener_joint(
+    mode: Literal["hexagonal_nut", "screw_thread", "riveted_joint"] = "hexagonal_nut",
+    bolt_diameter: float = 24.0,
+    thread_pitch: float = 12.0,
+    plate_thickness: float = 16.0,
+) -> GeometrySolution:
+    """
+    Ch 23-25 (N.D. Bhatt / L.C. Mott): Machine Drawing Fasteners & Permanent Joints.
+    - hexagonal_nut: Empirical hexagonal nut & bolt head (Across Flats = 1.5D + 3 mm, Height = D).
+    - screw_thread: ISO Metric 60 deg V-thread profile (H = 0.866 P).
+    - riveted_joint: Single-riveted lap joint using Unwin's Formula d = 6 * sqrt(t).
+    """
+    lines: List[GeometryLine] = []
+    polygons: List[GeometryPolygon] = []
+    solids: List[GeometrySolid] = []
+    projections_2d: List[Projection2DElement] = []
+
+    if mode == "hexagonal_nut":
+        D = max(12.0, bolt_diameter)
+        across_flats = round(1.5 * D + 3.0, 2)
+        across_corners = round(2.0 * D, 2)
+        nut_h = round(D, 2)
+        r_chamfer = round(1.5 * D, 2)
+        half_c = across_corners / 2.0
+        half_f = across_flats / 2.0
+
+        # Front View centered around x=0, resting at y=15, top at y=15+nut_h
+        fy_bot = 15.0
+        fy_top = fy_bot + nut_h
+        # 3 faces visible across front view (widths 0.5*D, D, 0.5*D -> total 2*D = across_corners)
+        inner_x = D / 2.0
+        chamfer_drop = round(D * 0.12, 2)
+        # Main nut outer body
+        nut_box = [
+            [-half_c, fy_bot],
+            [half_c, fy_bot],
+            [half_c, fy_top - chamfer_drop],
+            [-half_c, fy_top - chamfer_drop],
+        ]
+        projections_2d.extend([
+            Projection2DElement(kind="line", view="front", data={"start": [0.0, fy_bot - D * 0.9], "end": [0.0, fy_top + 12.0], "style": "dash_dot", "color": "#94a3b8"}, step=1),
+            Projection2DElement(kind="polygon", view="front", data={"points": nut_box, "color": "#1e293b", "fill": "rgba(56,189,248,0.12)"}, step=1),
+            # Top horizontal tangent line of chamfer
+            Projection2DElement(kind="line", view="front", data={"start": [-half_c + D * 0.25, fy_top], "end": [half_c - D * 0.25, fy_top], "style": "solid", "color": "#1e293b"}, step=2),
+            # Vertical face dividers
+            Projection2DElement(kind="line", view="front", data={"start": [-inner_x, fy_bot], "end": [-inner_x, fy_top - chamfer_drop * 0.7], "style": "solid", "color": "#1e293b"}, step=1),
+            Projection2DElement(kind="line", view="front", data={"start": [inner_x, fy_bot], "end": [inner_x, fy_top - chamfer_drop * 0.7], "style": "solid", "color": "#1e293b"}, step=1),
+        ])
+        # Middle chamfer arc (radius R = 1.5D centered below fy_top on axis)
+        yc_mid = fy_top - r_chamfer
+        mid_arc: List[List[float]] = []
+        ang_span = math.asin(min(0.95, inner_x / r_chamfer))
+        for i in range(17):
+            t_a = -ang_span + (2.0 * ang_span) * i / 16.0
+            mid_arc.append([round(r_chamfer * math.sin(t_a), 2), round(yc_mid + r_chamfer * math.cos(t_a), 2)])
+        for i in range(len(mid_arc) - 1):
+            projections_2d.append(
+                Projection2DElement(kind="line", view="front", data={"start": mid_arc[i], "end": mid_arc[i + 1], "style": "solid", "color": "#0284c7"}, step=2)
+            )
+        # Side chamfer arcs
+        r_side = D * 0.45
+        for sign in (-1.0, 1.0):
+            cx_s = sign * (inner_x + half_c) * 0.5
+            cy_s = fy_top - r_side
+            side_arc: List[List[float]] = []
+            span_s = math.asin(min(0.95, (D * 0.24) / r_side))
+            for i in range(11):
+                t_a = -span_s + (2.0 * span_s) * i / 10.0
+                side_arc.append([round(cx_s + r_side * math.sin(t_a), 2), round(cy_s + r_side * math.cos(t_a), 2)])
+            for i in range(len(side_arc) - 1):
+                projections_2d.append(
+                    Projection2DElement(kind="line", view="front", data={"start": side_arc[i], "end": side_arc[i + 1], "style": "solid", "color": "#0284c7"}, step=2)
+                )
+
+        # Bolt shank & hidden thread lines extending below nut
+        shank_bot = fy_bot - D * 0.75
+        projections_2d.extend([
+            Projection2DElement(kind="polygon", view="front", data={"points": [[-D / 2, fy_bot], [D / 2, fy_bot], [D / 2, shank_bot], [-D / 2, shank_bot]], "color": "#334155", "fill": "rgba(148,163,184,0.12)"}, step=2),
+            Projection2DElement(kind="line", view="front", data={"start": [-D * 0.42, fy_bot], "end": [-D * 0.42, shank_bot + 2.0], "style": "dashed", "color": "#64748b"}, step=2),
+            Projection2DElement(kind="line", view="front", data={"start": [D * 0.42, fy_bot], "end": [D * 0.42, shank_bot + 2.0], "style": "dashed", "color": "#64748b"}, step=2),
+        ])
+
+        # Top View (Hexagon + inscribed chamfer circle + bolt hole circles) centered at y_tv = -D*1.65
+        y_tv = -D * 1.65
+        hex_pts = [
+            [round(half_c * math.cos(math.radians(60 * k)), 2), round(y_tv + half_c * math.sin(math.radians(60 * k)), 2)]
+            for k in range(6)
+        ]
+        chamfer_circ = [[round(x, 2), round(y + y_tv, 2)] for x, y in circle_points_2d(half_f, 48)]
+        outer_d_circ = [[round(x, 2), round(y + y_tv, 2)] for x, y in circle_points_2d(D / 2.0, 40)]
+        core_circ = [[round(x, 2), round(y + y_tv, 2)] for x, y in circle_points_2d(0.42 * D, 36)]
+        projections_2d.extend([
+            Projection2DElement(kind="polygon", view="front", data={"points": hex_pts, "color": "#1e293b", "fill": "rgba(56,189,248,0.10)"}, step=3),
+            Projection2DElement(kind="polygon", view="front", data={"points": chamfer_circ, "color": "#0284c7", "fill": "none"}, step=3),
+            Projection2DElement(kind="polygon", view="front", data={"points": outer_d_circ, "color": "#334155", "fill": "none"}, step=3),
+            Projection2DElement(kind="polygon", view="front", data={"points": core_circ, "color": "#64748b", "fill": "none"}, step=3),
+            Projection2DElement(kind="dimension", view="front", data={"start": [-half_c, fy_top + 6], "end": [half_c, fy_top + 6], "label": f"Across Corners = 2D = {across_corners:.1f} mm", "offset": 8}, step=3),
+        ])
+
+        # 3D Hexagonal prism solid
+        hex_base = [[round(half_c * math.cos(math.radians(60 * k)), 2), round(half_c * math.sin(math.radians(60 * k)), 2), 0.0] for k in range(6)]
+        hex_top = [[p[0], p[1], nut_h] for p in hex_base]
+        solids.append(
+            GeometrySolid(
+                id="hex_nut",
+                solid_type="hexagonal_prism",
+                vertices=hex_base + hex_top,
+                edges=[[i, (i + 1) % 6] for i in range(6)] + [[i + 6, (i + 1) % 6 + 6] for i in range(6)] + [[i, i + 6] for i in range(6)],
+                faces=[[0, 1, 2, 3, 4, 5], [6, 11, 10, 9, 8, 7]] + [[i, (i + 1) % 6, (i + 1) % 6 + 6, i + 6] for i in range(6)],
+                color="#38bdf8",
+                opacity=0.38,
+                step=1,
+            )
+        )
+        steps = [
+            ConstructionStep(step=1, title=f"Compute Empirical Hexagonal Nut Proportions (D={D:.0f} mm)", description=f"Across flats W = 1.5D+3 = {across_flats:.1f} mm, across corners = 2D = {across_corners:.1f} mm, thickness T = D = {nut_h:.1f} mm."),
+            ConstructionStep(step=2, title="Draw Front Elevation with 30 deg Chamfer Arcs", description=f"Draw center face arc (R = 1.5D = {r_chamfer:.1f} mm) and two side chamfer arcs tangent to the top bevel."),
+            ConstructionStep(step=3, title="Project Top Plan View & Chamfer Circle", description="Project hexagon across corners and inscribe the chamfer circle diameter equal to width across flats."),
+        ]
+        calculations = [
+            CalculationResult(label="Nominal Bolt Diameter (D)", value=f"{D:.1f}", unit="mm"),
+            CalculationResult(label="Width Across Flats (1.5D+3)", value=f"{across_flats:.2f}", unit="mm"),
+            CalculationResult(label="Width Across Corners (2D)", value=f"{across_corners:.2f}", unit="mm"),
+            CalculationResult(label="Nut Height / Thickness (T=D)", value=f"{nut_h:.2f}", unit="mm"),
+        ]
+        title = f"Standard Hexagonal Nut & Bolt (M{D:.0f})"
+
+    elif mode == "screw_thread":
+        P = max(6.0, thread_pitch)
+        H_tri = round(0.8660254 * P, 2)
+        depth_d = round(0.61343 * P, 2)
+        crest_flat = P / 8.0
+        root_flat = P / 4.0
+        pitches = 3
+        x0 = -1.5 * P
+        profile: List[List[float]] = []
+        for k in range(pitches):
+            base_x = x0 + k * P
+            # Exact ISO V-thread trapezoid vertices per pitch: root left -> flank up -> crest flat -> flank down -> root right
+            xr_mid = base_x
+            xc_mid = base_x + P / 2.0
+            profile.extend([
+                [round(xr_mid + root_flat / 2.0, 2), round(-depth_d / 2.0, 2)],
+                [round(xc_mid - crest_flat / 2.0, 2), round(depth_d / 2.0, 2)],
+                [round(xc_mid + crest_flat / 2.0, 2), round(depth_d / 2.0, 2)],
+                [round(xr_mid + P - root_flat / 2.0, 2), round(-depth_d / 2.0, 2)],
+            ])
+        base_y = -depth_d / 2.0 - P * 0.6
+        section_poly = [[profile[0][0], base_y], *profile, [profile[-1][0], base_y]]
+        projections_2d.extend([
+            Projection2DElement(kind="polygon", view="front", data={"points": section_poly, "color": "#1e293b", "fill": "rgba(56,189,248,0.14)"}, step=2),
+            Projection2DElement(kind="line", view="front", data={"start": [x0 - 6, depth_d / 2.0 + H_tri * 0.125], "end": [x0 + pitches * P + 6, depth_d / 2.0 + H_tri * 0.125], "style": "dashed", "color": "#94a3b8"}, step=1),
+            Projection2DElement(kind="line", view="front", data={"start": [x0 - 6, -depth_d / 2.0], "end": [x0 + pitches * P + 6, -depth_d / 2.0], "style": "dashed", "color": "#94a3b8"}, step=1),
+            Projection2DElement(kind="dimension", view="front", data={"start": [x0 + P * 0.5, depth_d / 2.0 + 4], "end": [x0 + P * 1.5, depth_d / 2.0 + 4], "label": f"Pitch P = {P:.1f} mm (60 deg V)", "offset": 8}, step=3),
+        ])
+        steps = [
+            ConstructionStep(step=1, title="Calculate Fundamental Triangle Height H = 0.866P", description=f"For pitch P = {P:.1f} mm, triangle height H = {H_tri:.2f} mm and 60 deg flank angle."),
+            ConstructionStep(step=2, title="Apply Crest (H/8) & Root (H/6) Truncations", description=f"Working thread depth d = 0.6134*P = {depth_d:.2f} mm."),
+            ConstructionStep(step=3, title="Plot Continuous Multi-Pitch Profile & Annotations", description="Draw consecutive flank teeth cleanly aligned to pitch spacing."),
+        ]
+        calculations = [
+            CalculationResult(label="Thread Pitch (P)", value=f"{P:.2f}", unit="mm"),
+            CalculationResult(label="Thread Angle", value="60.0", unit="deg"),
+            CalculationResult(label="Fundamental Height (H=0.866P)", value=f"{H_tri:.2f}", unit="mm"),
+            CalculationResult(label="Working Depth (d=0.6134P)", value=f"{depth_d:.2f}", unit="mm"),
+        ]
+        title = f"ISO Metric 60 deg V Screw Thread (P = {P:.1f} mm)"
+
+    else:
+        # Ch 25: Single-Riveted Lap Joint using Unwin's Formula
+        t = max(8.0, plate_thickness)
+        d = round(6.0 * math.sqrt(t), 1)
+        m = round(1.5 * d, 2)
+        overlap = round(2.0 * m, 2)
+        pitch = round(3.0 * d, 2)
+        head_d = round(1.6 * d, 2)
+        head_h = round(0.7 * d, 2)
+
+        # Sectional Front View: Top plate [-65, m] x [0, t], Bottom plate [-m, 65] x [-t, 0]
+        half_plate = max(65.0, overlap + 25.0)
+        bev = t * 0.176  # ~80 deg bevel offset
+        top_plate = [[-half_plate, 0.0], [m, 0.0], [m - bev, t], [-half_plate, t]]
+        bot_plate = [[-m + bev, -t], [half_plate, -t], [half_plate, 0.0], [-m, 0.0]]
+        projections_2d.extend([
+            Projection2DElement(kind="polygon", view="front", data={"points": top_plate, "color": "#1e293b", "fill": "rgba(56,189,248,0.16)"}, step=1),
+            Projection2DElement(kind="polygon", view="front", data={"points": bot_plate, "color": "#0284c7", "fill": "rgba(251,191,36,0.14)"}, step=1),
+            # Unhatched central rivet shank + snap heads
+            Projection2DElement(kind="polygon", view="front", data={"points": [[-d / 2, -t], [d / 2, -t], [d / 2, t], [-d / 2, t]], "color": "#f59e0b", "fill": "#ffffff"}, step=2),
+        ])
+        # Snap heads (semi-elliptical/spherical caps at y=+t and y=-t)
+        top_cap = [[round((head_d / 2) * math.cos(math.radians(a)), 2), round(t + head_h * math.sin(math.radians(a)), 2)] for a in range(0, 181, 15)]
+        bot_cap = [[round((head_d / 2) * math.cos(math.radians(a)), 2), round(-t - head_h * math.sin(math.radians(a)), 2)] for a in range(0, 181, 15)]
+        projections_2d.extend([
+            Projection2DElement(kind="polygon", view="front", data={"points": top_cap, "color": "#d97706", "fill": "rgba(251,191,36,0.2)"}, step=2),
+            Projection2DElement(kind="polygon", view="front", data={"points": bot_cap, "color": "#d97706", "fill": "rgba(251,191,36,0.2)"}, step=2),
+            Projection2DElement(kind="line", view="front", data={"start": [0.0, -t - head_h - 6], "end": [0.0, t + head_h + 6], "style": "dash_dot", "color": "#94a3b8"}, step=1),
+            Projection2DElement(kind="dimension", view="front", data={"start": [-m, -t - head_h - 10], "end": [m, -t - head_h - 10], "label": f"Overlap = 3d = {overlap:.1f} mm (d={d:.1f})", "offset": -8}, step=3),
+        ])
+        # Alternate 45 deg hatching inside plates ONLY (skipping rivet shank [-d/2, d/2])
+        for hx in range(int(-half_plate + 4), int(-d / 2 - 2), 6):
+            projections_2d.append(Projection2DElement(kind="line", view="front", data={"start": [hx, 0.0], "end": [hx + t * 0.8, t], "style": "solid", "color": "#64748b"}, step=2))
+        for hx in range(int(d / 2 + 2), int(m - bev - 2), 6):
+            projections_2d.append(Projection2DElement(kind="line", view="front", data={"start": [hx, 0.0], "end": [hx + t * 0.8, t], "style": "solid", "color": "#64748b"}, step=2))
+
+        steps = [
+            ConstructionStep(step=1, title=f"Apply Unwin's Formula d = 6*sqrt(t) = {d:.1f} mm", description=f"For plate thickness t = {t:.1f} mm, calculate rivet diameter d = {d:.1f} mm, margin m = 1.5d = {m:.1f} mm."),
+            ConstructionStep(step=2, title="Draw Sectional Plates & Unhatched Snap-Head Rivet", description=f"Show 80 deg caulked bevel edges, opposite 45 deg plate hatching, snap head dia 1.6d ({head_d:.1f} mm), and keep solid rivet shank unhatched."),
+            ConstructionStep(step=3, title="Annotate Overlap (3d) & Longitudinal Pitch", description=f"Total lap overlap = 2m = {overlap:.1f} mm; minimum rivet pitch p = 3d = {pitch:.1f} mm."),
+        ]
+        calculations = [
+            CalculationResult(label="Plate Thickness (t)", value=f"{t:.1f}", unit="mm"),
+            CalculationResult(label="Unwin Rivet Diameter (d = 6*sqrt(t))", value=f"{d:.2f}", unit="mm"),
+            CalculationResult(label="Margin (m = 1.5d)", value=f"{m:.2f}", unit="mm"),
+            CalculationResult(label="Lap Overlap (3d) / Pitch (3d)", value=f"{overlap:.1f} / {pitch:.1f}", unit="mm"),
+        ]
+        title = f"Single-Riveted Lap Joint (t = {t:.0f} mm, d = {d:.1f} mm)"
+
+    return GeometrySolution(
+        topic="mechanisms_gears",
+        title=title,
+        method=mode.replace("_", " ").title(),
+        instruments=["Drawing Board & T-Square", "Compass & Dividers", "45 deg Set Square"],
+        bounds_mm=130.0,
+        lines=lines,
+        polygons=polygons,
+        solids=solids,
+        projections_2d=projections_2d,
+        steps=steps,
+        calculations=calculations,
+        explanation={
+            "interpretation": title,
+            "given": f"Standard empirical/Unwin proportions (Mode: {mode}).",
+            "concept": "BIS SP-46 machine fastener & riveted joint conventions (solid fasteners/rivets are never hatched longitudinally).",
+            "exam_answer": f"{title} constructed using standard empirical engineering proportions.",
         },
         validated=True,
     )

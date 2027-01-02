@@ -356,7 +356,25 @@ def validate_geometry_solution(
         checks += 1
         if len(sol.projections_2d) == 0:
             errors.append(f"{topic} produced no 2D projection elements")
-        laws_verified.append(f"{topic.replace('_', ' ').title()} geometric elements & finiteness verified")
+        mode_val = str(raw_params.get("mode", "")).lower()
+        if topic == "oblique_auxiliary" and mode_val == "perspective":
+            lbls = {str(el.data.get("label") or el.data.get("text") or "").upper() for el in sol.projections_2d}
+            if not ({"PP", "HL", "GL", "SP"}.issubset(lbls) and any("VP" in s for s in lbls)):
+                errors.append("Perspective projection missing required PP, HL, GL, SP, or VP reference elements")
+            laws_verified.append("Perspective PP/HL/GL/SP & Vanishing Point geometric constraints verified")
+        elif topic == "mechanisms_gears" and mode_val in ("hexagonal_nut", "riveted_joint"):
+            calcs = {c.label.lower(): c.value for c in sol.calculations}
+            if mode_val == "hexagonal_nut" and "width across flats (1.5d+3)" in calcs and "nominal bolt diameter (d)" in calcs:
+                d_val = float(calcs["nominal bolt diameter (d)"])
+                got_w = float(calcs["width across flats (1.5d+3)"])
+                _record_err(got_w - (1.5 * d_val + 3.0), 0.15, "Hexagonal nut across-flats formula mismatch")
+            elif mode_val == "riveted_joint" and "unwin rivet diameter (d = 6*sqrt(t))" in calcs and "plate thickness (t)" in calcs:
+                t_val = float(calcs["plate thickness (t)"])
+                got_d = float(calcs["unwin rivet diameter (d = 6*sqrt(t))"])
+                _record_err(got_d - round(6.0 * math.sqrt(t_val), 1), 0.2, "Unwin rivet diameter formula mismatch")
+            laws_verified.append(f"Fastener/joint ({mode_val}) empirical engineering proportions verified")
+        else:
+            laws_verified.append(f"{topic.replace('_', ' ').title()} geometric elements & finiteness verified")
 
     if errors:
         raise ValueError("Mathematical Validation Failed: " + "; ".join(errors))

@@ -20,9 +20,13 @@ from .solids import solve_solid_projection
 from .sections import solve_section_of_solid
 from .development import solve_development
 from .isometric_orthographic import solve_isometric_orthographic
-from .oblique_auxiliary import solve_oblique_projection, solve_auxiliary_projection
+from .oblique_auxiliary import (
+    solve_oblique_projection,
+    solve_auxiliary_projection,
+    solve_perspective_projection,
+)
 from .intersections import solve_intersection_of_solids
-from .mechanisms_gears import solve_mechanism_cam_gear
+from .mechanisms_gears import solve_mechanism_cam_gear, solve_fastener_joint
 
 
 def _safe_float(val: Any, default: float) -> float:
@@ -331,12 +335,23 @@ def dispatch_geometry_solver(topic: str, parameters: Dict[str, Any]) -> Geometry
             convention=p.get("convention", "first_angle"),
         )
     elif t == "oblique_auxiliary":
-        if p.get("mode") == "auxiliary":
+        mode_val = str(p.get("mode", "oblique")).lower()
+        if mode_val == "auxiliary":
             sol = solve_auxiliary_projection(
                 length=_safe_float(p.get("length"), 50.0) * sf,
                 width=_safe_float(p.get("width"), 35.0) * sf,
                 height=_safe_float(p.get("height"), 45.0) * sf,
                 aux_angle_deg=_safe_float(p.get("aux_angle_deg"), 35.0),
+            )
+        elif mode_val == "perspective":
+            sol = solve_perspective_projection(
+                perspective_type="one_point" if str(p.get("perspective_type", "")).lower() == "one_point" else "two_point",
+                length=_safe_float(p.get("length"), 45.0) * sf,
+                width=_safe_float(p.get("width"), 30.0) * sf,
+                height=_safe_float(p.get("height"), 35.0) * sf,
+                eye_height=_safe_float(p.get("eye_height"), 55.0) * sf,
+                station_dist=_safe_float(p.get("station_dist"), 80.0) * sf,
+                object_angle_deg=_safe_float(p.get("object_angle_deg"), 30.0),
             )
         else:
             sol = solve_oblique_projection(
@@ -355,20 +370,29 @@ def dispatch_geometry_solver(topic: str, parameters: Dict[str, Any]) -> Geometry
             branch_length=_safe_float(p.get("branch_length"), 55.0) * sf,
         )
     elif t == "mechanisms_gears":
-        sol = solve_mechanism_cam_gear(
-            mode=p.get("mode", "cam_profile"),
-            motion_type=p.get("motion_type", "simple_harmonic"),
-            base_radius=_safe_float(p.get("base_radius"), 35.0) * sf,
-            lift=_safe_float(p.get("lift"), 24.0) * sf,
-            outstroke_deg=_safe_float(p.get("outstroke_deg"), 120.0),
-            dwell_deg=_safe_float(p.get("dwell_deg"), 60.0),
-            instroke_deg=_safe_float(p.get("instroke_deg"), 120.0),
-            module=_safe_float(p.get("module"), 5.0) * sf,
-            teeth=int(_safe_float(p.get("teeth"), 16)),
-            pressure_angle_deg=_safe_float(p.get("pressure_angle_deg"), 20.0),
-            crank_radius=_safe_float(p.get("crank_radius"), 22.0) * sf,
-            rod_length=_safe_float(p.get("rod_length"), 70.0) * sf,
-        )
+        mech_mode = str(p.get("mode", "cam_profile")).lower()
+        if mech_mode in ("hexagonal_nut", "screw_thread", "riveted_joint"):
+            sol = solve_fastener_joint(
+                mode=mech_mode,  # type: ignore[arg-type]
+                bolt_diameter=_safe_float(p.get("bolt_diameter"), 24.0) * sf,
+                thread_pitch=_safe_float(p.get("thread_pitch"), 12.0) * sf,
+                plate_thickness=_safe_float(p.get("plate_thickness"), 16.0) * sf,
+            )
+        else:
+            sol = solve_mechanism_cam_gear(
+                mode=p.get("mode", "cam_profile"),
+                motion_type=p.get("motion_type", "simple_harmonic"),
+                base_radius=_safe_float(p.get("base_radius"), 35.0) * sf,
+                lift=_safe_float(p.get("lift"), 24.0) * sf,
+                outstroke_deg=_safe_float(p.get("outstroke_deg"), 120.0),
+                dwell_deg=_safe_float(p.get("dwell_deg"), 60.0),
+                instroke_deg=_safe_float(p.get("instroke_deg"), 120.0),
+                module=_safe_float(p.get("module"), 5.0) * sf,
+                teeth=int(_safe_float(p.get("teeth"), 16)),
+                pressure_angle_deg=_safe_float(p.get("pressure_angle_deg"), 20.0),
+                crank_radius=_safe_float(p.get("crank_radius"), 22.0) * sf,
+                rod_length=_safe_float(p.get("rod_length"), 70.0) * sf,
+            )
     else:
         raise ValueError(f"Unsupported topic: {topic}")
 

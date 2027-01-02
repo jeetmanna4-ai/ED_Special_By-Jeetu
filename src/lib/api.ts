@@ -288,3 +288,74 @@ export async function chatWithEngineeringModel(
     warnings?: string[];
   }>;
 }
+
+export async function fetchPlaylistInventory(params?: {
+  topic?: string;
+  status?: string;
+  search?: string;
+  limit?: number;
+  offset?: number;
+}) {
+  const qs = new URLSearchParams();
+  if (params?.topic && params.topic !== "all") qs.set("topic", params.topic);
+  if (params?.status && params.status !== "all") qs.set("status", params.status);
+  if (params?.search?.trim()) qs.set("search", params.search.trim());
+  if (params?.limit) qs.set("limit", String(params.limit));
+  if (params?.offset) qs.set("offset", String(params.offset));
+  const res = await fetchWithTimeout(
+    `${API_BASE}/api/knowledge/playlist?${qs.toString()}`,
+    {},
+    12000
+  );
+  if (!res.ok) throw await buildHttpError(res, "Failed to load playlist inventory");
+  return res.json() as Promise<{
+    playlist_id: string;
+    playlist_title: string;
+    channel: string;
+    playlist_url: string;
+    total_videos: number;
+    reported_playlist_count: number;
+    filtered_count: number;
+    status_breakdown: Record<string, number>;
+    topic_breakdown: Record<string, number>;
+    access_honesty_policy: string;
+    unavailable_note: string;
+    videos: import("@/types/geometry").PlaylistVideoItem[];
+  }>;
+}
+
+export async function fetchCourseMethods(params?: {
+  topic?: string;
+  status?: string;
+}) {
+  const qs = new URLSearchParams();
+  if (params?.topic && params.topic !== "all") qs.set("topic", params.topic);
+  if (params?.status && params.status !== "all") qs.set("status", params.status);
+  const res = await fetchWithTimeout(
+    `${API_BASE}/api/knowledge/course-methods?${qs.toString()}`,
+    {},
+    10000
+  );
+  if (!res.ok) throw await buildHttpError(res, "Failed to load course methods");
+  return res.json();
+}
+
+export async function contributeVideoStudyNotes(payload: {
+  video_id: string;
+  user_transcript?: string;
+  notes_text?: string;
+  artifact_summary?: string;
+  visual_studied?: boolean;
+}) {
+  const res = await fetchWithTimeout(
+    `${API_BASE}/api/knowledge/contribute-video-notes`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    },
+    12000
+  );
+  if (!res.ok) throw await buildHttpError(res, "Failed to save video study contribution");
+  return res.json();
+}

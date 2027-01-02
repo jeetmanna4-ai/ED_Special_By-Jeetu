@@ -12,6 +12,7 @@ from collections import Counter
 from typing import Any, Dict, List, Optional
 
 from .extractor import KNOWLEDGE_REPOSITORY, UnifiedKnowledgeRepository
+from .professor_course import match_question_to_course
 from .schemas import KnowledgeChunk, KnowledgeTopicEntry
 
 _SYNONYMS: Dict[str, List[str]] = {
@@ -132,9 +133,7 @@ class EngineeringKnowledgeRetriever:
 
     def format_rag_context(self, query: str, topic: Optional[str] = None, max_chars: int = 3400) -> str:
         hits = self.search_entries(query=query, topic=topic, top_k=3)
-        if not hits:
-            return ""
-        parts: List[str] = []
+        pdf_parts: List[str] = []
         for h in hits:
             if h["kind"] == "curated_topic_knowledge":
                 pages_str = ", ".join(str(p) for p in h.get("pages", [])[:8])
@@ -147,14 +146,35 @@ class EngineeringKnowledgeRetriever:
                     f"Formulas: {formulas_str}\n"
                     f"Common Pitfalls: {mistakes_str}"
                 )
-                parts.append(block)
+                pdf_parts.append(block)
             else:
-                parts.append(
+                pdf_parts.append(
                     f"[Page Reference: {h['source_pdf']} — p.{h['page']} ({h['chapter']})]\n"
                     f"{h['excerpt']}"
                 )
-        joined = "\n\n".join(parts)
-        return joined[:max_chars]
+        course_parts: List[str] = []
+        try:
+            course_match = match_question_to_course(query, topic, top_videos=2)
+            for m in course_match.get("matched_methods", [])[:1]:
+                course_parts.append(
+                    f"[Course Method {m['code']}: {m['title']} | Status: {m['implementation_status']}]\n"
+                    f"Summary: {m['method_summary']}"
+                )
+            for v in course_match.get("matched_videos", [])[:2]:
+                course_parts.append(
+                    f"[Tikle's Academy Playlist #{v['index']} ({v['duration']}): {v['title']} | Status: {v['implementation_status']} | URL: {v['url']}]"
+                )
+            if course_match.get("study_honesty_notice"):
+                course_parts.append(f"[Study Verification Disclosure] {course_match['study_honesty_notice']}")
+        except Exception:
+            pass
+        course_block = "\n\n".join(course_parts)
+        pdf_budget = max(400, max_chars - (len(course_block) + 2 if course_block else 0))
+        pdf_block = "\n\n".join(pdf_parts)[:pdf_budget]
+        sections = [s for s in (pdf_block, course_block) if s]
+        if not sections:
+            return ""
+        return "\n\n".join(sections)[:max_chars]
 
     def get_source_citations(self, topic: str) -> List[str]:
         entries = [e for e in self._repo.entries if e.topic == topic]
@@ -163,6 +183,12 @@ class EngineeringKnowledgeRetriever:
             p_list = e.page_numbers
             p_range = f"pp. {min(p_list)}–{max(p_list)}" if p_list else "extracted"
             cites.append(f"{e.source_pdf}, {e.chapter} ({p_range})")
+        try:
+            course_match = match_question_to_course(topic, topic, top_videos=2)
+            for v in course_match.get("matched_videos", [])[:2]:
+                cites.append(f"Tikle's Academy #{v['index']}: {v['title']} [{v['implementation_status']}] ({v['url']})")
+        except Exception:
+            pass
         return cites
 
 

@@ -17,10 +17,12 @@ import json
 import time
 from typing import Any, Dict, List, Optional
 from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
 
 from ..ai.parser import InterpretationResult, parse_ed_text_deterministic
 from ..geometry.multi_case import extract_sub_parts, compose_multi_case_solutions
 from ..geometry import GeometrySolution, dispatch_geometry_solver
+from ..knowledge.professor_course import match_question_to_course, record_candidate_knowledge
 from .intelligence import NVIDIA_ENGINEERING_INTELLIGENCE
 
 
@@ -64,6 +66,7 @@ class EgConstructionAgent:
         file_bytes: Optional[bytes] = None,
         mime_type: Optional[str] = None,
         filename: Optional[str] = None,
+        db: Optional[Session] = None,
     ) -> AgentPipelineResult:
         traces: List[AgentTrace] = []
 
@@ -80,8 +83,39 @@ class EgConstructionAgent:
 
         traces.append(AgentTrace(agent_name="DIMENSION_EXTRACTION_AGENT", status="ok" if not interp.missing_fields else "warning", duration_ms=1.0, summary=f"Extracted {len(interp.parameters)} parameters"))
 
-        if not interp.topic:
-            return AgentPipelineResult(interpretation=interp, solution=None, agent_traces=traces)
+        q_text = text or interp.extracted_text or ""
+        subtype = str(
+            interp.parameters.get("curve_type")
+            or interp.parameters.get("conic_type")
+            or interp.parameters.get("mode")
+            or interp.parameters.get("solid_type")
+            or ""
+        )
+        course_match = match_question_to_course(q_text, interp.topic, subtype=subtype, db=db)
+
+        if not interp.topic or interp.clarification_needed or interp.confidence_tier == "low":
+            if db is not None and q_text.strip():
+                cand = record_candidate_knowledge(
+                    db=db,
+                    topic=interp.topic or "unresolved",
+                    question_text=q_text,
+                    proposed_method=interp.detected_construction or "requires_clarification",
+                    parameters=interp.parameters,
+                    confidence_score=interp.confidence_tier or "low",
+                    verification_notes=interp.clarification_question or "Low confidence / unresolved specification quarantined.",
+                    source="agent_pipeline",
+                )
+                if cand:
+                    traces.append(
+                        AgentTrace(
+                            agent_name="CANDIDATE_QUARANTINE_AGENT",
+                            status="quarantined",
+                            duration_ms=0.5,
+                            summary=f"Logged {cand['candidate_id']} as CANDIDATE_UNVERIFIED",
+                        )
+                    )
+            if not interp.topic:
+                return AgentPipelineResult(interpretation=interp, solution=None, agent_traces=traces)
 
         # 4: GEOMETRY_CALCULATION_AGENT (handle multi-part (i)/(ii)/(iii) questions if present)
         t1 = time.perf_counter()
@@ -144,6 +178,37 @@ class EgConstructionAgent:
         traces.append(AgentTrace(agent_name="CONSTRUCTION_VALIDATION_AGENT", status="ok" if valid else "failed", duration_ms=0.3, summary="Verified Question-to-Solution consistency and non-empty 2D/3D output"))
 
         # 8: LEARNING_EXPLANATION_AGENT
+        expl = dict(sol.explanation or {})
+        expl["course_references"] = {
+            "matched_methods": [
+                {"code": m["code"], "title": m["title"], "implementation_status": m["implementation_status"]}
+                for m in course_match.get("matched_methods", [])
+            ],
+            "matched_videos": [
+                {
+                    "index": v["index"],
+                    "video_id": v["video_id"],
+                    "title": v["title"],
+                    "url": v["url"],
+                    "duration": v.get("duration", ""),
+                    "implementation_status": v.get("implementation_status", "NOT STUDIED"),
+                    "transcript_status": v.get("transcript_status", "unavailable_without_user_input"),
+                    "visual_analysis_status": v.get("visual_analysis_status", "unavailable_without_user_input"),
+                }
+                for v in course_match.get("matched_videos", [])
+            ],
+            "cycloid_course_record": course_match.get("cycloid_course_record"),
+            "study_honesty_notice": course_match.get("study_honesty_notice", ""),
+        }
+        sol.explanation = expl
+        traces.append(
+            AgentTrace(
+                agent_name="PROFESSOR_COURSE_MATCHER",
+                status="ok",
+                duration_ms=0.5,
+                summary=f"Matched {len(expl['course_references']['matched_videos'])} playlist video(s) & {len(expl['course_references']['matched_methods'])} A-Z method(s)",
+            )
+        )
         traces.append(AgentTrace(agent_name="LEARNING_EXPLANATION_AGENT", status="ok", duration_ms=0.2, summary=f"Prepared {len(sol.steps)} animated construction steps"))
 
         return AgentPipelineResult(

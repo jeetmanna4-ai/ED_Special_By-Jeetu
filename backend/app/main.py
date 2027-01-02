@@ -26,8 +26,14 @@ from .knowledge import (
     KNOWLEDGE_REPOSITORY,
     KNOWLEDGE_RETRIEVER,
     KnowledgeIngestionReport,
+    contribute_video_study_material,
+    get_playlist_inventory,
     ingest_pdf_into_repository,
+    list_az_course_methods,
+    list_candidate_knowledge,
     list_capabilities_summary,
+    match_question_to_course,
+    promote_candidate_knowledge,
     sync_capabilities_to_db,
 )
 from .nvidia import EG_CONSTRUCTION_AGENT, NVIDIA_ENGINEERING_INTELLIGENCE, nim_client
@@ -279,6 +285,98 @@ def knowledge_search(
     }
 
 
+class VideoStudyContributionRequest(BaseModel):
+    video_id: str = Field(..., min_length=4, max_length=32)
+    user_transcript: str = Field(default="", max_length=15000)
+    notes_text: str = Field(default="", max_length=4000)
+    artifact_summary: str = Field(default="", max_length=1000)
+    visual_studied: bool = False
+    implementation_status: Optional[str] = Field(default=None, max_length=48)
+
+
+class CandidatePromoteRequest(BaseModel):
+    promoted_by: str = Field(default="professor_verifier", min_length=2, max_length=96)
+    verification_notes: str = Field(default="", max_length=2000)
+
+
+@app.get("/api/knowledge/playlist")
+def get_playlist_knowledge(
+    topic: Optional[str] = Query(default=None, max_length=64),
+    status: Optional[str] = Query(default=None, max_length=48),
+    search: Optional[str] = Query(default=None, max_length=120),
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    db: Session = Depends(get_db),
+):
+    return get_playlist_inventory(
+        db=db,
+        topic=topic,
+        status=status,
+        search=search,
+        limit=limit,
+        offset=offset,
+    )
+
+
+@app.get("/api/knowledge/course-methods")
+def get_course_methods(
+    topic: Optional[str] = Query(default=None, max_length=64),
+    status: Optional[str] = Query(default=None, max_length=48),
+):
+    return list_az_course_methods(topic=topic, status=status)
+
+
+@app.post("/api/knowledge/contribute-video-notes")
+def post_video_study_contribution(
+    request: Request,
+    req: VideoStudyContributionRequest,
+    db: Session = Depends(get_db),
+):
+    if settings.is_production or (settings.ADMIN_API_KEY or "").strip():
+        require_admin_access(request)
+    try:
+        return contribute_video_study_material(
+            db=db,
+            video_id=req.video_id.strip(),
+            user_transcript=req.user_transcript,
+            notes_text=req.notes_text,
+            artifact_summary=req.artifact_summary,
+            visual_studied=req.visual_studied,
+            implementation_status=req.implementation_status,
+        )
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=scrub_sensitive_text(str(ve), max_len=160))
+
+
+@app.get("/api/knowledge/candidates")
+def get_candidate_knowledge(
+    status: Optional[str] = Query(default=None, max_length=48),
+    limit: int = Query(default=50, ge=1, le=200),
+    db: Session = Depends(get_db),
+):
+    return {"candidates": list_candidate_knowledge(db=db, status=status, limit=limit)}
+
+
+@app.post("/api/knowledge/candidates/{candidate_id}/promote")
+def promote_candidate_record(
+    request: Request,
+    candidate_id: str = Path(..., min_length=4, max_length=96),
+    req: CandidatePromoteRequest = CandidatePromoteRequest(),
+    db: Session = Depends(get_db),
+):
+    if settings.is_production or (settings.ADMIN_API_KEY or "").strip():
+        require_admin_access(request)
+    try:
+        return promote_candidate_knowledge(
+            db=db,
+            candidate_id=candidate_id,
+            promoted_by=req.promoted_by,
+            verification_notes=req.verification_notes,
+        )
+    except ValueError as ve:
+        raise HTTPException(status_code=404, detail=scrub_sensitive_text(str(ve), max_len=160))
+
+
 @app.post("/api/knowledge/ingest", response_model=KnowledgeIngestionReport)
 async def ingest_knowledge_pdf(
     request: Request,
@@ -308,7 +406,7 @@ async def ingest_knowledge_pdf(
 
 
 @app.post("/api/solve", response_model=GeometrySolution)
-def solve_geometry(req: SolveRequest):
+def solve_geometry(req: SolveRequest, db: Session = Depends(get_db)):
     from .geometry import dispatch_geometry_solver
     from .geometry.multi_case import extract_sub_parts, compose_multi_case_solutions
 
@@ -335,7 +433,36 @@ def solve_geometry(req: SolveRequest):
                     c_sol, _ = EG_CONSTRUCTION_AGENT.execute_geometry_solver("solids", sub_p)
                     case_sols.append((marker, body, c_sol))
                 return compose_multi_case_solutions(case_sols[0][2].title, case_sols)
-        return dispatch_geometry_solver(t, p)
+        sol = dispatch_geometry_solver(t, p)
+        subtype = str(p.get("curve_type") or p.get("conic_type") or p.get("mode") or p.get("solid_type") or "")
+        cmatch = match_question_to_course(req.question_text or sol.title, t, subtype=subtype, db=db)
+        expl = dict(sol.explanation or {})
+        expl.setdefault(
+            "course_references",
+            {
+                "matched_methods": [
+                    {"code": m["code"], "title": m["title"], "implementation_status": m["implementation_status"]}
+                    for m in cmatch.get("matched_methods", [])
+                ],
+                "matched_videos": [
+                    {
+                        "index": v["index"],
+                        "video_id": v["video_id"],
+                        "title": v["title"],
+                        "url": v["url"],
+                        "duration": v.get("duration", ""),
+                        "implementation_status": v.get("implementation_status", "NOT STUDIED"),
+                        "transcript_status": v.get("transcript_status", "unavailable_without_user_input"),
+                        "visual_analysis_status": v.get("visual_analysis_status", "unavailable_without_user_input"),
+                    }
+                    for v in cmatch.get("matched_videos", [])
+                ],
+                "cycloid_course_record": cmatch.get("cycloid_course_record"),
+                "study_honesty_notice": cmatch.get("study_honesty_notice", ""),
+            },
+        )
+        sol.explanation = expl
+        return sol
     except ValueError as ve:
         raise HTTPException(status_code=422, detail=scrub_sensitive_text(str(ve), max_len=160))
 
@@ -373,6 +500,7 @@ async def nvidia_construct(
     request: Request,
     text: Optional[str] = Form(default=None, max_length=6000),
     file: Optional[UploadFile] = File(default=None),
+    db: Session = Depends(get_db),
 ):
     file_bytes, mime_type, filename = await _read_validated_upload(request, file)
     return await EG_CONSTRUCTION_AGENT.run_pipeline(
@@ -380,6 +508,7 @@ async def nvidia_construct(
         file_bytes=file_bytes,
         mime_type=mime_type,
         filename=filename,
+        db=db,
     )
 
 

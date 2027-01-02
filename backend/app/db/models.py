@@ -80,3 +80,69 @@ class TopicCapability(Base):
     test_status = Column(String(48), nullable=False)
     spec_json = Column(JSON, nullable=False, default=dict)
     updated_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+
+
+class PlaylistVideoRecord(Base):
+    """Inventory and honest study/implementation state for playlist videos."""
+
+    __tablename__ = "playlist_video_records"
+
+    id = Column(Integer, primary_key=True, index=True)
+    playlist_id = Column(
+        String(64),
+        nullable=False,
+        index=True,
+        default="PLDN15nk5uLiD3MEUiqsYPnZOHcVu7um6_",
+    )
+    video_index = Column(Integer, nullable=False, index=True)
+    video_id = Column(String(32), nullable=False, unique=True, index=True)
+    title = Column(String(500), nullable=False)
+    url = Column(String(500), nullable=False)
+    duration = Column(String(32), nullable=False, default="")
+    main_topic = Column(String(64), nullable=False, index=True)
+    subtopics_json = Column(JSON, nullable=False, default=list)
+    transcript_status = Column(
+        String(64),
+        nullable=False,
+        default="unavailable_without_user_input",
+    )
+    visual_analysis_status = Column(
+        String(64),
+        nullable=False,
+        default="unavailable_without_user_input",
+    )
+    implementation_status = Column(
+        String(48),
+        nullable=False,
+        index=True,
+        default="NOT STUDIED",
+    )
+    notes_text = Column(Text, nullable=False, default="")
+    user_transcript = Column(Text, nullable=False, default="")
+    studied_artifacts_json = Column(JSON, nullable=False, default=list)
+    updated_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+
+
+class CandidateKnowledgeRecord(Base):
+    """Quarantined candidate methods awaiting verification before promotion."""
+
+    __tablename__ = "candidate_knowledge_records"
+
+    id = Column(Integer, primary_key=True, index=True)
+    candidate_id = Column(String(96), nullable=False, unique=True, index=True)
+    topic = Column(String(64), nullable=False, index=True)
+    question_text = Column(Text, nullable=False)
+    proposed_method = Column(String(255), nullable=False, default="")
+    parameters_json = Column(JSON, nullable=False, default=dict)
+    verification_notes = Column(Text, nullable=False, default="")
+    confidence_score = Column(String(32), nullable=False, default="low")
+    promotion_status = Column(
+        String(48),
+        nullable=False,
+        index=True,
+        default="CANDIDATE_UNVERIFIED",
+    )
+    source = Column(String(64), nullable=False, default="novel_question_pipeline")
+    promoted_by = Column(String(96), nullable=False, default="")
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+    updated_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))

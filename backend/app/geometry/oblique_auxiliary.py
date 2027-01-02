@@ -235,3 +235,200 @@ def solve_auxiliary_projection(
         },
         validated=True,
     )
+
+
+def solve_perspective_projection(
+    perspective_type: Literal["one_point", "two_point"] = "two_point",
+    length: float = 45.0,
+    width: float = 30.0,
+    height: float = 35.0,
+    eye_height: float = 55.0,
+    station_dist: float = 80.0,
+    object_angle_deg: float = 30.0,
+) -> GeometrySolution:
+    """
+    Ch 19 (N.D. Bhatt / L.C. Mott): Visual-Ray & Vanishing-Point Perspective Projection
+    of a rectangular block resting on the Ground Plane behind Picture Plane (PP).
+    """
+    L = max(15.0, length)
+    W = max(15.0, width)
+    H = max(15.0, height)
+    H_eye = max(H + 10.0, eye_height)
+    d_s = max(40.0, station_dist)
+
+    is_two_point = perspective_type != "one_point"
+    alpha_deg = max(15.0, min(65.0, object_angle_deg)) if is_two_point else 0.0
+    alpha = math.radians(alpha_deg)
+
+    # Sheet vertical coordinates: Ground Line GL at y_gl, Horizon Line HL at y_hl = y_gl + H_eye,
+    # Picture Plane edge PP at y_pp above HL, Plan behind PP (y > y_pp), Station Point SP in front.
+    y_gl = -75.0
+    y_hl = y_gl + H_eye
+    y_pp = 45.0
+    offset_behind_pp = 6.0 if is_two_point else 10.0
+    y_sp = y_pp - d_s
+    x_sp = 0.0
+
+    # Plan corners A (closest front corner), B (along L at alpha), C (back), D (along W at alpha+90)
+    if is_two_point:
+        ax, ay = 0.0, y_pp + offset_behind_pp
+    else:
+        ax, ay = -L / 2.0, y_pp + offset_behind_pp
+
+    u1 = (math.cos(alpha), math.sin(alpha))
+    u2 = (-math.sin(alpha), math.cos(alpha))
+    bx, by = ax + L * u1[0], ay + L * u1[1]
+    dx, dy = ax + W * u2[0], ay + W * u2[1]
+    cx, cy = bx + W * u2[0], by + W * u2[1]
+
+    plan_pts = [
+        ("a", ax, ay),
+        ("b", bx, by),
+        ("c", cx, cy),
+        ("d", dx, dy),
+    ]
+
+    def _project_pt(px: float, py: float, pz: float) -> List[float]:
+        t = d_s / max(1e-6, (py - y_sp))
+        xp = x_sp + t * (px - x_sp)
+        # In perspective drawing, Ground Line corresponds to z=0, HL to z=H_eye
+        zp = y_gl + H_eye + t * (pz - H_eye)
+        return [round(xp, 2), round(zp, 2)]
+
+    base_p = [_project_pt(px, py, 0.0) for _, px, py in plan_pts]
+    top_p = [_project_pt(px, py, H) for _, px, py in plan_pts]
+
+    # Exact Vanishing Points on HL
+    vps: List[tuple[str, float, float]] = []
+    if is_two_point:
+        x_vpr = x_sp + d_s / max(1e-4, math.tan(alpha))
+        x_vpl = x_sp - d_s * math.tan(alpha)
+        vps = [("VP2", round(x_vpr, 2), round(y_hl, 2)), ("VP1", round(x_vpl, 2), round(y_hl, 2))]
+    else:
+        vps = [("VP", round(x_sp, 2), round(y_hl, 2))]
+
+    span_x = max([abs(v[1]) for v in vps] + [abs(p[0]) for p in base_p] + [L, W, 75.0]) + 18.0
+    projections_2d: List[Projection2DElement] = [
+        # PP, HL, GL reference horizontal lines
+        Projection2DElement(kind="line", view="front", data={"start": [-span_x, y_pp], "end": [span_x, y_pp], "style": "dash_dot", "color": "#0ea5e9"}, step=1),
+        Projection2DElement(kind="text", view="front", data={"pos": [span_x - 14, y_pp + 4], "text": "PP", "color": "#0ea5e9"}, step=1),
+        Projection2DElement(kind="line", view="front", data={"start": [-span_x, y_hl], "end": [span_x, y_hl], "style": "dash_dot", "color": "#d97706"}, step=1),
+        Projection2DElement(kind="text", view="front", data={"pos": [span_x - 14, y_hl + 4], "text": "HL", "color": "#d97706"}, step=1),
+        Projection2DElement(kind="line", view="front", data={"start": [-span_x, y_gl], "end": [span_x, y_gl], "style": "solid", "color": "#64748b"}, step=1),
+        Projection2DElement(kind="text", view="front", data={"pos": [span_x - 14, y_gl - 6], "text": "GL", "color": "#64748b"}, step=1),
+        # Plan polygon above PP
+        Projection2DElement(
+            kind="polygon",
+            view="front",
+            data={"points": [[round(p[1], 2), round(p[2], 2)] for p in plan_pts], "color": "#38bdf8", "fill": "rgba(56,189,248,0.12)"},
+            step=1,
+        ),
+        # Station point SP
+        Projection2DElement(kind="point", view="front", data={"pos": [x_sp, y_sp], "label": "SP", "color": "#ef4444"}, step=1),
+    ]
+
+    for lbl, px, py in plan_pts:
+        t_pp = d_s / max(1e-6, (py - y_sp))
+        x_pierce = round(x_sp + t_pp * (px - x_sp), 2)
+        projections_2d.append(Projection2DElement(kind="point", view="front", data={"pos": [round(px, 2), round(py, 2)], "label": lbl, "color": "#38bdf8"}, step=1))
+        # Visual ray SP -> plan corner
+        projections_2d.append(Projection2DElement(kind="line", view="front", data={"start": [x_sp, y_sp], "end": [round(px, 2), round(py, 2)], "style": "projector", "color": "#94a3b8"}, step=2))
+        # Piercing projector PP -> base perspective corner
+        projections_2d.append(Projection2DElement(kind="line", view="front", data={"start": [x_pierce, y_pp], "end": [x_pierce, base_p[plan_pts.index((lbl, px, py))][1]], "style": "projector", "color": "#94a3b8"}, step=2))
+
+    # Draw Vanishing Point construction rays from SP to PP and dropped to HL
+    for v_lbl, vx, vy in vps:
+        projections_2d.append(Projection2DElement(kind="line", view="front", data={"start": [x_sp, y_sp], "end": [vx, y_pp], "style": "dashed", "color": "#f59e0b"}, step=2))
+        projections_2d.append(Projection2DElement(kind="line", view="front", data={"start": [vx, y_pp], "end": [vx, vy], "style": "projector", "color": "#f59e0b"}, step=2))
+        projections_2d.append(Projection2DElement(kind="point", view="front", data={"pos": [vx, vy], "label": v_lbl, "color": "#f59e0b"}, step=2))
+
+    # Converging guide lines from front edge to VPs + final perspective prism edges
+    # Edge 2 (B-C) & Edge 3 (C-D) back corners are hidden behind faces (0-1 and 0-3 visible)
+    hidden_verts = {2}
+    for i in range(4):
+        j = (i + 1) % 4
+        base_hidden = (i in hidden_verts) or (j in hidden_verts)
+        vert_hidden = i in hidden_verts
+        projections_2d.append(
+            Projection2DElement(kind="line", view="front", data={"start": base_p[i], "end": base_p[j], "style": "dashed" if base_hidden else "solid", "color": "#64748b" if base_hidden else "#1e293b"}, step=3)
+        )
+        projections_2d.append(
+            Projection2DElement(kind="line", view="front", data={"start": top_p[i], "end": top_p[j], "style": "solid", "color": "#1e293b"}, step=3)
+        )
+        projections_2d.append(
+            Projection2DElement(kind="line", view="front", data={"start": base_p[i], "end": top_p[i], "style": "dashed" if vert_hidden else "solid", "color": "#64748b" if vert_hidden else "#1e293b"}, step=3)
+        )
+        projections_2d.append(
+            Projection2DElement(kind="point", view="front", data={"pos": top_p[i], "label": f"{plan_pts[i][0].upper()}'", "color": "#1e293b"}, step=3)
+        )
+
+    # 3D solid centered near origin for 3D interactive preview
+    verts_3d = [
+        [round(ax - cx * 0.5, 2), round(ay - cy * 0.5, 2), 0.0],
+        [round(bx - cx * 0.5, 2), round(by - cy * 0.5, 2), 0.0],
+        [round(cx * 0.5, 2), round(cy * 0.5, 2), 0.0],
+        [round(dx - cx * 0.5, 2), round(dy - cy * 0.5, 2), 0.0],
+    ]
+    # Center around origin cleanly using actual corner coordinates
+    cx_m = (ax + bx + cx + dx) / 4.0
+    cy_m = (ay + by + cy + dy) / 4.0
+    verts_3d = [[round(px - cx_m, 2), round(py - cy_m, 2), 0.0] for _, px, py in plan_pts] + [
+        [round(px - cx_m, 2), round(py - cy_m, 2), H] for _, px, py in plan_pts
+    ]
+    edges_3d = [[0, 1], [1, 2], [2, 3], [3, 0], [4, 5], [5, 6], [6, 7], [7, 4], [0, 4], [1, 5], [2, 6], [3, 7]]
+    faces_3d = [[0, 1, 2, 3], [4, 7, 6, 5], [0, 1, 5, 4], [1, 2, 6, 5], [2, 3, 7, 6], [3, 0, 4, 7]]
+    solids = [
+        GeometrySolid(
+            id="perspective_block",
+            solid_type="prism",
+            vertices=verts_3d,
+            faces=faces_3d,
+            edges=edges_3d,
+            color="#38bdf8",
+            opacity=0.35,
+            step=1,
+        )
+    ]
+
+    p_label = "Two-Point (Angular)" if is_two_point else "One-Point (Parallel)"
+    steps = [
+        ConstructionStep(
+            step=1,
+            title="Set Picture Plane (PP), HL, GL & Station Point (SP)",
+            description=f"Draw PP, top view ({L:.0f}x{W:.0f} mm) at {alpha_deg:.0f} deg, GL and HL at eye height {H_eye:.0f} mm, with SP {d_s:.0f} mm in front of PP.",
+        ),
+        ConstructionStep(
+            step=2,
+            title="Locate Vanishing Points & Visual-Ray Piercings",
+            description="Draw rays from SP parallel to base edges onto PP and project vertically onto HL to obtain vanishing point(s); draw visual rays SP->a,b,c,d.",
+        ),
+        ConstructionStep(
+            step=3,
+            title="Construct Perspective View Using Vanishing Rays",
+            description=f"Transfer true vertical height H={H:.0f} mm near PP, project receding base and top edges to vanishing point(s), and mark hidden rear edges dashed.",
+        ),
+    ]
+    calculations = [
+        CalculationResult(label="Perspective Type", value=p_label, unit=""),
+        CalculationResult(label="Eye Height (HL above GL)", value=f"{H_eye:.1f}", unit="mm"),
+        CalculationResult(label="Station Distance (SP to PP)", value=f"{d_s:.1f}", unit="mm"),
+        CalculationResult(label="Vanishing Points", value=", ".join(v[0] for v in vps), unit="on HL"),
+    ]
+    return GeometrySolution(
+        topic="oblique_auxiliary",
+        title=f"{p_label} Perspective Projection ({L:.0f}x{W:.0f}x{H:.0f} mm)",
+        method=f"{p_label} Perspective (Visual-Ray & Vanishing Point)",
+        instruments=["Drawing Board & T-Square", "Set Square (30/60)", "Scale (mm)"],
+        bounds_mm=max(140.0, span_x + 25.0),
+        solids=solids,
+        projections_2d=projections_2d,
+        steps=steps,
+        calculations=calculations,
+        explanation={
+            "interpretation": f"{p_label} perspective projection of rectangular block.",
+            "given": f"L={L} mm, W={W} mm, H={H} mm, Eye Height={H_eye} mm, SP distance={d_s} mm, PP angle={alpha_deg:.0f} deg.",
+            "concept": "Visual rays from Station Point SP pierce Picture Plane PP; parallel receding edges converge onto Vanishing Points located on the Horizon Line HL.",
+            "exam_answer": f"{p_label} perspective view constructed with exact vanishing point(s) ({', '.join(v[0] for v in vps)}) and dashed hidden edges.",
+        },
+        validated=True,
+    )
