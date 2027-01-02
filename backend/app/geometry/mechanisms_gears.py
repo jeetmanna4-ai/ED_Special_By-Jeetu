@@ -358,6 +358,11 @@ def solve_fastener_joint(
             Projection2DElement(kind="line", view="front", data={"start": [x0 - 6, depth_d / 2.0 + H_tri * 0.125], "end": [x0 + pitches * P + 6, depth_d / 2.0 + H_tri * 0.125], "style": "dashed", "color": "#94a3b8"}, step=1),
             Projection2DElement(kind="line", view="front", data={"start": [x0 - 6, -depth_d / 2.0], "end": [x0 + pitches * P + 6, -depth_d / 2.0], "style": "dashed", "color": "#94a3b8"}, step=1),
             Projection2DElement(kind="dimension", view="front", data={"start": [x0 + P * 0.5, depth_d / 2.0 + 4], "end": [x0 + P * 1.5, depth_d / 2.0 + 4], "label": f"Pitch P = {P:.1f} mm (60 deg V)", "offset": 8}, step=3),
+            Projection2DElement(kind="point", view="front", data={"pos": profile[0], "label": "A", "color": "#0F172A"}, step=2),
+            Projection2DElement(kind="point", view="front", data={"pos": profile[1], "label": "B", "color": "#0F172A"}, step=2),
+            Projection2DElement(kind="point", view="front", data={"pos": profile[2], "label": "C", "color": "#0F172A"}, step=2),
+            Projection2DElement(kind="point", view="front", data={"pos": profile[3], "label": "D", "color": "#0F172A"}, step=2),
+            Projection2DElement(kind="point", view="front", data={"pos": profile[5], "label": "E", "color": "#0F172A"}, step=2),
         ])
         steps = [
             ConstructionStep(step=1, title="Calculate Fundamental Triangle Height H = 0.866P", description=f"For pitch P = {P:.1f} mm, triangle height H = {H_tri:.2f} mm and 60 deg flank angle."),

@@ -88,6 +88,13 @@ def solve_development(
         projections_2d.append(Projection2DElement(kind="line", view="front", data={"start": fv_2d_pts[e[0]], "end": fv_2d_pts[e[1]], "style": "dashed", "color": "#f472b6"}, step=3))
     for e in vis_fv:
         projections_2d.append(Projection2DElement(kind="line", view="front", data={"start": fv_2d_pts[e[0]], "end": fv_2d_pts[e[1]], "style": "solid", "color": "#f472b6"}, step=3))
+    dev_pt_step = max(1, len(fv_2d_pts) // 8)
+    for vi in range(0, len(fv_2d_pts), dev_pt_step):
+        v_lbl = chr(97 + vi) if len(fv_2d_pts) <= 13 else str(vi + 1)
+        if ("pyramid" in st or "cone" in st or "tetra" in st) and vi == len(fv_2d_pts) - 1:
+            v_lbl = "o"
+        projections_2d.append(Projection2DElement(kind="point", view="top", data={"pos": tv_2d_pts[vi], "label": f"tv_{v_lbl}", "color": "#047857"}, step=2))
+        projections_2d.append(Projection2DElement(kind="point", view="front", data={"pos": fv_2d_pts[vi], "label": f"tv_{v_lbl}'", "color": "#BE185D"}, step=3))
     projections_2d.append(Projection2DElement(kind="dimension", view="front", data={"start": [max_fx, 0.0], "end": [max_fx, height], "label": f"{height:.0f} mm", "offset": 16}, step=3))
     projections_2d.append(Projection2DElement(kind="dimension", view="top", data={"start": [min_fx, min_ty], "end": [max_fx, min_ty], "label": f"Ø{base_size:.0f} mm" if ("cone" in st or "cylinder" in st) else f"{base_size:.0f} mm", "offset": 14}, step=4))
 

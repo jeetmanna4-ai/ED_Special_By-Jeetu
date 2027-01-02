@@ -153,9 +153,13 @@ def solve_isometric_orthographic(
         Projection2DElement(kind="point", view="front", data={"pos": [round(max_fx, 2), round(max_fy, 2)], "label": "C'", "color": "#0F172A"}, step=4),
         Projection2DElement(kind="point", view="front", data={"pos": [round(min_fx, 2), round(max_fy, 2)], "label": "D'", "color": "#0F172A"}, step=4),
         Projection2DElement(kind="point", view="top", data={"pos": [round(min_tx, 2), round(min_ty, 2)], "label": "A", "color": "#0F172A"}, step=5),
+        Projection2DElement(kind="point", view="top", data={"pos": [round(max_fx, 2), round(min_ty, 2)], "label": "B", "color": "#0F172A"}, step=5),
         Projection2DElement(kind="point", view="top", data={"pos": [round(max_fx, 2), round(max_ty, 2)], "label": "C", "color": "#0F172A"}, step=5),
+        Projection2DElement(kind="point", view="top", data={"pos": [round(min_tx, 2), round(max_ty, 2)], "label": "D", "color": "#0F172A"}, step=5),
         Projection2DElement(kind="point", view="side", data={"pos": [round(min_sx, 2), round(min_sy, 2)], "label": "A''", "color": "#0F172A"}, step=6),
+        Projection2DElement(kind="point", view="side", data={"pos": [round(max_sx, 2), round(min_sy, 2)], "label": "B''", "color": "#0F172A"}, step=6),
         Projection2DElement(kind="point", view="side", data={"pos": [round(max_sx, 2), round(max_sy, 2)], "label": "C''", "color": "#0F172A"}, step=6),
+        Projection2DElement(kind="point", view="side", data={"pos": [round(min_sx, 2), round(max_sy, 2)], "label": "D''", "color": "#0F172A"}, step=6),
     ])
 
     steps = [

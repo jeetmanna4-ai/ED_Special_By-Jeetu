@@ -339,11 +339,9 @@ function HeroScene({
           gapSize={0.09}
         />
 
-        {/* Reference Labels (Zero-Suspense Transparent Sprites) */}
+        {/* Reference Labels (Zero-Suspense Transparent Sprites, Label-Free Endpoints) */}
         <SpriteLabel3D position={[2.1, -1.0, 2.1]} text="HP" color="#047857" fontSize={0.22} />
         <SpriteLabel3D position={[2.1, 2.45, -1.62]} text="VP" color="#BE185D" fontSize={0.22} />
-        <SpriteLabel3D position={[-2.35, -1.0, -1.62]} text="X" color="#0F172A" fontSize={0.2} />
-        <SpriteLabel3D position={[2.35, -1.0, -1.62]} text="Y" color="#0F172A" fontSize={0.2} />
         <SpriteLabel3D position={[0, 1.85, 0.18]} text="Axis θ = 45°" color="#1D4ED8" fontSize={0.21} />
       </group>
     </>

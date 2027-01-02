@@ -21,6 +21,7 @@ import type { OrbitControls as OrbitControlsImpl } from "three-stdlib";
 import { RotateCcw, MousePointer } from "lucide-react";
 import { CanvasErrorBoundary, SpriteLabel3D } from "./Canvas3DSafe";
 import { AnimationController } from "@/lib/constructionTimeline";
+import { assignPointColours, sanitizeDimensionLabel } from "@/lib/pointColors";
 import {
   GeometrySolution,
   Point3D,
@@ -465,6 +466,8 @@ const RollingCurveWheel3D = React.memo(function RollingCurveWheel3D({
   playbackSpeed,
   rollingEnabled,
   telemetryRef,
+  centerHex = "#EA580C",
+  tracingHex = "#059669",
 }: {
   anim: RollingAnimMeta;
   currentStep: number;
@@ -473,6 +476,8 @@ const RollingCurveWheel3D = React.memo(function RollingCurveWheel3D({
   playbackSpeed: number;
   rollingEnabled: boolean;
   telemetryRef: React.RefObject<HTMLDivElement | null>;
+  centerHex?: string;
+  tracingHex?: string;
 }) {
   const wheelGroupRef = useRef<THREE.Group | null>(null);
   const wheelSpinGroupRef = useRef<THREE.Group | null>(null);
@@ -700,12 +705,12 @@ const RollingCurveWheel3D = React.memo(function RollingCurveWheel3D({
           )}
           <mesh position={[0, 0, wheelDepth * 0.56]}>
             <sphereGeometry args={[Math.max(1.4, wheelDepth * 0.34), 16, 16]} />
-            <meshStandardMaterial color="#EA580C" roughness={0.3} />
+            <meshStandardMaterial color={centerHex} roughness={0.3} />
           </mesh>
           {/* Tracing Point P attached to disc circumference */}
           <mesh position={[dPt, 0, wheelDepth * 0.58]}>
             <sphereGeometry args={[Math.max(1.8, wheelDepth * 0.42), 20, 20]} />
-            <meshStandardMaterial color="#059669" roughness={0.22} />
+            <meshStandardMaterial color={tracingHex} roughness={0.22} />
           </mesh>
         </group>
       </group>
@@ -1059,6 +1064,24 @@ export const Viewport3D = React.memo(
       () => AnimationController.computeFrameState(solution, currentStep),
       [solution, currentStep]
     );
+    const pointColorRegistry = useMemo(
+      () => assignPointColours(solution),
+      [solution]
+    );
+    const visible3DPointsWithColors = useMemo(() => {
+      if (!solution) return [];
+      return solution.points
+        .filter((pt) => animState3D.visiblePointIds.has(pt.id))
+        .map((pt) => ({
+          pt,
+          assigned: pointColorRegistry.getFor3DPoint(pt.label, pt.position),
+        }));
+    }, [solution, animState3D.visiblePointIds, pointColorRegistry]);
+    const legend3DEntries = useMemo(() => {
+      if (visible3DPointsWithColors.length === 0) return [];
+      const ids = new Set(visible3DPointsWithColors.map((item) => item.assigned.canonicalId));
+      return pointColorRegistry.get3DLegendEntries(ids);
+    }, [visible3DPointsWithColors, pointColorRegistry]);
 
     const labelScale = Math.max(2.4, Math.min(3.6, bounds * 0.026));
     const isPlanarVpTopic = Boolean(
@@ -1218,7 +1241,7 @@ export const Viewport3D = React.memo(
                   </group>
                 )}
 
-                {/* Step 1+: XY Reference Line */}
+                {/* Step 1+: XY Reference Line (Label-Free) */}
                 {visibility.xy && currentStep >= 1 && (
                   <group>
                     <Line
@@ -1229,12 +1252,6 @@ export const Viewport3D = React.memo(
                       color="#0F172A"
                       lineWidth={2.0}
                     />
-                    {visibility.labels && (
-                      <>
-                        <Label3D position={[-planeSize * 0.48, 3.2, 0]} text="X" color="#0F172A" fontSize={labelScale * 1.1} />
-                        <Label3D position={[planeSize * 0.48, 3.2, 0]} text="Y" color="#0F172A" fontSize={labelScale * 1.1} />
-                      </>
-                    )}
                   </group>
                 )}
 
@@ -1259,6 +1276,8 @@ export const Viewport3D = React.memo(
                         playbackSpeed={playbackSpeed}
                         rollingEnabled={rollingEnabled}
                         telemetryRef={rollingTelemetryRef}
+                        centerHex={pointColorRegistry.getFor3DPoint("C0").hex}
+                        tracingHex={pointColorRegistry.getFor3DPoint("P0").hex}
                       />
                     )}
                     {solution.solids
@@ -1320,12 +1339,10 @@ export const Viewport3D = React.memo(
                         );
                       })}
 
-                    {solution.points
-                      .filter((pt) => animState3D.visiblePointIds.has(pt.id))
-                      .map((pt) => {
+                    {visible3DPointsWithColors.map(({ pt, assigned }) => {
                         const pos = edToThree(pt.position);
                         const isPtHovered = hoveredPointId === pt.id;
-                        const ptColor = resolveColorOnWhite(pt.color, "#2563EB");
+                        const ptRadius = Math.min(pt.radius * 0.9, bounds * 0.022);
                         return (
                           <group key={pt.id} position={pos}>
                             <mesh
@@ -1333,7 +1350,7 @@ export const Viewport3D = React.memo(
                                 e.stopPropagation();
                                 setHoveredPointId(pt.id);
                                 setHoverInfo(
-                                  `Point ${pt.label} (${pt.position[0].toFixed(1)}, ${pt.position[1].toFixed(1)}, ${pt.position[2].toFixed(1)} mm)`
+                                  `${assigned.colorName} = ${assigned.pointDisplay} (${pt.position[0].toFixed(1)}, ${pt.position[1].toFixed(1)}, ${pt.position[2].toFixed(1)} mm)`
                                 );
                               }}
                               onPointerOut={() => {
@@ -1343,24 +1360,16 @@ export const Viewport3D = React.memo(
                             >
                               <sphereGeometry
                                 args={[
-                                  isPtHovered ? pt.radius * 1.35 : pt.radius * 0.9,
+                                  isPtHovered ? ptRadius * 1.38 : ptRadius,
                                   20,
                                   20,
                                 ]}
                               />
                               <meshStandardMaterial
-                                color={ptColor}
-                                roughness={0.3}
+                                color={assigned.hex}
+                                roughness={0.25}
                               />
                             </mesh>
-                            {visibility.labels && (
-                              <Label3D
-                                position={[2.4, 2.8, 0]}
-                                text={pt.label}
-                                color="#0F172A"
-                                fontSize={labelScale}
-                              />
-                            )}
                           </group>
                         );
                       })}
@@ -1406,23 +1415,10 @@ export const Viewport3D = React.memo(
                                 gapSize={2}
                               />
                               <Line points={[sOff, eOff]} color="#B45309" lineWidth={1.4} />
-                              <Label3D position={mid} text={d.label} color="#0F172A" fontSize={labelScale * 0.95} />
+                              <Label3D position={mid} text={sanitizeDimensionLabel(d.label)} color="#0F172A" fontSize={labelScale * 0.95} />
                             </group>
                           );
                         })}
-
-                    {visibility.labels &&
-                      solution.labels
-                        .filter((lbl) => animState3D.visibleLabelIds.has(lbl.id))
-                        .map((lbl) => (
-                          <Label3D
-                            key={lbl.id}
-                            position={edToThree(lbl.position)}
-                            text={lbl.text}
-                            color="#0F172A"
-                            fontSize={labelScale * 0.9}
-                          />
-                        ))}
                   </group>
                 )}
               </group>
@@ -1432,41 +1428,66 @@ export const Viewport3D = React.memo(
           </React.Suspense>
         </CanvasErrorBoundary>
 
-        {/* Top-Left Hover Inspection HUD */}
-        {hoverInfo && (
-          <div className="absolute top-2 left-2 max-w-[calc(100%-6rem)] truncate px-2.5 py-1 rounded-md bg-[#EFF6FF] border border-[#93C5FD] text-[10.5px] sm:text-[11px] font-mono text-[#1D4ED8] shadow-sm pointer-events-none">
-            {hoverInfo}
-          </div>
-        )}
-
-        {/* Top-Right Cursor Tilt Toggle & Reset */}
+        {/* Top-Left Camera Controls & Hover Inspection HUD */}
         <div
-          className="absolute top-2 right-2 flex items-center gap-1"
+          className="absolute top-2 left-2 flex flex-col items-start gap-1.5 max-w-[calc(100%-12rem)]"
           onPointerDown={(e) => e.stopPropagation()}
         >
-          <button
-            type="button"
-            onClick={() => setCursorTiltEnabled((v) => !v)}
-            className={`min-h-[28px] px-2 py-1 rounded-md border text-[10px] font-mono flex items-center gap-1 transition-colors shadow-2xs ${
-              cursorTiltEnabled
-                ? "bg-[#2563EB] text-white border-[#2563EB]"
-                : "bg-white/95 text-[#475569] border-[#E2E8F0] hover:text-[#1D4ED8]"
-            }`}
-            title="Toggle Smooth Mouse-Cursor Angle Response"
-          >
-            <MousePointer className="w-3 h-3" />
-            <span className="hidden sm:inline">Cursor Tilt</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => triggerCameraView("iso")}
-            className="min-h-[28px] min-w-[28px] inline-flex items-center justify-center p-1.5 rounded-md bg-white/95 hover:bg-[#EFF6FF] border border-[#E2E8F0] hover:border-[#93C5FD] text-[#0F172A] hover:text-[#2563EB] shadow-2xs transition-colors"
-            title="Reset Camera View (Or Double-Click)"
-            aria-label="Reset Camera View"
-          >
-            <RotateCcw className="w-3.5 h-3.5" />
-          </button>
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => setCursorTiltEnabled((v) => !v)}
+              className={`min-h-[28px] px-2 py-1 rounded-md border text-[10px] font-mono flex items-center gap-1 transition-colors shadow-2xs ${
+                cursorTiltEnabled
+                  ? "bg-[#2563EB] text-white border-[#2563EB]"
+                  : "bg-white/95 text-[#475569] border-[#E2E8F0] hover:text-[#1D4ED8]"
+              }`}
+              title="Toggle Smooth Mouse-Cursor Angle Response"
+            >
+              <MousePointer className="w-3 h-3" />
+              <span className="hidden sm:inline">Cursor Tilt</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => triggerCameraView("iso")}
+              className="min-h-[28px] min-w-[28px] inline-flex items-center justify-center p-1.5 rounded-md bg-white/95 hover:bg-[#EFF6FF] border border-[#E2E8F0] hover:border-[#93C5FD] text-[#0F172A] hover:text-[#2563EB] shadow-2xs transition-colors"
+              title="Reset Camera View (Or Double-Click)"
+              aria-label="Reset Camera View"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+            </button>
+          </div>
+          {hoverInfo && (
+            <div className="max-w-full truncate px-2.5 py-1 rounded-md bg-[#EFF6FF] border border-[#93C5FD] text-[10.5px] sm:text-[11px] font-mono text-[#1D4ED8] shadow-sm pointer-events-none">
+              {hoverInfo}
+            </div>
+          )}
         </div>
+
+        {/* Top-Right Dedicated 3D Colour-Coded Point Identification Legend */}
+        {legend3DEntries.length > 0 && (
+          <div
+            className="absolute top-2 right-2 max-w-[54%] sm:max-w-[245px] max-h-[175px] overflow-y-auto rounded bg-white/95 border border-[#0F172A] px-2.5 py-1.5 shadow-sm text-[10px] font-mono text-[#0F172A]"
+            onPointerDown={(e) => e.stopPropagation()}
+          >
+            <div className="font-semibold text-[9.5px] tracking-tight border-b border-[#CBD5E1] pb-0.5 mb-1">
+              COLOUR-CODED POINT IDENTIFICATION
+            </div>
+            <div className="space-y-0.5">
+              {legend3DEntries.map((entry) => (
+                <div key={`leg3d_${entry.canonicalId}`} className="flex items-center gap-1.5 leading-tight">
+                  <span
+                    className="inline-block w-2.5 h-2.5 rounded-full border border-[#0F172A] shrink-0"
+                    style={{ backgroundColor: entry.hex }}
+                  />
+                  <span className="truncate">
+                    {entry.colorName} = {entry.pointDisplay}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
 
         {/* Bottom-Left Camera Angle Presets */}
         <div

@@ -393,7 +393,7 @@ def solve_solid_projection(
         for k in range(n_div):
             nxt = (k + 1) % n_div
             projections_2d.append(Projection2DElement(kind="line", view="side", data={"start": sv_pts[k], "end": sv_pts[nxt], "style": "solid", "color": "#fbbf24"}, step=9))
-            projections_2d.append(Projection2DElement(kind="point", view="side", data={"pos": sv_pts[k], "label": f"{k+1}''", "color": "#fbbf24"}, step=9))
+            projections_2d.append(Projection2DElement(kind="point", view="side", data={"pos": sv_pts[k], "label": f"{k+1}\u2081''", "color": "#fbbf24"}, step=9))
         projections_2d.append(Projection2DElement(kind="line", view="side", data={"start": [0.0, 0.0], "end": sv_pts[3], "style": "solid", "color": "#fbbf24"}, step=9))
         projections_2d.append(Projection2DElement(kind="line", view="side", data={"start": [0.0, 0.0], "end": sv_pts[9], "style": "solid", "color": "#fbbf24"}, step=9))
         projections_2d.append(Projection2DElement(kind="line", view="side", data={"start": [0.0, 0.0], "end": [0.0, s2_fv_o[1]], "style": "dash_dot", "color": "#fbbf24"}, step=9))
@@ -502,10 +502,10 @@ def solve_solid_projection(
         for zl in z_levels:
             projections_2d.append(Projection2DElement(kind="line", view="front", data={"start": [s2_xL, zl], "end": [s2_xR, zl], "style": "solid", "color": "#f472b6"}, step=6))
         projections_2d.append(Projection2DElement(kind="line", view="front", data={"start": [s2_xL, z_axis], "end": [s2_xR, z_axis], "style": "dash_dot", "color": "#fbbf24"}, step=6))
-        projections_2d.append(Projection2DElement(kind="point", view="front", data={"pos": [s2_xL, 0.0], "label": "a'e'", "color": "#f472b6"}, step=6))
-        projections_2d.append(Projection2DElement(kind="point", view="front", data={"pos": [s2_xR, 0.0], "label": "1'2'", "color": "#f472b6"}, step=6))
-        projections_2d.append(Projection2DElement(kind="point", view="front", data={"pos": [s2_xL, z_max], "label": "c'", "color": "#f472b6"}, step=6))
-        projections_2d.append(Projection2DElement(kind="point", view="front", data={"pos": [s2_xR, z_max], "label": "4'", "color": "#f472b6"}, step=6))
+        projections_2d.append(Projection2DElement(kind="point", view="front", data={"pos": [s2_xL, 0.0], "label": "a\u2081'e\u2081'", "color": "#f472b6"}, step=6))
+        projections_2d.append(Projection2DElement(kind="point", view="front", data={"pos": [s2_xR, 0.0], "label": "1\u2081'2\u2081'", "color": "#f472b6"}, step=6))
+        projections_2d.append(Projection2DElement(kind="point", view="front", data={"pos": [s2_xL, z_max], "label": "c\u2081'", "color": "#f472b6"}, step=6))
+        projections_2d.append(Projection2DElement(kind="point", view="front", data={"pos": [s2_xR, z_max], "label": "4\u2081'", "color": "#f472b6"}, step=6))
 
         # Step 7: Vertical projectors down from Stage 2 FV
         projections_2d.append(Projection2DElement(kind="line", view="top", data={"start": [s2_xL, 0.0], "end": [s2_xL, min(p[1] for p in s1_tv) - 10.0], "style": "projector", "color": "#64748b"}, step=7))
@@ -794,7 +794,7 @@ def solve_solid_projection(
             projections_2d.append(Projection2DElement(kind="line", view="side", data={"start": sv_2d_pts[e[0]], "end": sv_2d_pts[e[1]], "style": "dashed", "color": "#fbbf24"}, step=8))
         for e in vis_sv:
             projections_2d.append(Projection2DElement(kind="line", view="side", data={"start": sv_2d_pts[e[0]], "end": sv_2d_pts[e[1]], "style": "solid", "color": "#fbbf24"}, step=8))
-        for idx in range(0, n_v, max(1, n_v // 6)):
+        for idx in range(0, n_v, max(1, n_v // 8)):
             b_lbl = _base_lbl(idx, n_v)
             projections_2d.append(Projection2DElement(kind="point", view="side", data={"pos": sv_2d_pts[idx], "label": f"{b_lbl}\u2082''", "color": "#fbbf24"}, step=8))
 
@@ -841,6 +841,10 @@ def solve_solid_projection(
             projections_2d.append(Projection2DElement(kind="line", view="side", data={"start": sv_2d_pts[e[0]], "end": sv_2d_pts[e[1]], "style": "dashed", "color": "#fbbf24"}, step=7))
         for e in vis_sv:
             projections_2d.append(Projection2DElement(kind="line", view="side", data={"start": sv_2d_pts[e[0]], "end": sv_2d_pts[e[1]], "style": "solid", "color": "#fbbf24"}, step=7))
+        for idx in range(0, n_v, proj_step):
+            b_lbl = _base_lbl(idx, n_v)
+            sv_lbl = f"{b_lbl}t''" if (is_prism_family and is_circular_family and idx >= tv_loop_n) else f"{b_lbl}''"
+            projections_2d.append(Projection2DElement(kind="point", view="side", data={"pos": sv_2d_pts[idx], "label": sv_lbl, "color": "#fbbf24"}, step=7))
 
         projections_2d.append(Projection2DElement(
             kind="line", view="front",

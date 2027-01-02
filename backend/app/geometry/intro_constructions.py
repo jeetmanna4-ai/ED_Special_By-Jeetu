@@ -85,6 +85,8 @@ def solve_intro_construction(
             Projection2DElement(kind="line", view="front", data={"start": B, "end": C, "style": "projector", "color": "#64748b"}, step=2),
             Projection2DElement(kind="point", view="front", data={"pos": A, "label": "A", "color": "#38bdf8"}, step=1),
             Projection2DElement(kind="point", view="front", data={"pos": B, "label": "B", "color": "#38bdf8"}, step=1),
+            Projection2DElement(kind="point", view="front", data={"pos": C, "label": "C", "color": "#fbbf24"}, step=2),
+            Projection2DElement(kind="point", view="front", data={"pos": D, "label": "D", "color": "#fbbf24"}, step=2),
             Projection2DElement(kind="point", view="front", data={"pos": M, "label": "M", "color": "#34d399"}, step=3),
             Projection2DElement(kind="dimension", view="front", data={"start": A, "end": B, "label": f"{length:.1f} mm", "offset": -16}, step=3),
         ]
@@ -120,6 +122,8 @@ def solve_intro_construction(
             Projection2DElement(kind="point", view="front", data={"pos": O, "label": "O", "color": "#38bdf8"}, step=1),
             Projection2DElement(kind="point", view="front", data={"pos": A, "label": "A", "color": "#38bdf8"}, step=1),
             Projection2DElement(kind="point", view="front", data={"pos": B, "label": "B", "color": "#38bdf8"}, step=1),
+            Projection2DElement(kind="point", view="front", data={"pos": p_oa, "label": "D", "color": "#64748b"}, step=2),
+            Projection2DElement(kind="point", view="front", data={"pos": p_ob, "label": "E", "color": "#64748b"}, step=2),
             Projection2DElement(kind="point", view="front", data={"pos": C, "label": "C", "color": "#34d399"}, step=3),
         ]
         # Step 2: Compass arc centered at O cutting OA and OB + equal intersecting compass arcs meeting near C
@@ -192,6 +196,8 @@ def solve_intro_construction(
             Projection2DElement(kind="polygon", view="front", data={"points": circ1, "color": "#38bdf8", "fill": "rgba(56,189,248,0.1)"}, step=1),
             Projection2DElement(kind="polygon", view="front", data={"points": circ2, "color": "#38bdf8", "fill": "rgba(56,189,248,0.1)"}, step=1),
             Projection2DElement(kind="line", view="front", data={"start": c1, "end": c2, "style": "dash_dot", "color": "#94a3b8"}, step=1),
+            Projection2DElement(kind="point", view="front", data={"pos": c1, "label": "O1", "color": "#38bdf8"}, step=1),
+            Projection2DElement(kind="point", view="front", data={"pos": c2, "label": "O2", "color": "#38bdf8"}, step=1),
             Projection2DElement(kind="line", view="front", data={"start": t1, "end": t2, "style": "solid", "color": "#fbbf24", "tn_role": "tangent"}, step=3),
             Projection2DElement(kind="point", view="front", data={"pos": t1, "label": "T1", "color": "#fbbf24"}, step=2),
             Projection2DElement(kind="point", view="front", data={"pos": t2, "label": "T2", "color": "#fbbf24"}, step=2),
@@ -262,6 +268,7 @@ def solve_intro_construction(
             Projection2DElement(kind="polygon", view="front", data={"points": c_pts, "color": "#38bdf8", "fill": "none"}, step=1),
             Projection2DElement(kind="line", view="front", data={"start": [-r - 8, 0.0], "end": [r + 8, 0.0], "style": "dash_dot", "color": "#94a3b8"}, step=1),
             Projection2DElement(kind="line", view="front", data={"start": [0.0, -r - 8], "end": [0.0, r + 8], "style": "dash_dot", "color": "#94a3b8"}, step=1),
+            Projection2DElement(kind="point", view="front", data={"pos": [0.0, 0.0], "label": "O", "color": "#38bdf8"}, step=1),
         ]
         for k in range(n_parts):
             ang = math.pi - k * (2.0 * math.pi / n_parts)
@@ -471,6 +478,8 @@ def solve_intro_construction(
             Projection2DElement(kind="polygon", view="front", data={"points": circ1, "color": "#38bdf8", "fill": "rgba(56,189,248,0.1)"}, step=1),
             Projection2DElement(kind="polygon", view="front", data={"points": circ2, "color": "#38bdf8", "fill": "rgba(56,189,248,0.1)"}, step=1),
             Projection2DElement(kind="line", view="front", data={"start": c1, "end": c2, "style": "dash_dot", "color": "#94a3b8"}, step=1),
+            Projection2DElement(kind="point", view="front", data={"pos": c1, "label": "O1", "color": "#38bdf8"}, step=1),
+            Projection2DElement(kind="point", view="front", data={"pos": c2, "label": "O2", "color": "#38bdf8"}, step=1),
             Projection2DElement(kind="line", view="front", data={"start": t1, "end": t2, "style": "solid", "color": "#fbbf24", "tn_role": "tangent"}, step=3),
             Projection2DElement(kind="point", view="front", data={"pos": t1, "label": "T1", "color": "#fbbf24"}, step=2),
             Projection2DElement(kind="point", view="front", data={"pos": t2, "label": "T2", "color": "#fbbf24"}, step=2),

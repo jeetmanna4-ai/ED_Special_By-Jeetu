@@ -1,5 +1,6 @@
 import { jsPDF } from "jspdf";
 import { GeometrySolution } from "@/types/geometry";
+import { assignPointColours } from "@/lib/pointColors";
 
 function sanitizeDownloadName(filename: string, ext: string): string {
   const cleaned = filename
@@ -36,9 +37,11 @@ export async function exportSvgAsPng(svgEl: SVGSVGElement | null, filename: stri
 
   await new Promise<void>((resolve, reject) => {
     img.onload = () => {
+      const vb = svgEl.viewBox?.baseVal;
+      const ratio = vb && vb.width > 0 && vb.height > 0 ? vb.height / vb.width : 1;
       const canvas = document.createElement("canvas");
-      canvas.width = 1600;
-      canvas.height = 1600;
+      canvas.width = 1800;
+      canvas.height = Math.max(900, Math.round(1800 * ratio));
       const ctx = canvas.getContext("2d");
       if (ctx) {
         ctx.fillStyle = "#ffffff";
@@ -129,11 +132,62 @@ export async function exportSolutionPdf(
 
   y += 74;
 
+  // Colour-Coded Point Identification Legend Key
+  const registry = assignPointColours(solution);
+  const pdfLegendEntries = registry.getLegendEntries("combined");
+  const allFallbackLegend =
+    pdfLegendEntries.length > 0
+      ? pdfLegendEntries
+      : [
+          ...registry.getLegendEntries("development"),
+          ...registry.getLegendEntries("true_shape"),
+        ];
+  if (allFallbackLegend.length > 0) {
+    if (y > 245) {
+      doc.addPage();
+      y = 20;
+    }
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(11);
+    doc.setTextColor(17, 17, 17);
+    doc.text("3. Colour-Coded Point Identification Legend", 14, y);
+    y += 5.5;
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(8.5);
+    const cols = allFallbackLegend.length > 14 ? 2 : 1;
+    const colW = cols === 2 ? 90 : 175;
+    allFallbackLegend.forEach((entry, idx) => {
+      const cIdx = idx % cols;
+      if (cIdx === 0 && idx > 0) {
+        y += 4.6;
+        if (y > 272) {
+          doc.addPage();
+          y = 20;
+        }
+      }
+      const xBase = 16 + cIdx * colW;
+      const hex = entry.hex.replace("#", "");
+      const r = parseInt(hex.slice(0, 2), 16) || 0;
+      const g = parseInt(hex.slice(2, 4), 16) || 0;
+      const b = parseInt(hex.slice(4, 6), 16) || 0;
+      doc.setFillColor(r, g, b);
+      doc.setDrawColor(15, 23, 42);
+      doc.circle(xBase + 1.4, y - 1.1, 1.35, "FD");
+      doc.setTextColor(15, 23, 42);
+      doc.text(`${entry.colorName} = ${entry.pointDisplay}`, xBase + 4.5, y);
+    });
+    y += 7;
+  }
+
   // Given & Verified Engineering Data
   const fvr = solution.explanation?.verification_report?.final_verification_report;
+  if (y > 255) {
+    doc.addPage();
+    y = 20;
+  }
   doc.setFont("helvetica", "bold");
   doc.setFontSize(11);
-  doc.text(`3. Engineering Data & Verification (${fvr?.status || (solution.validated ? "VERIFIED" : "ERROR")})`, 14, y);
+  doc.text(`4. Engineering Data & Verification (${fvr?.status || (solution.validated ? "VERIFIED" : "ERROR")})`, 14, y);
   y += 6;
   doc.setFont("helvetica", "normal");
   doc.setFontSize(9);
@@ -152,9 +206,13 @@ export async function exportSolutionPdf(
   }
 
   y += 4;
+  if (y > 260) {
+    doc.addPage();
+    y = 20;
+  }
   doc.setFont("helvetica", "bold");
   doc.setFontSize(11);
-  doc.text("4. Step-by-Step Construction Procedure", 14, y);
+  doc.text("5. Step-by-Step Construction Procedure", 14, y);
   y += 6;
   doc.setFont("helvetica", "normal");
   doc.setFontSize(9);

@@ -277,6 +277,7 @@ def solve_plane_projection(
         Projection2DElement(kind="text", view="front", data={"pos": [x_x1y1, max(p[1] for p in s3_fv) + 20.0], "text": "X1", "color": "#475569", "fontSize": 6.5}, step=7),
         Projection2DElement(kind="text", view="top", data={"pos": [x_x1y1, -mitre_span - 5.0], "text": "Y1", "color": "#475569", "fontSize": 6.5}, step=7),
         Projection2DElement(kind="text", view="front", data={"pos": [x_x1y1 - 4.0, 4.0], "text": "o", "color": "#475569", "fontSize": 6.2}, step=7),
+        Projection2DElement(kind="point", view="front", data={"pos": [x_x1y1, 0.0], "label": "o", "color": "#475569"}, step=7),
         Projection2DElement(kind="angle", view="top", data={"vertex": [x_x1y1, 0.0], "radius": 14.0, "startDeg": 0.0, "endDeg": -45.0, "label": "∠45°", "color": "#1D4ED8"}, step=7),
         Projection2DElement(kind="polygon", view="front", data={"points": s3_sv, "color": "#DC2626", "fill": "rgba(220,38,38,0.12)"}, step=7),
         Projection2DElement(kind="text", view="front", data={"pos": [x_x1y1 + mitre_span * 0.55, max(p[1] for p in s3_sv) + 12.0], "text": "Side View", "color": "#DC2626", "fontSize": 6.8}, step=7),
@@ -289,6 +290,14 @@ def solve_plane_projection(
     lbl_step = 3 if shape == "circle" else 1
     for i in range(0, n, lbl_step):
         lbl = corner_labels[i].lower()
+        projections_2d.append(
+            Projection2DElement(
+                kind="point",
+                view="true_shape",
+                data={"pos": [round(pts_2d[i][0], 3), round(pts_2d[i][1], 3)], "label": corner_labels[i], "color": "#1D4ED8"},
+                step=3,
+            )
+        )
         # Stage 1 projectors & labels
         projections_2d.append(Projection2DElement(kind="line", view="top", data={"start": s1_tv[i], "end": s1_fv[i], "style": "projector"}, step=3))
         projections_2d.append(Projection2DElement(kind="point", view="top", data={"pos": s1_tv[i], "label": lbl, "color": "#047857"}, step=3))

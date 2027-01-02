@@ -325,6 +325,14 @@ def solve_engineering_curve(
                 ly = round(nudged_y, 3)
                 projections_2d.append(
                     Projection2DElement(
+                        kind="point",
+                        view="front",
+                        data={"pos": [sx, sy], "label": str(k), "color": "#475569", "suppressLeader": True},
+                        step=1,
+                    )
+                )
+                projections_2d.append(
+                    Projection2DElement(
                         kind="text",
                         view="front",
                         data={
@@ -362,6 +370,14 @@ def solve_engineering_curve(
                     kind="line",
                     view="front",
                     data={"start": [rx_k, ry_k], "end": [bx_k, -r], "style": "construction", "color": "#DC2626"},
+                    step=1,
+                )
+            )
+            projections_2d.append(
+                Projection2DElement(
+                    kind="point",
+                    view="front",
+                    data={"pos": [bx_k, -r], "label": f"{k}'", "color": "#334155", "suppressLeader": True},
                     step=1,
                 )
             )
@@ -1002,6 +1018,7 @@ def solve_engineering_curve(
 
         _emit_circle_lines(projections_2d, 0.0, 0.0, r, step=1, style="solid", color="#475569")
         projections_2d.append(Projection2DElement(kind="point", view="front", data={"pos": [0.0, 0.0], "label": "O", "color": "#fbbf24"}, step=1))
+        projections_2d.append(Projection2DElement(kind="point", view="front", data={"pos": [round(r, 3), 0.0], "label": "P0", "color": "#34d399"}, step=1))
         projections_2d.append(Projection2DElement(kind="line", view="front", data={"start": [r, 0.0], "end": [r, -circ], "style": "construction", "color": "#64748b"}, step=1))
 
         for k in range(1, n_div + 1):

@@ -4,6 +4,13 @@ import React, { forwardRef, useMemo, useState, useEffect, useRef } from "react";
 import { ZoomIn, ZoomOut, Maximize, RotateCcw } from "lucide-react";
 import { GeometrySolution, Projection2DElement } from "@/types/geometry";
 import { AnimationController, PlaybackController } from "@/lib/constructionTimeline";
+import {
+  assignPointColours,
+  isPointTextToSuppress,
+  PointLegendEntry,
+  sanitizeAngleLabel,
+  sanitizeDimensionLabel,
+} from "@/lib/pointColors";
 
 interface Projection2DViewerProps {
   solution: GeometrySolution | null;
@@ -27,22 +34,35 @@ interface PlacedPointAnnotation {
   labelPos: [number, number];
   label: string;
   color: string;
+  canonicalId: string;
+  colorName: string;
+  pointDisplay: string;
+  overlapTier: number;
   step: number;
   textAnchor: "start" | "end" | "middle";
   suppressInlineLabel?: boolean;
   suppressLeader?: boolean;
 }
 
-interface PlacedCalloutAnnotation {
-  idx: number;
-  view: string;
-  target: [number, number];
-  elbow: [number, number];
-  labelPos: [number, number];
-  text: string;
-  color: string;
-  step: number;
-  textAnchor: "start" | "end" | "middle";
+interface PointLegendBoxLayout {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  title: string;
+  fontSize: number;
+  headerH: number;
+  rowStep: number;
+  padX: number;
+  padY: number;
+  cols: number;
+  rowsPerCol: number;
+  colWidth: number;
+  colorNameOffset: number;
+  eqOffset: number;
+  pointOffset: number;
+  dotRadius: number;
+  entries: PointLegendEntry[];
 }
 
 interface Segment2D {
@@ -127,46 +147,6 @@ function isTangentNormalCanvasText(d: Record<string, unknown>): boolean {
   );
 }
 
-function collectLinePointName(
-  solution: GeometrySolution,
-  lineEl: Projection2DElement
-): string {
-  const d = lineEl.data as Record<string, unknown>;
-  const s = (d.start as number[]) || [0, 0];
-  const e = (d.end as number[]) || [0, 0];
-  const dx = e[0] - s[0];
-  const dy = e[1] - s[1];
-  const L2 = dx * dx + dy * dy;
-  if (L2 < 1e-6) return "";
-  const len = Math.sqrt(L2);
-
-  const hits: { t: number; label: string; isRolePt: boolean }[] = [];
-  for (const el of solution.projections_2d) {
-    if (el.kind !== "point" || el.view !== lineEl.view) continue;
-    const pd = el.data as Record<string, unknown>;
-    const lbl = String(pd.label || "").trim();
-    if (!lbl || /^\d+$/.test(lbl)) continue;
-    const p = (pd.pos as number[]) || [0, 0];
-    const t = ((p[0] - s[0]) * dx + (p[1] - s[1]) * dy) / L2;
-    if (t < -0.05 || t > 1.05) continue;
-    const perp = Math.abs(dx * (p[1] - s[1]) - dy * (p[0] - s[0])) / len;
-    if (perp <= 0.8) {
-      const role = String(pd.tn_role || "").toLowerCase();
-      hits.push({ t, label: lbl, isRolePt: role === "tangent" || role === "normal" || role === "contact" });
-    }
-  }
-  hits.sort((a, b) => a.t - b.t);
-  const chosen: string[] = [];
-  for (const h of hits) {
-    if (!chosen.includes(h.label)) {
-      chosen.push(h.label);
-    }
-  }
-  if (chosen.length === 0) return "";
-  if (chosen.length <= 3) return chosen.join("");
-  return `${chosen[0]}${chosen[Math.floor(chosen.length / 2)]}${chosen[chosen.length - 1]}`;
-}
-
 function fmtInfoNum(raw: unknown): string {
   if (typeof raw === "number") {
     if (!Number.isFinite(raw)) return "";
@@ -197,12 +177,10 @@ function buildConstructionInfoRows(
   if (normalLine || tangentLine) {
     lineIdRows.push({ text: "LINE IDENTIFICATION", sectionHeader: true, bold: true });
     if (normalLine) {
-      const nPts = collectLinePointName(solution, normalLine) || "N₁N₂";
-      lineIdRows.push({ text: `Line ${nPts} – NORMAL`, bold: true });
+      lineIdRows.push({ text: "Dash-Dot Line – NORMAL (90°)", bold: true });
     }
     if (tangentLine) {
-      const tPts = collectLinePointName(solution, tangentLine) || "T₁T₂";
-      lineIdRows.push({ text: `Line ${tPts} – TANGENT`, bold: true });
+      lineIdRows.push({ text: "Solid Line – TANGENT", bold: true });
     }
   }
 
@@ -237,18 +215,7 @@ function buildConstructionInfoRows(
     return { title: "CONSTRUCTION DATA", rows: [...rows, ...lineIdRows] };
   }
 
-  // Detect named primary segment endpoints (e.g. AB or PQ) for Line & Intro topics
-  let segNameSuffix = "";
-  if (solution.topic === "lines" || solution.topic === "intro") {
-    const objPts = (solution.points || [])
-      .filter((p) => p.role === "object" && /^[A-Z][0-9]*$/.test(p.label))
-      .map((p) => p.label);
-    if (objPts.length >= 2) {
-      segNameSuffix = ` ${objPts[0]}${objPts[1]}`;
-    } else if (solution.title.includes("AB")) {
-      segNameSuffix = " AB";
-    }
-  }
+  const segNameSuffix = "";
 
   const rows: ConstructionInfoRow[] = [];
   const seenKeys = new Set<string>();
@@ -273,7 +240,7 @@ function buildConstructionInfoRows(
     ["minor_axis", "minor_axis", "Minor Axis", "mm", false],
     ["focus_directrix_dist", "focus_directrix", "Focus–Directrix", "mm", false],
     ["eccentricity", "eccentricity", "Eccentricity (e)", "", false],
-    ["true_length", "length", `Length${segNameSuffix || " AB"}`, "mm", true],
+    ["true_length", "length", "Length", "mm", true],
     ["length", "length", `Length${segNameSuffix}`, "mm", true],
     ["base_width", "base_width", "Base Width", "mm", false],
     ["base_size", "base_size", "Base Size", "mm", true],
@@ -327,7 +294,7 @@ function buildConstructionInfoRows(
     [/diameter|base size \/ diameter/i, "diameter", "D", true],
     [/rolling circle radius|generating circle radius|base circle radius|^radius$/i, "radius", "R", false],
     [/directing circle radius/i, "radius2", "R₂ (Directing)", false],
-    [/true length/i, "length", `Length${segNameSuffix || " AB"}`, true],
+    [/true length/i, "length", "Length", true],
     [/axis height|^height$/i, "height", "Height", false],
     [/surface inclination angle|axis inclination to hp|inclination to hp|cutting plane angle/i, "incl_hp", "Inclination", false],
     [/inclination to vp/i, "incl_vp", "VP Inclination", false],
@@ -469,6 +436,10 @@ export const Projection2DViewer = React.memo(
       root: string;
       view: string;
       coords: [number, number];
+      color?: string;
+      colorName?: string;
+      pointDisplay?: string;
+      canonicalId?: string;
     } | null>(null);
 
     const containerRef = useRef<HTMLDivElement | null>(null);
@@ -541,7 +512,6 @@ export const Projection2DViewer = React.memo(
       sideOffsetX,
       nonPointElements,
       placedAnnotations,
-      placedCallouts,
       placedTexts,
       stepAnimMap,
       stepAnimTotal,
@@ -549,6 +519,7 @@ export const Projection2DViewer = React.memo(
       animFrameState,
       symScale,
       infoBoxData,
+      legendBoxData,
     } = useMemo(() => {
       const computedAnimState = AnimationController.computeFrameState(solution, currentStep);
       if (!solution) {
@@ -560,7 +531,6 @@ export const Projection2DViewer = React.memo(
           sideOffsetX: 110,
           nonPointElements: [] as Projection2DElement[],
           placedAnnotations: [] as PlacedPointAnnotation[],
-          placedCallouts: [] as PlacedCalloutAnnotation[],
           placedTexts: new Map<Projection2DElement, [number, number]>(),
           stepAnimMap: new Map<number, number>(),
           stepAnimTotal: 0,
@@ -568,9 +538,11 @@ export const Projection2DViewer = React.memo(
           animFrameState: computedAnimState,
           symScale: 1,
           infoBoxData: null as ConstructionInfoBoxLayout | null,
+          legendBoxData: null as PointLegendBoxLayout | null,
         };
       }
 
+        const pointColorRegistry = assignPointColours(solution);
         const origIdxMap = new Map<Projection2DElement, number>();
         solution.projections_2d.forEach((el, idx) => origIdxMap.set(el, idx));
 
@@ -741,7 +713,6 @@ export const Projection2DViewer = React.memo(
 
         const placedBoxes: { x: number; y: number; w: number; h: number }[] = [];
         const annotations: PlacedPointAnnotation[] = [];
-        const calloutAnnotations: PlacedCalloutAnnotation[] = [];
         const placedTexts = new Map<Projection2DElement, [number, number]>();
         const deferTextEls: {
           el: Projection2DElement;
@@ -756,9 +727,9 @@ export const Projection2DViewer = React.memo(
         for (const el of allInView) {
           const d = el.data as Record<string, unknown>;
           if (el.kind === "text") {
-            if (isTangentNormalCanvasText(d)) continue;
-            const tp = mapPt(d.pos as number[], el.view);
             const txt = (d.text as string) || "";
+            if (isTangentNormalCanvasText(d) || isPointTextToSuppress(txt, d, solution.topic)) continue;
+            const tp = mapPt(d.pos as number[], el.view);
             const fullW = Math.max(8 * symS, txt.length * 2.55 * symS);
             const anchor = (d.textAnchor as string) || "middle";
             const localShiftMax =
@@ -768,11 +739,7 @@ export const Projection2DViewer = React.memo(
             const isFixedAnchor =
               Boolean(d.fixedPosition) ||
               (el.view as string) === "reference" ||
-              solution.topic === "scales" ||
-              txt === "X" ||
-              txt === "Y" ||
-              txt === "X1" ||
-              txt === "Y1";
+              solution.topic === "scales";
             if (isFixedAnchor) {
               placedTexts.set(el, tp);
               placedBoxes.push({ x: boxX, y: tp[1], w: fullW, h: 5.5 * symS });
@@ -793,7 +760,7 @@ export const Projection2DViewer = React.memo(
             const e2x = e[0] + nx * absOff;
             const mx = (s2x + e2x) / 2;
             const my = (s[1] + e[1]) / 2 + ny * absOff;
-            const dimLbl = (d.label as string) || "";
+            const dimLbl = sanitizeDimensionLabel((d.label as string) || "");
             const dimW = Math.max(15 * symS, dimLbl.length * 2.65 * symS);
             const isVerticalDim = Math.abs(s2x - e2x) < Math.abs(e[1] - s[1]) * 0.45;
             if (isVerticalDim) {
@@ -813,7 +780,7 @@ export const Projection2DViewer = React.memo(
             const sDeg = Number(d.startDeg ?? 0);
             const eDeg = Number(d.endDeg ?? 0);
             const rawLbl = String(d.label || "").trim();
-            const angLbl = rawLbl ? (rawLbl.startsWith("∠") ? rawLbl : `∠${rawLbl}`) : "";
+            const angLbl = rawLbl ? sanitizeAngleLabel(rawLbl) : "";
             const midRad = ((sDeg + (eDeg - sDeg) * 0.5) * Math.PI) / 180;
             const rLbl = r + 3.8 * symS;
             const lx = v[0] + rLbl * Math.cos(midRad);
@@ -897,107 +864,7 @@ export const Projection2DViewer = React.memo(
           const orig = d.pos as number[];
           const pos = mapPt(orig, el.view);
           const label = (d.label as string) || "";
-          const suppressInlineLabel = Boolean(d.suppressInlineLabel);
-          const suppressLeader = true;
-          const color = resolveWhite2DColor(d.color as string | undefined, undefined, el.view, inkMode);
-
-          const bw = Math.max(5.2 * symS, label.length * 2.15 * symS);
-          const bh = 4.3 * symS;
-          const textLeadPad = 0.6 * symS;
-
-          // Priority order: Top-right -> Top-left -> Bottom-right -> Bottom-left -> Right -> Left -> Top -> Bottom
-          const priorityAngles = [
-            -Math.PI / 4,
-            (-3 * Math.PI) / 4,
-            Math.PI / 4,
-            (3 * Math.PI) / 4,
-            0,
-            Math.PI,
-            -Math.PI / 2,
-            Math.PI / 2,
-          ];
-          const initR = 3.4 * symS;
-          let chosenPos: [number, number] = [
-            pos[0] + initR * Math.cos(priorityAngles[0]),
-            pos[1] + initR * Math.sin(priorityAngles[0]),
-          ];
-          let chosenBoxX = chosenPos[0] + textLeadPad + bw * 0.5;
-          if (!suppressInlineLabel && label) {
-            const tightRadii = [3.2, 4.2, 5.4, 6.8, 8.4].map((v) => v * symS);
-            const relaxTightRadii = [2.7, 3.7, 4.9, 6.2, 7.8].map((v) => v * symS);
-            const forceOutsideFirst = Boolean(!d.suppressLeader && solution.topic !== "scales" && solution.topic !== "curves");
-
-            let found = false;
-            const passes: [boolean, boolean, number[]][] = forceOutsideFirst
-              ? [
-                  [true, true, tightRadii],
-                  [true, false, tightRadii],
-                  [false, true, tightRadii],
-                  [false, false, relaxTightRadii],
-                ]
-              : [
-                  [false, true, tightRadii],
-                  [false, false, relaxTightRadii],
-                ];
-            for (const [requireOut, segChk, radii] of passes) {
-              for (const r of radii) {
-                for (const ang of priorityAngles) {
-                  const cx = pos[0] + r * Math.cos(ang);
-                  const cy = pos[1] + r * Math.sin(ang);
-                  const candAnchor: "start" | "end" | "middle" =
-                    cx - pos[0] > 1.6 * symS ? "start" : cx - pos[0] < -1.6 * symS ? "end" : "middle";
-                  const boxX =
-                    candAnchor === "start"
-                      ? cx + textLeadPad + bw * 0.5
-                      : candAnchor === "end"
-                      ? cx - textLeadPad - bw * 0.5
-                      : cx;
-                  if (!collides(boxX, cy, bw, bh, el.view, requireOut, segChk)) {
-                    chosenPos = [cx, cy];
-                    chosenBoxX = boxX;
-                    found = true;
-                    break;
-                  }
-                }
-                if (found) break;
-              }
-              if (found) break;
-            }
-            if (!found) {
-              let bestScore = -Infinity;
-              for (const r of [4.2 * symS, 5.8 * symS]) {
-                for (const ang of priorityAngles) {
-                  const cx = pos[0] + r * Math.cos(ang);
-                  const cy = pos[1] + r * Math.sin(ang);
-                  const candAnchor: "start" | "end" | "middle" =
-                    cx - pos[0] > 1.6 * symS ? "start" : cx - pos[0] < -1.6 * symS ? "end" : "middle";
-                  const boxX =
-                    candAnchor === "start"
-                      ? cx + textLeadPad + bw * 0.5
-                      : candAnchor === "end"
-                      ? cx - textLeadPad - bw * 0.5
-                      : cx;
-                  let minDist = Infinity;
-                  for (const ob of placedBoxes) {
-                    const dxBox = Math.max(0, Math.abs(boxX - ob.x) - (bw + ob.w) * 0.5);
-                    const dyBox = Math.max(0, Math.abs(cy - ob.y) - (bh + ob.h) * 0.5);
-                    const gap = Math.hypot(dxBox, dyBox);
-                    if (gap < minDist) minDist = gap;
-                  }
-                  if (showXY && Math.abs(cy) < 4.5 * symS) minDist -= 8 * symS;
-                  if (minDist > bestScore) {
-                    bestScore = minDist;
-                    chosenPos = [cx, cy];
-                    chosenBoxX = boxX;
-                  }
-                }
-              }
-            }
-            placedBoxes.push({ x: chosenBoxX, y: chosenPos[1], w: bw, h: bh });
-          }
-
-          const anchor: "start" | "end" | "middle" =
-            chosenPos[0] - pos[0] > 1.6 * symS ? "start" : chosenPos[0] - pos[0] < -1.6 * symS ? "end" : "middle";
+          const assigned = pointColorRegistry.getFor2DPoint(el.view, label, [orig[0], orig[1]]);
 
           annotations.push({
             idx,
@@ -1005,136 +872,23 @@ export const Projection2DViewer = React.memo(
             view: el.view,
             pos,
             origPos: [orig[0], orig[1]],
-            labelPos: chosenPos,
+            labelPos: pos,
             label,
-            color,
+            color: assigned.hex,
+            canonicalId: assigned.canonicalId,
+            colorName: assigned.colorName,
+            pointDisplay: assigned.pointDisplay,
+            overlapTier: 0,
             step: el.step,
-            textAnchor: anchor,
-            suppressInlineLabel,
-            suppressLeader,
+            textAnchor: "middle",
+            suppressInlineLabel: true,
+            suppressLeader: true,
           });
         });
 
-        // Build explicit + fallback outside leader callouts (collision-free against all geometry and labels)
+        // All point/reference identification uses the unique corner colour legend + CONSTRUCTION DATA box;
+        // suppress callout text arrows from the actual engineering drawing geometry.
         const frameStateForCallouts = AnimationController.computeFrameState(solution, currentStep);
-        const rawCallouts: Projection2DElement[] = allInView.filter((el) => el.kind === "callout");
-        if (
-          showXY &&
-          isOrthographicTopic &&
-          !rawCallouts.some((c) => String((c.data as Record<string, unknown>).text || "").toLowerCase().includes("xy"))
-        ) {
-          rawCallouts.push({
-            kind: "callout",
-            view: "front",
-            step: 1,
-            data: {
-              target: [overallGeomMinX - 18, 0.0],
-              text: "XY Reference Line",
-              color: "#0F172A",
-              preferSide: "left",
-            },
-          });
-        }
-
-        rawCallouts.forEach((el, cIdx) => {
-          const cOrigIdx = origIdxMap.get(el);
-          if (cOrigIdx !== undefined) {
-            if (!frameStateForCallouts.visibleElementIndices.has(cOrigIdx)) return;
-          } else if (el.step > currentStep) {
-            return;
-          }
-          const d = el.data as Record<string, unknown>;
-          const target = mapPt((d.target as number[]) || [0, 0], el.view);
-          const text = String(d.text || "");
-          if (!text) return;
-          const color = resolveWhite2DColor(d.color as string | undefined, "solid", el.view, inkMode);
-          const preferSide = (d.preferSide as string) || "right";
-          const bw = Math.max(14 * symS, text.length * 2.15 * symS);
-          const bh = 5.4 * symS;
-
-          const baseAnglesByPref: Record<string, number[]> = {
-            left: [Math.PI, Math.PI * 0.84, -Math.PI * 0.84, Math.PI * 0.68, -Math.PI * 0.68, -Math.PI * 0.5, Math.PI * 0.5, 0],
-            right: [0, -0.32, 0.32, -0.65, 0.65, -Math.PI * 0.5, Math.PI * 0.5, Math.PI],
-            top: [-Math.PI * 0.5, -Math.PI * 0.68, -Math.PI * 0.32, Math.PI, 0, Math.PI * 0.5],
-            bottom: [Math.PI * 0.5, Math.PI * 0.68, Math.PI * 0.32, Math.PI, 0, -Math.PI * 0.5],
-          };
-          const dirs = baseAnglesByPref[preferSide] || baseAnglesByPref.right;
-          const radii = [16, 23, 31, 40, 50, 62].map((v) => v * symS);
-
-          let chosenBoxCenter: [number, number] = [
-            target[0] + (preferSide === "left" ? -(bw / 2 + 16 * symS) : preferSide === "right" ? bw / 2 + 16 * symS : 0),
-            target[1] + (preferSide === "top" ? -16 * symS : preferSide === "bottom" ? 16 * symS : 0),
-          ];
-          let chosenAnchor: "start" | "end" | "middle" =
-            preferSide === "left" ? "end" : preferSide === "right" ? "start" : "middle";
-
-          let found = false;
-          for (const checkSeg of [true, false]) {
-            for (const r of radii) {
-              for (const ang of dirs) {
-                const cosA = Math.cos(ang);
-                const sinA = Math.sin(ang);
-                // Offset horizontally by half text width so text starts/ends outside the elbow instead of crossing center
-                const elbowX = target[0] + r * cosA;
-                const elbowY = target[1] + r * sinA;
-                let anchor: "start" | "end" | "middle" = "middle";
-                let bx = elbowX;
-                if (cosA < -0.25) {
-                  anchor = "end";
-                  bx = elbowX - bw * 0.5 - 3.5 * symS;
-                } else if (cosA > 0.25) {
-                  anchor = "start";
-                  bx = elbowX + bw * 0.5 + 3.5 * symS;
-                }
-                const by = elbowY;
-                // Avoid placing non-XY callout text right across the XY reference line unless it clears XY margin
-                const hitsXY = by - bh / 2 < 4.5 * symS && by + bh / 2 > -4.5 * symS;
-                if (hitsXY) continue;
-                const hitsGeomBox =
-                  bx + bw / 2 > overallGeomMinX - 2 * symS &&
-                  bx - bw / 2 < overallGeomMaxX + 2 * symS &&
-                  by + bh / 2 > overallGeomMinY - 2 * symS &&
-                  by - bh / 2 < overallGeomMaxY + 2 * symS;
-                if (checkSeg && hitsGeomBox) continue;
-
-                if (!collides(bx, by, bw, bh, "callout", false, checkSeg, target)) {
-                  chosenBoxCenter = [bx, by];
-                  chosenAnchor = anchor;
-                  found = true;
-                  break;
-                }
-              }
-              if (found) break;
-            }
-            if (found) break;
-          }
-
-          placedBoxes.push({ x: chosenBoxCenter[0], y: chosenBoxCenter[1], w: bw, h: bh });
-          const textX =
-            chosenAnchor === "start"
-              ? chosenBoxCenter[0] - bw * 0.5
-              : chosenAnchor === "end"
-              ? chosenBoxCenter[0] + bw * 0.5
-              : chosenBoxCenter[0];
-          const shelfX =
-            chosenAnchor === "start"
-              ? textX - 3.2 * symS
-              : chosenAnchor === "end"
-              ? textX + 3.2 * symS
-              : chosenBoxCenter[0];
-
-          calloutAnnotations.push({
-            idx: cIdx,
-            view: el.view,
-            target,
-            elbow: [shelfX, chosenBoxCenter[1]],
-            labelPos: [textX, chosenBoxCenter[1]],
-            text,
-            color,
-            step: el.step,
-            textAnchor: chosenAnchor,
-          });
-        });
 
         // Resolve collisions among deferred canvas text labels (e.g., TL vs alpha/beta/theta/phi)
         // so neighboring angle/length/view annotations never overlap one another or dimension lines.
@@ -1268,7 +1022,7 @@ export const Projection2DViewer = React.memo(
             addGeomBox(s2x, s2y, e2x, e2y);
             const midX = (s[0] + e[0]) / 2 + nx * absOff;
             const midY = (s[1] + e[1]) / 2 + ny * absOff;
-            const dimLbl = (d.label as string) || "";
+            const dimLbl = sanitizeDimensionLabel((d.label as string) || "");
             const dimHalfW = Math.max(14, dimLbl.length * 2.2);
             expand(midX - dimHalfW, midY - 7);
             expand(midX + dimHalfW, midY + 6);
@@ -1308,7 +1062,7 @@ export const Projection2DViewer = React.memo(
             }
             const midRad = ((sDeg + (eDeg - sDeg) * 0.5) * Math.PI) / 180;
             const rawLbl = String(d.label || "").trim();
-            const angLbl = rawLbl ? (rawLbl.startsWith("∠") ? rawLbl : `∠${rawLbl}`) : "";
+            const angLbl = rawLbl ? sanitizeAngleLabel(rawLbl) : "";
             const rLbl = r + 3.8 * symS;
             const lx = v[0] + rLbl * Math.cos(midRad);
             const ly = v[1] - rLbl * Math.sin(midRad);
@@ -1319,9 +1073,9 @@ export const Projection2DViewer = React.memo(
             expand(boxX + angW * 0.5, ly + 3 * symS);
             addGeomBox(boxX - angW * 0.5, ly - 3 * symS, boxX + angW * 0.5, ly + 3 * symS);
           } else if (el.kind === "text") {
-            if (isTangentNormalCanvasText(d)) continue;
-            const tp = placedTexts.get(el) ?? mapPt(d.pos as number[], el.view);
             const txt = (d.text as string) || "";
+            if (isTangentNormalCanvasText(d) || isPointTextToSuppress(txt, d, solution.topic)) continue;
+            const tp = placedTexts.get(el) ?? mapPt(d.pos as number[], el.view);
             const fullW = Math.max(10, txt.length * 3.4);
             const halfW = fullW / 2;
             const anchor = (d.textAnchor as string) || "middle";
@@ -1343,36 +1097,6 @@ export const Projection2DViewer = React.memo(
         for (const ann of annotations) {
           expand(ann.pos[0], ann.pos[1]);
           addGeomBox(ann.pos[0] - 2 * symS, ann.pos[1] - 2 * symS, ann.pos[0] + 2 * symS, ann.pos[1] + 2 * symS);
-          if (!ann.suppressInlineLabel && ann.label) {
-            const labelPad = Math.max(8 * symS, ann.label.length * 2.5 * symS);
-            expand(ann.labelPos[0] - labelPad, ann.labelPos[1] - 5 * symS);
-            expand(ann.labelPos[0] + labelPad, ann.labelPos[1] + 5 * symS);
-            addGeomBox(
-              ann.labelPos[0] - labelPad,
-              ann.labelPos[1] - 4.5 * symS,
-              ann.labelPos[0] + labelPad,
-              ann.labelPos[1] + 4.5 * symS
-            );
-          }
-        }
-        for (const callout of calloutAnnotations) {
-          expand(callout.target[0], callout.target[1]);
-          expand(callout.elbow[0], callout.elbow[1]);
-          addGeomBox(callout.target[0], callout.target[1], callout.elbow[0], callout.elbow[1]);
-          const fullW = Math.max(14 * symS, callout.text.length * 2.35 * symS);
-          if (callout.textAnchor === "start") {
-            expand(callout.labelPos[0] - 2 * symS, callout.labelPos[1] - 5 * symS);
-            expand(callout.labelPos[0] + fullW, callout.labelPos[1] + 5 * symS);
-            addGeomBox(callout.labelPos[0] - 2 * symS, callout.labelPos[1] - 5 * symS, callout.labelPos[0] + fullW, callout.labelPos[1] + 5 * symS);
-          } else if (callout.textAnchor === "end") {
-            expand(callout.labelPos[0] - fullW, callout.labelPos[1] - 5 * symS);
-            expand(callout.labelPos[0] + 2 * symS, callout.labelPos[1] + 5 * symS);
-            addGeomBox(callout.labelPos[0] - fullW, callout.labelPos[1] - 5 * symS, callout.labelPos[0] + 2 * symS, callout.labelPos[1] + 5 * symS);
-          } else {
-            expand(callout.labelPos[0] - fullW * 0.5, callout.labelPos[1] - 5 * symS);
-            expand(callout.labelPos[0] + fullW * 0.5, callout.labelPos[1] + 5 * symS);
-            addGeomBox(callout.labelPos[0] - fullW * 0.5, callout.labelPos[1] - 5 * symS, callout.labelPos[0] + fullW * 0.5, callout.labelPos[1] + 5 * symS);
-          }
         }
 
         if (!Number.isFinite(minX)) {
@@ -1439,23 +1163,231 @@ export const Projection2DViewer = React.memo(
         const naturalW = geomW + 2 * padX;
         let naturalH = geomH + padTop + padBottom;
         const extraX = Math.max(0, minSheetW - naturalW) / 2;
+        let extraRight = 0;
         let extraY = Math.max(0, minSheetH - naturalH) / 2;
 
         const buildFrame = () => ({
           x: minX - padX - extraX,
           y: minY - padTop - extraY,
-          w: naturalW + 2 * extraX,
+          w: naturalW + 2 * extraX + extraRight,
           h: naturalH + 2 * extraY,
         });
 
         let frame = buildFrame();
 
-        // Compute universal empty-corner CONSTRUCTION DATA box for EVERY construction
+        // Filter visible circular point markers for the active view & timeline frame,
+        // and assign concentric target rings to any distinct points projecting onto the same coordinate.
+        const visibleAnnotationsRaw = annotations.filter((a) => {
+          if (!frameStateForCallouts.visibleElementIndices.has(a.origIdx)) return false;
+          if (!showAuxiliary && (a.color === "#059669" || a.color === "#34d399")) return false;
+          return true;
+        });
+
+        const coordBuckets: { pos: [number, number]; canonicalIds: string[] }[] = [];
+        const visibleAnnotations = visibleAnnotationsRaw.map((ann) => {
+          let bucket = coordBuckets.find(
+            (b) => Math.hypot(b.pos[0] - ann.pos[0], b.pos[1] - ann.pos[1]) <= 0.45
+          );
+          if (!bucket) {
+            bucket = { pos: ann.pos, canonicalIds: [] };
+            coordBuckets.push(bucket);
+          }
+          let tier = bucket.canonicalIds.indexOf(ann.canonicalId);
+          if (tier === -1) {
+            tier = bucket.canonicalIds.length;
+            bucket.canonicalIds.push(ann.canonicalId);
+          }
+          return { ...ann, overlapTier: tier };
+        });
+
+        const visibleCanonicalIds = new Set(visibleAnnotations.map((a) => a.canonicalId));
+        const legendEntries = pointColorRegistry.getLegendEntries(
+          activeView,
+          undefined,
+          visibleCanonicalIds
+        );
+
+        const marginX = 3.5 * symS;
+        const topHeaderBandY = isOrthographicTopic && showXY ? 13.5 * symS : 3.2 * symS;
+        const botHeaderBandY = isOrthographicTopic && showXY ? 11.5 * symS : 3.2 * symS;
+
+        const rectClearOnSheet = (
+          cx: number,
+          cy: number,
+          bw: number,
+          bh: number,
+          checkSideDivider = true
+        ): boolean => {
+          const cPad = 2.8 * symS;
+          const rx1 = cx - cPad;
+          const ry1 = cy - cPad;
+          const rx2 = cx + bw + cPad;
+          const ry2 = cy + bh + cPad;
+
+          if (showXY && ry1 <= 5.5 * symS && ry2 >= -5.5 * symS) {
+            return false;
+          }
+          if (checkSideDivider && activeView === "combined" && sideExists) {
+            const sideDividerX = computedSideOffsetX - 24;
+            if (rx1 <= sideDividerX + 6 * symS && rx2 >= sideDividerX - 6 * symS) {
+              return false;
+            }
+          }
+          for (const gb of geomBoxes) {
+            if (gb.x1 <= rx2 && gb.x2 >= rx1 && gb.y1 <= ry2 && gb.y2 >= ry1) {
+              return false;
+            }
+          }
+          for (const seg of obstacleSegments) {
+            if (segmentIntersectsRect(seg, rx1, ry1, rx2, ry2)) {
+              return false;
+            }
+          }
+          for (const pb of placedBoxes) {
+            if (
+              pb.x - pb.w * 0.5 <= rx2 &&
+              pb.x + pb.w * 0.5 >= rx1 &&
+              pb.y - pb.h * 0.5 <= ry2 &&
+              pb.y + pb.h * 0.5 >= ry1
+            ) {
+              return false;
+            }
+          }
+          return true;
+        };
+
+        // 1. Place Master COLOUR-CODED POINT IDENTIFICATION Legend (Top-Right priority, never overlapping geometry)
+        let computedLegendBox: PointLegendBoxLayout | null = null;
+        if (legendEntries.length > 0) {
+          const legTitle = "COLOUR-CODED POINT IDENTIFICATION";
+          const legFont = Number(Math.max(2.55, Math.min(3.05, 2.72 * symS)).toFixed(2));
+          const legPadX = Number((2.6 * symS).toFixed(2));
+          const legPadY = Number((2.0 * symS).toFixed(2));
+          const legHeaderH = Number((legFont + 2.2 * symS).toFixed(2));
+          const legRowStep = Number((legFont * 1.42).toFixed(2));
+          const dotRadius = Number((0.92 * symS).toFixed(2));
+          const charW = legFont * 0.6;
+
+          const cols =
+            legendEntries.length <= 12
+              ? 1
+              : legendEntries.length <= 28
+              ? 2
+              : legendEntries.length <= 45
+              ? 3
+              : Math.min(5, Math.ceil(legendEntries.length / 15));
+          const rowsPerCol = Math.ceil(legendEntries.length / cols);
+
+          const maxColorLen = Math.max(8, ...legendEntries.map((e) => e.colorName.length));
+          const maxPointLen = Math.max(7, ...legendEntries.map((e) => e.pointDisplay.length));
+          const colorNameOffset = Number((dotRadius * 2 + 1.8 * symS).toFixed(2));
+          const eqOffset = Number((colorNameOffset + maxColorLen * charW + 1.4 * symS).toFixed(2));
+          const pointOffset = Number((eqOffset + 2.4 * symS).toFixed(2));
+          const colWidth = Number((pointOffset + maxPointLen * charW + 2.0 * symS).toFixed(2));
+          const colGap = Number((2.6 * symS).toFixed(2));
+          const titleMinW = legTitle.length * (legFont * 0.94 * 0.6) + 2 * legPadX;
+          const legBoxW = Number(
+            Math.max(titleMinW, cols * colWidth + (cols - 1) * colGap + 2 * legPadX).toFixed(2)
+          );
+          const legBoxH = Number((legPadY * 2 + legHeaderH + rowsPerCol * legRowStep).toFixed(2));
+
+          // Ensure sheet width can hold the legend without touching borders
+          const neededMinFrameW = legBoxW + 2 * marginX + 12 * symS;
+          if (frame.w < neededMinFrameW) {
+            extraRight = Math.max(extraRight, neededMinFrameW - frame.w);
+            frame = buildFrame();
+          }
+
+          const legendCandidates: { x: number; y: number }[] = [
+            { x: frame.x + frame.w - legBoxW - marginX, y: frame.y + topHeaderBandY },
+          ];
+          if (!examSheet) {
+            legendCandidates.push({
+              x: frame.x + frame.w - legBoxW - marginX,
+              y: frame.y + frame.h - legBoxH - 3.2 * symS,
+            });
+          }
+          legendCandidates.push({
+            x: frame.x + marginX,
+            y: frame.y + topHeaderBandY,
+          });
+          legendCandidates.push({
+            x: frame.x + marginX,
+            y: frame.y + frame.h - legBoxH - botHeaderBandY,
+          });
+
+          let chosenLegCorner = legendCandidates.find((c) =>
+            rectClearOnSheet(c.x, c.y, legBoxW, legBoxH, true)
+          );
+
+          if (!chosenLegCorner) {
+            // Expand graph paper cleanly so Top-Right corner sits outside ALL geometry & reference lines
+            const safeTopCeiling = showXY ? Math.min(minY, -6.0 * symS) : minY;
+            const requiredTopPad =
+              minY - (safeTopCeiling - legBoxH - topHeaderBandY - 5.2 * symS);
+            const sideDividerRightLimit =
+              activeView === "combined" && sideExists
+                ? computedSideOffsetX - 24 + 6 * symS
+                : -Infinity;
+            const safeRightFloor = Math.max(maxX + 6.5 * symS, sideDividerRightLimit);
+            const requiredFrameRight = safeRightFloor + legBoxW + marginX;
+            const expandRightDelta = Math.max(0, requiredFrameRight - (frame.x + frame.w));
+
+            if (expandRightDelta > 0 && !showXY) {
+              extraRight += expandRightDelta;
+              frame = buildFrame();
+            } else {
+              if (padTop < requiredTopPad) {
+                padTop = requiredTopPad;
+                naturalH = geomH + padTop + padBottom;
+                extraY = Math.max(0, minSheetH - naturalH) / 2;
+                frame = buildFrame();
+              }
+              if (expandRightDelta > 0 && activeView === "combined" && sideExists) {
+                extraRight += expandRightDelta;
+                frame = buildFrame();
+              }
+            }
+            chosenLegCorner = {
+              x: frame.x + frame.w - legBoxW - marginX,
+              y: frame.y + topHeaderBandY,
+            };
+          }
+
+          const lx = Number(chosenLegCorner.x.toFixed(2));
+          const ly = Number(chosenLegCorner.y.toFixed(2));
+          computedLegendBox = {
+            x: lx,
+            y: ly,
+            w: legBoxW,
+            h: legBoxH,
+            title: legTitle,
+            fontSize: legFont,
+            headerH: legHeaderH,
+            rowStep: legRowStep,
+            padX: legPadX,
+            padY: legPadY,
+            cols,
+            rowsPerCol,
+            colWidth: Number((colWidth + colGap).toFixed(2)),
+            colorNameOffset,
+            eqOffset,
+            pointOffset,
+            dotRadius,
+            entries: legendEntries,
+          };
+
+          // Reserve legend footprint so CONSTRUCTION DATA box never overlaps it
+          geomBoxes.push({ x1: lx, y1: ly, x2: lx + legBoxW, y2: ly + legBoxH });
+          placedBoxes.push({ x: lx + legBoxW * 0.5, y: ly + legBoxH * 0.5, w: legBoxW, h: legBoxH });
+        }
+
+        // 2. Compute universal empty-corner CONSTRUCTION DATA box (never overlapping Legend or geometry)
         let computedInfoBox: ConstructionInfoBoxLayout | null = null;
         const infoCard = buildConstructionInfoRows(solution);
         if (infoCard.rows.length > 0) {
           const effFont = Number(Math.max(2.35, Math.min(2.85, frame.w * 0.0118)).toFixed(2));
-          const maxBoxW = Math.min(frame.w * 0.38, Math.max(54, 78 * symS));
+          const maxBoxW = Math.min(frame.w * 0.36, Math.max(50, 74 * symS));
           const infoPadX = Number((2.5 * symS).toFixed(2));
           const infoPadY = Number((1.9 * symS).toFixed(2));
           const charW = effFont * 0.59;
@@ -1494,84 +1426,50 @@ export const Projection2DViewer = React.memo(
             18
           );
           const boxW = Number(
-            Math.min(maxBoxW, Math.max(46 * symS, longestLine * charW + infoPadX * 2)).toFixed(2)
+            Math.min(maxBoxW, Math.max(44 * symS, longestLine * charW + infoPadX * 2)).toFixed(2)
           );
 
-          const marginX = 3.5 * symS;
-          const topHeaderBandY = isOrthographicTopic && showXY ? 13.5 * symS : 3.0 * symS;
-          const botHeaderBandY = isOrthographicTopic && showXY ? 11.5 * symS : 3.0 * symS;
-
-          const cornerBoxClear = (cx: number, cy: number): boolean => {
-            const cPad = 2.8 * symS;
-            const rx1 = cx - cPad;
-            const ry1 = cy - cPad;
-            const rx2 = cx + boxW + cPad;
-            const ry2 = cy + boxH + cPad;
-
-            if (showXY && ry1 <= 5.5 * symS && ry2 >= -5.5 * symS) {
-              return false;
-            }
-            if (activeView === "combined" && sideExists) {
-              const sideDividerX = computedSideOffsetX - 24;
-              if (rx1 <= sideDividerX + 6 * symS && rx2 >= sideDividerX - 6 * symS) {
-                return false;
-              }
-            }
-            for (const gb of geomBoxes) {
-              if (gb.x1 <= rx2 && gb.x2 >= rx1 && gb.y1 <= ry2 && gb.y2 >= ry1) {
-                return false;
-              }
-            }
-            for (const seg of obstacleSegments) {
-              if (segmentIntersectsRect(seg, rx1, ry1, rx2, ry2)) {
-                return false;
-              }
-            }
-            for (const pb of placedBoxes) {
-              if (
-                pb.x - pb.w * 0.5 <= rx2 &&
-                pb.x + pb.w * 0.5 >= rx1 &&
-                pb.y - pb.h * 0.5 <= ry2 &&
-                pb.y + pb.h * 0.5 >= ry1
-              ) {
-                return false;
-              }
-            }
-            return true;
-          };
-
-          const candidates: { x: number; y: number }[] = [
-            { x: frame.x + frame.w - boxW - marginX, y: frame.y + topHeaderBandY },
-          ];
-          if (!isScalesTopic) {
-            if (!examSheet) {
-              candidates.push({
-                x: frame.x + frame.w - boxW - marginX,
-                y: frame.y + frame.h - boxH - 3.2 * symS,
-              });
-            }
+          const candidates: { x: number; y: number }[] = [];
+          if (!examSheet) {
             candidates.push({
-              x: frame.x + marginX,
+              x: frame.x + frame.w - boxW - marginX,
               y: frame.y + frame.h - boxH - botHeaderBandY,
             });
-            candidates.push({
-              x: frame.x + marginX,
-              y: frame.y + topHeaderBandY,
-            });
           }
+          candidates.push({
+            x: frame.x + marginX,
+            y: frame.y + topHeaderBandY,
+          });
+          candidates.push({
+            x: frame.x + marginX,
+            y: frame.y + frame.h - boxH - botHeaderBandY,
+          });
+          candidates.push({
+            x: frame.x + frame.w - boxW - marginX,
+            y: frame.y + topHeaderBandY,
+          });
 
-          let chosenCorner = isScalesTopic ? candidates[0] : candidates.find((c) => cornerBoxClear(c.x, c.y));
+          let chosenCorner = candidates.find((c) => rectClearOnSheet(c.x, c.y, boxW, boxH, true));
           if (!chosenCorner) {
-            // Reserve clean top sheet margin so top-right sits strictly above ALL geometry
-            const requiredPadTop = topHeaderBandY + boxH + 4.5 * symS;
+            // Place below or beside legend cleanly by expanding top-left margin above all geometry
+            const safeTopCeiling = showXY ? Math.min(minY, -6.0 * symS) : minY;
+            const requiredPadTop = minY - (safeTopCeiling - boxH - topHeaderBandY - 5.0 * symS);
             if (padTop < requiredPadTop) {
+              const oldFrameY = frame.y;
               padTop = requiredPadTop;
               naturalH = geomH + padTop + padBottom;
               extraY = Math.max(0, minSheetH - naturalH) / 2;
               frame = buildFrame();
+              const deltaY = frame.y - oldFrameY;
+              if (computedLegendBox && Math.abs(computedLegendBox.y - (oldFrameY + topHeaderBandY)) < 1.0) {
+                computedLegendBox = {
+                  ...computedLegendBox,
+                  y: Number((computedLegendBox.y + deltaY).toFixed(2)),
+                };
+              }
             }
             chosenCorner = {
-              x: frame.x + frame.w - boxW - marginX,
+              x: frame.x + marginX,
               y: frame.y + topHeaderBandY,
             };
           }
@@ -1596,7 +1494,13 @@ export const Projection2DViewer = React.memo(
 
         const visibleNonPoints = allInView.filter((el) => {
           if (el.kind === "point" || el.kind === "callout") return false;
-          if (el.kind === "text" && isTangentNormalCanvasText(el.data as Record<string, unknown>)) return false;
+          if (el.kind === "text") {
+            const dTxt = el.data as Record<string, unknown>;
+            const txt = String(dTxt.text || "");
+            if (isTangentNormalCanvasText(dTxt) || isPointTextToSuppress(txt, dTxt, solution.topic)) {
+              return false;
+            }
+          }
           const oIdx = origIdxMap.get(el) ?? -1;
           if (!frameStateForCallouts.visibleElementIndices.has(oIdx)) return false;
           if (el.kind === "line") {
@@ -1635,12 +1539,7 @@ export const Projection2DViewer = React.memo(
           hasSide: sideExists,
           sideOffsetX: computedSideOffsetX,
           nonPointElements: visibleNonPoints,
-          placedAnnotations: annotations.filter((a) => {
-            if (!frameStateForCallouts.visibleElementIndices.has(a.origIdx)) return false;
-            if (!showAuxiliary && (a.color === "#059669" || a.color === "#34d399")) return false;
-            return true;
-          }),
-          placedCallouts: calloutAnnotations,
+          placedAnnotations: visibleAnnotations,
           placedTexts,
           stepAnimMap: animOrder,
           stepAnimTotal: animCount,
@@ -1648,8 +1547,9 @@ export const Projection2DViewer = React.memo(
           animFrameState: computedAnimState,
           symScale: symS,
           infoBoxData: computedInfoBox,
+          legendBoxData: computedLegendBox,
         };
-      }, [solution, activeView, currentStep, showXY, showProjectors, showConstruction, showAuxiliary, isOrthographicTopic, inkMode, examSheet]);
+      }, [solution, activeView, currentStep, showXY, showProjectors, showConstruction, showAuxiliary, isOrthographicTopic, examSheet]);
 
     if (!solution) {
       return (
@@ -1855,9 +1755,9 @@ export const Projection2DViewer = React.memo(
       }
 
       if (el.kind === "text") {
-        if (isTangentNormalCanvasText(d)) return null;
-        const pos = placedTexts.get(el) ?? toSvg(d.pos as number[], el.view);
         const text = (d.text as string) || "";
+        if (isTangentNormalCanvasText(d) || isPointTextToSuppress(text, d, solution.topic)) return null;
+        const pos = placedTexts.get(el) ?? toSvg(d.pos as number[], el.view);
         const fillColor = "#0F172A";
         const baseFont =
           typeof d.fontSize === "number"
@@ -1890,7 +1790,7 @@ export const Projection2DViewer = React.memo(
         const start = toSvg(d.start as number[], el.view);
         const end = toSvg(d.end as number[], el.view);
         const offset = (d.offset as number) || 14;
-        const label = (d.label as string) || "";
+        const label = sanitizeDimensionLabel((d.label as string) || "");
         const dx = end[0] - start[0];
         const dy = end[1] - start[1];
         const len = Math.hypot(dx, dy) || 1;
@@ -2009,7 +1909,7 @@ export const Projection2DViewer = React.memo(
           inkMode
         );
         const rawLbl = String(d.label || `${Math.abs(deltaDeg).toFixed(1)}°`).trim();
-        const angleLabel = rawLbl.startsWith("∠") ? rawLbl : `∠${rawLbl}`;
+        const angleLabel = sanitizeAngleLabel(rawLbl);
         const midRad = ((startDeg + deltaDeg * 0.5) * Math.PI) / 180;
         const rLbl = r + 3.8 * symScale;
         const lx = vertex[0] + rLbl * Math.cos(midRad);
@@ -2235,45 +2135,13 @@ export const Projection2DViewer = React.memo(
             />
           )}
 
-          {/* XY Reference Line + Well-Separated Corner HP, VP & Projection Symbol */}
+          {/* XY Reference Line + Well-Separated Corner HP, VP & Projection Symbol (Zero X/Y/X1/Y1 Point Labels) */}
           {showXY && currentStep >= 1 && (
             <g>
               <line x1={xyLeft} y1={0} x2={xyRight} y2={0} stroke="#0F172A" strokeWidth={Number((0.48 * symScale).toFixed(3))} />
               {showLabels && (
                 <>
-                  {/* X and Y endpoints clearly flanking XY line */}
-                  <text
-                    x={xyLeft - 3.2 * symScale}
-                    y={0}
-                    fill="#0F172A"
-                    stroke="#0F172A"
-                    strokeWidth={Number((0.14 * symScale).toFixed(3))}
-                    paintOrder="stroke"
-                    fontSize={Number((3.6 * symScale).toFixed(2))}
-                    fontFamily="monospace"
-                    fontWeight="400"
-                    textAnchor="end"
-                    dominantBaseline="central"
-                  >
-                    X
-                  </text>
-                  <text
-                    x={xyRight + 3.2 * symScale}
-                    y={0}
-                    fill="#0F172A"
-                    stroke="#0F172A"
-                    strokeWidth={Number((0.14 * symScale).toFixed(3))}
-                    paintOrder="stroke"
-                    fontSize={Number((3.6 * symScale).toFixed(2))}
-                    fontFamily="monospace"
-                    fontWeight="400"
-                    textAnchor="start"
-                    dominantBaseline="central"
-                  >
-                    Y
-                  </text>
-
-                  {/* Top-Left Corner: VP Label clearly separated above XY */}
+                  {/* Top-Left Corner: VP Label clearly separated above reference line */}
                   <text
                     x={sheetFrame.x + 5.5 * symScale}
                     y={sheetFrame.y + 7.5 * symScale}
@@ -2287,10 +2155,10 @@ export const Projection2DViewer = React.memo(
                     textAnchor="start"
                     dominantBaseline="central"
                   >
-                    {isFirstAngle ? "VP – Front View (Above XY)" : "HP – Top View (Above XY)"}
+                    {isFirstAngle ? "VP – Front View" : "HP – Top View"}
                   </text>
 
-                  {/* Bottom-Left Corner: HP Label clearly separated below XY */}
+                  {/* Bottom-Left Corner: HP Label clearly separated below reference line */}
                   <text
                     x={sheetFrame.x + 5.5 * symScale}
                     y={sheetFrame.y + sheetFrame.h - 6.5 * symScale}
@@ -2304,7 +2172,7 @@ export const Projection2DViewer = React.memo(
                     textAnchor="start"
                     dominantBaseline="central"
                   >
-                    {isFirstAngle ? "HP – Top View (Below XY)" : "VP – Front View (Below XY)"}
+                    {isFirstAngle ? "HP – Top View" : "VP – Front View"}
                   </text>
 
                   {/* Top-Right Corner: First/Third-Angle Reference Label + ISO Symbol */}
@@ -2366,7 +2234,7 @@ export const Projection2DViewer = React.memo(
                     <g>
                       <line
                         x1={sideOffsetX - 24}
-                        y1={sheetFrame.y + 13}
+                        y1={legendBoxData && legendBoxData.x < sideOffsetX - 18 ? legendBoxData.y + legendBoxData.h + 4 : sheetFrame.y + 13}
                         x2={sideOffsetX - 24}
                         y2={sheetFrame.y + sheetFrame.h - 11}
                         stroke="#64748B"
@@ -2374,34 +2242,8 @@ export const Projection2DViewer = React.memo(
                         strokeDasharray="3.5 2.5"
                       />
                       <text
-                        x={sideOffsetX - 21}
-                        y={sheetFrame.y + 17}
-                        fill="#0F172A"
-                        stroke="#0F172A"
-                        strokeWidth={0.12}
-                        paintOrder="stroke"
-                        fontSize={3.45}
-                        fontFamily="monospace"
-                        fontWeight="400"
-                      >
-                        X1
-                      </text>
-                      <text
-                        x={sideOffsetX - 21}
-                        y={sheetFrame.y + sheetFrame.h - 12}
-                        fill="#0F172A"
-                        stroke="#0F172A"
-                        strokeWidth={0.12}
-                        paintOrder="stroke"
-                        fontSize={3.45}
-                        fontFamily="monospace"
-                        fontWeight="400"
-                      >
-                        Y1
-                      </text>
-                      <text
-                        x={sideOffsetX - 11}
-                        y={sheetFrame.y + 17}
+                        x={sideOffsetX - 18}
+                        y={sheetFrame.y + sheetFrame.h - 6.5 * symScale}
                         fill="#0F172A"
                         stroke="#0F172A"
                         strokeWidth={0.12}
@@ -2421,115 +2263,231 @@ export const Projection2DViewer = React.memo(
 
           {nonPointElements.map((el, i) => renderNonPointElement(el, i))}
 
-          {/* Point Numbering Placed Immediately Beside Points (No Leader Arrows) */}
+          {/* Label-Free Colour-Coded Point Markers (Exact Coordinates; Concentric Rings if Coincident) */}
           {placedAnnotations.map((ann) => {
             const root = normalizePointRoot(ann.label);
             const isHighlighted =
               selectedPoint !== null &&
-              (selectedPoint.label === ann.label || (root.length > 0 && selectedPoint.root === root));
+              (selectedPoint.canonicalId === ann.canonicalId ||
+                selectedPoint.label === ann.label ||
+                (root.length > 0 && selectedPoint.root === root));
 
             const selectThis = (e: React.MouseEvent) => {
               e.stopPropagation();
               setSelectedPoint((prev) =>
-                prev?.label === ann.label && prev?.view === ann.view
+                prev?.canonicalId === ann.canonicalId && prev?.view === ann.view
                   ? null
-                  : { label: ann.label, root, view: ann.view, coords: ann.origPos }
+                  : {
+                      label: ann.label,
+                      root,
+                      view: ann.view,
+                      coords: ann.origPos,
+                      color: ann.color,
+                      colorName: ann.colorName,
+                      pointDisplay: ann.pointDisplay,
+                      canonicalId: ann.canonicalId,
+                    }
               );
             };
 
+            const baseR = (isHighlighted ? 1.45 : 1.05) * symScale;
+            const ringR = (1.05 + ann.overlapTier * 0.72) * symScale;
+
             return (
               <g
-                key={`ann_${ann.idx}_${ann.label}`}
+                key={`ann_${ann.idx}_${ann.canonicalId}_${ann.label}`}
                 onClick={selectThis}
                 className="cursor-pointer"
               >
-                <circle
-                  cx={ann.pos[0]}
-                  cy={ann.pos[1]}
-                  r={Number(((isHighlighted ? 1.65 : 0.95) * symScale).toFixed(2))}
-                  fill={isHighlighted ? "#2563EB" : ann.color}
-                />
+                {ann.overlapTier === 0 ? (
+                  <circle
+                    cx={ann.pos[0]}
+                    cy={ann.pos[1]}
+                    r={Number(baseR.toFixed(2))}
+                    fill={ann.color}
+                    stroke="#FFFFFF"
+                    strokeWidth={Number((0.28 * symScale).toFixed(3))}
+                  />
+                ) : (
+                  <>
+                    <circle
+                      cx={ann.pos[0]}
+                      cy={ann.pos[1]}
+                      r={Number((ringR + 0.14 * symScale).toFixed(2))}
+                      fill="none"
+                      stroke="#FFFFFF"
+                      strokeWidth={Number((0.72 * symScale).toFixed(3))}
+                    />
+                    <circle
+                      cx={ann.pos[0]}
+                      cy={ann.pos[1]}
+                      r={Number(ringR.toFixed(2))}
+                      fill="none"
+                      stroke={ann.color}
+                      strokeWidth={Number((0.5 * symScale).toFixed(3))}
+                    />
+                  </>
+                )}
                 {isHighlighted && (
                   <circle
                     cx={ann.pos[0]}
                     cy={ann.pos[1]}
-                    r={Number((3.0 * symScale).toFixed(2))}
+                    r={Number(((ann.overlapTier > 0 ? ringR : baseR) + 1.45 * symScale).toFixed(2))}
                     fill="none"
-                    stroke="#2563EB"
-                    strokeWidth={Number((0.45 * symScale).toFixed(3))}
-                  />
-                )}
-
-                {showLabels && !ann.suppressInlineLabel && ann.label && (
-                  <text
-                    x={
-                      ann.labelPos[0] +
-                      (ann.textAnchor === "start"
-                        ? 0.6 * symScale
-                        : ann.textAnchor === "end"
-                        ? -0.6 * symScale
-                        : 0)
-                    }
-                    y={ann.labelPos[1]}
-                    fill="#0F172A"
                     stroke="#0F172A"
-                    strokeWidth={Number((0.15 * symScale).toFixed(3))}
-                    strokeLinejoin="round"
-                    paintOrder="stroke"
-                    fontSize={Number(((isHighlighted ? 3.85 : 3.25) * symScale).toFixed(2))}
-                    fontFamily="monospace"
-                    fontWeight="400"
-                    textAnchor={ann.textAnchor}
-                    dominantBaseline="central"
-                  >
-                    {ann.label}
-                  </text>
+                    strokeWidth={Number((0.42 * symScale).toFixed(3))}
+                  />
                 )}
               </g>
             );
           })}
 
-          {/* Outside Engineering Leader Callouts (Thin Arrows, Auto-Repositioned Outside Geometry) */}
-          {showLabels &&
-            placedCallouts.map((c) => {
-              const dx = c.target[0] - c.elbow[0];
-              const dy = c.target[1] - c.elbow[1];
-              const len = Math.hypot(dx, dy) || 1;
-              const arrowEnd: [number, number] = [
-                c.target[0] - (dx / len) * 1.4 * symScale,
-                c.target[1] - (dy / len) * 1.4 * symScale,
-              ];
-              return (
-                <g key={`callout_${c.idx}_${c.text}`} pointerEvents="none">
-                  <polyline
-                    points={`${c.labelPos[0]},${c.labelPos[1]} ${c.elbow[0]},${c.elbow[1]} ${arrowEnd[0]},${arrowEnd[1]}`}
-                    fill="none"
-                    stroke={inkMode === "bw" ? "#334155" : "#475569"}
-                    strokeWidth={Number((0.26 * symScale).toFixed(3))}
-                    markerEnd={inkMode === "bw" ? "url(#leaderArrowBlack)" : "url(#leaderArrow)"}
+          {/* Master Corner Legend: COLOUR-CODED POINT IDENTIFICATION */}
+          {legendBoxData && legendBoxData.entries.length > 0 && currentStep >= 1 && (
+            <g>
+              <defs>
+                <clipPath id="pointColorLegendClip">
+                  <rect
+                    x={legendBoxData.x + 0.5}
+                    y={legendBoxData.y + 0.5}
+                    width={Math.max(8, legendBoxData.w - 1.0)}
+                    height={Math.max(8, legendBoxData.h - 1.0)}
+                    rx={1.0}
                   />
-                  <text
-                    x={
-                      c.labelPos[0] +
-                      (c.textAnchor === "start" ? 1.2 * symScale : c.textAnchor === "end" ? -1.2 * symScale : 0)
-                    }
-                    y={c.labelPos[1]}
-                    fill="#0F172A"
-                    stroke="#0F172A"
-                    strokeWidth={Number((0.12 * symScale).toFixed(3))}
-                    strokeLinejoin="round"
-                    paintOrder="stroke"
-                    fontSize={Number((3.15 * symScale).toFixed(2))}
-                    fontFamily="monospace"
-                    fontWeight="400"
-                    textAnchor={c.textAnchor}
-                    dominantBaseline="central"
-                  >
-                    {c.text}
-                  </text>
-                </g>
-              );
-            })}
+                </clipPath>
+              </defs>
+              <rect
+                x={legendBoxData.x}
+                y={legendBoxData.y}
+                width={legendBoxData.w}
+                height={legendBoxData.h}
+                rx={1.2}
+                fill="#FFFFFF"
+                fillOpacity={0.98}
+                stroke="#0F172A"
+                strokeWidth={Number((0.45 * symScale).toFixed(3))}
+              />
+              <g clipPath="url(#pointColorLegendClip)">
+                <text
+                  x={legendBoxData.x + legendBoxData.padX}
+                  y={legendBoxData.y + legendBoxData.padY}
+                  fill="#0F172A"
+                  stroke="#0F172A"
+                  strokeWidth={Number((0.1 * symScale).toFixed(3))}
+                  paintOrder="stroke"
+                  fontSize={Number((legendBoxData.fontSize * 0.94).toFixed(2))}
+                  fontFamily="monospace"
+                  fontWeight="600"
+                  textAnchor="start"
+                  dominantBaseline="hanging"
+                >
+                  {legendBoxData.title}
+                </text>
+                <line
+                  x1={legendBoxData.x + legendBoxData.padX}
+                  y1={legendBoxData.y + legendBoxData.padY + legendBoxData.headerH - 0.9 * symScale}
+                  x2={legendBoxData.x + legendBoxData.w - legendBoxData.padX}
+                  y2={legendBoxData.y + legendBoxData.padY + legendBoxData.headerH - 0.9 * symScale}
+                  stroke="#CBD5E1"
+                  strokeWidth={Number((0.28 * symScale).toFixed(3))}
+                />
+                {legendBoxData.entries.map((entry, idx) => {
+                  const colIdx = Math.floor(idx / legendBoxData.rowsPerCol);
+                  const rowIdx = idx % legendBoxData.rowsPerCol;
+                  const colX = legendBoxData.x + legendBoxData.padX + colIdx * legendBoxData.colWidth;
+                  const rowCy =
+                    legendBoxData.y +
+                    legendBoxData.padY +
+                    legendBoxData.headerH +
+                    (rowIdx + 0.5) * legendBoxData.rowStep;
+                  const isEntrySelected = selectedPoint?.canonicalId === entry.canonicalId;
+                  const matchingAnn = placedAnnotations.find(
+                    (a) => a.canonicalId === entry.canonicalId
+                  );
+
+                  return (
+                    <g
+                      key={`leg_${entry.canonicalId}`}
+                      className="cursor-pointer"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        if (!matchingAnn) return;
+                        setSelectedPoint((prev) =>
+                          prev?.canonicalId === entry.canonicalId
+                            ? null
+                            : {
+                                label: matchingAnn.label,
+                                root: normalizePointRoot(matchingAnn.label),
+                                view: matchingAnn.view,
+                                coords: matchingAnn.origPos,
+                                color: entry.hex,
+                                colorName: entry.colorName,
+                                pointDisplay: entry.pointDisplay,
+                                canonicalId: entry.canonicalId,
+                              }
+                        );
+                      }}
+                    >
+                      {isEntrySelected && (
+                        <rect
+                          x={colX - 0.8 * symScale}
+                          y={rowCy - legendBoxData.rowStep * 0.45}
+                          width={legendBoxData.colWidth - 1.2 * symScale}
+                          height={legendBoxData.rowStep * 0.9}
+                          rx={0.6 * symScale}
+                          fill="#EFF6FF"
+                        />
+                      )}
+                      <circle
+                        cx={colX + legendBoxData.dotRadius}
+                        cy={rowCy}
+                        r={legendBoxData.dotRadius}
+                        fill={entry.hex}
+                        stroke="#0F172A"
+                        strokeWidth={Number((0.18 * symScale).toFixed(3))}
+                      />
+                      <text
+                        x={colX + legendBoxData.colorNameOffset}
+                        y={rowCy}
+                        fill="#0F172A"
+                        fontSize={legendBoxData.fontSize}
+                        fontFamily="monospace"
+                        fontWeight={isEntrySelected ? "700" : "500"}
+                        textAnchor="start"
+                        dominantBaseline="central"
+                      >
+                        {entry.colorName}
+                      </text>
+                      <text
+                        x={colX + legendBoxData.eqOffset}
+                        y={rowCy}
+                        fill="#0F172A"
+                        fontSize={legendBoxData.fontSize}
+                        fontFamily="monospace"
+                        fontWeight="500"
+                        textAnchor="middle"
+                        dominantBaseline="central"
+                      >
+                        =
+                      </text>
+                      <text
+                        x={colX + legendBoxData.pointOffset}
+                        y={rowCy}
+                        fill="#0F172A"
+                        fontSize={legendBoxData.fontSize}
+                        fontFamily="monospace"
+                        fontWeight={isEntrySelected ? "700" : "500"}
+                        textAnchor="start"
+                        dominantBaseline="central"
+                      >
+                        {entry.pointDisplay}
+                      </text>
+                    </g>
+                  );
+                })}
+              </g>
+            </g>
+          )}
 
           {/* Universal Empty-Corner CONSTRUCTION DATA Information Box */}
           {infoBoxData && currentStep >= 1 && showLabels && (
@@ -2700,12 +2658,22 @@ export const Projection2DViewer = React.memo(
         {/* Dedicated Non-Overlapping Point Inspector Bar (Zero Canvas Overlay) */}
         {selectedPoint && (
           <div
-            className="shrink-0 border-t border-[#93C5FD] bg-[#EFF6FF] px-2.5 py-1 text-[10.5px] sm:text-[11px] font-mono text-[#1D4ED8] flex items-center justify-between gap-2"
+            className="shrink-0 border-t border-[#93C5FD] bg-[#EFF6FF] px-2.5 py-1 text-[10.5px] sm:text-[11px] font-mono text-[#0F172A] flex items-center justify-between gap-2"
             onPointerDown={(e) => e.stopPropagation()}
           >
-            <span className="truncate">
-              Selected Point <strong>{selectedPoint.label}</strong> ({selectedPoint.view.toUpperCase()}): (
-              {selectedPoint.coords[0].toFixed(1)}, {selectedPoint.coords[1].toFixed(1)}) mm
+            <span className="truncate flex items-center gap-1.5">
+              {selectedPoint.color && (
+                <span
+                  className="inline-block w-2.5 h-2.5 rounded-full border border-[#0F172A] shrink-0"
+                  style={{ backgroundColor: selectedPoint.color }}
+                />
+              )}
+              <span>
+                <strong>{selectedPoint.colorName || "Point"}</strong> ={" "}
+                <strong>{selectedPoint.pointDisplay || `Point ${selectedPoint.label}`}</strong> (
+                {selectedPoint.view.toUpperCase()}): ({selectedPoint.coords[0].toFixed(1)},{" "}
+                {selectedPoint.coords[1].toFixed(1)}) mm
+              </span>
             </span>
             <button
               type="button"

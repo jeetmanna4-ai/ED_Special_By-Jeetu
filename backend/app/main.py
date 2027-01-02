@@ -187,7 +187,7 @@ class ChatRequest(BaseModel):
     @field_validator("solution_summary")
     @classmethod
     def check_summary_size(cls, v: Dict[str, Any]) -> Dict[str, Any]:
-        if len(json.dumps(v, default=str)) > 350_000:
+        if len(json.dumps(v, default=str)) > 450_000:
             raise ValueError("Solution summary exceeds maximum allowed size.")
         return v
 

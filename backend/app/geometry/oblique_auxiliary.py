@@ -94,6 +94,13 @@ def solve_oblique_projection(
         Projection2DElement(kind="polygon", view="front", data={"points": front, "color": "#38bdf8", "fill": "rgba(56,189,248,0.14)"}, step=1),
     ]
     for i in range(len(front)):
+        projections_2d.append(
+            Projection2DElement(kind="point", view="front", data={"pos": front[i], "label": chr(65 + i), "color": "#38bdf8"}, step=1)
+        )
+        projections_2d.append(
+            Projection2DElement(kind="point", view="front", data={"pos": back[i], "label": f"{chr(65 + i)}'", "color": "#fbbf24"}, step=2)
+        )
+    for i in range(len(front)):
         j = (i + 1) % len(front)
         # Back face edges 0-5 (edges 0->5 and 5->0 are hidden)
         is_hidden = i in (0, 4, 5)
@@ -207,8 +214,12 @@ def solve_auxiliary_projection(
         Projection2DElement(kind="polygon", view="front", data={"points": aux_top, "color": "#34d399", "fill": "rgba(52,211,153,0.16)"}, step=3),
     ]
     for i in range(4):
+        lbl_c = chr(97 + i)
+        projections_2d.append(Projection2DElement(kind="point", view="front", data={"pos": tv[i], "label": lbl_c, "color": "#38bdf8"}, step=1))
         projections_2d.append(Projection2DElement(kind="line", view="front", data={"start": tv[i], "end": aux_base[i], "style": "projector", "color": "#64748b"}, step=2))
         projections_2d.append(Projection2DElement(kind="line", view="front", data={"start": aux_base[i], "end": aux_top[i], "style": "solid", "color": "#34d399"}, step=3))
+        projections_2d.append(Projection2DElement(kind="point", view="front", data={"pos": aux_base[i], "label": f"{lbl_c}1", "color": "#34d399"}, step=3))
+        projections_2d.append(Projection2DElement(kind="point", view="front", data={"pos": aux_top[i], "label": f"{lbl_c}1'", "color": "#34d399"}, step=3))
 
     # 3D solid
     verts_3d = [[p[0], -p[1] - 35.0, 0.0] for p in tv] + [[p[0], -p[1] - 35.0, H] for p in tv]
@@ -365,6 +376,9 @@ def solve_perspective_projection(
         )
         projections_2d.append(
             Projection2DElement(kind="line", view="front", data={"start": base_p[i], "end": top_p[i], "style": "dashed" if vert_hidden else "solid", "color": "#64748b" if vert_hidden else "#1e293b"}, step=3)
+        )
+        projections_2d.append(
+            Projection2DElement(kind="point", view="front", data={"pos": base_p[i], "label": plan_pts[i][0].upper(), "color": "#334155"}, step=3)
         )
         projections_2d.append(
             Projection2DElement(kind="point", view="front", data={"pos": top_p[i], "label": f"{plan_pts[i][0].upper()}'", "color": "#1e293b"}, step=3)

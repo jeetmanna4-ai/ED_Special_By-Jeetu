@@ -362,3 +362,30 @@ def test_complete_pointwise_angles_and_tangent_normal_identification():
         assert len(collinear_pts) >= 2, f"Expected >=2 named points on tangent in {topic_name}, got {collinear_pts}"
 
 
+def test_all_topics_unique_points_and_multiview_coverage():
+    cases = [
+        ("intro", {"construction_type": "bisect_line", "length": 80}),
+        ("intro", {"construction_type": "tangency", "radius1": 25, "radius2": 15}),
+        ("planes", {"shape": "pentagon", "size": 30, "theta_hp_deg": 40, "phi_vp_deg": 30}),
+        ("solids", {"solid_type": "pentagonal_prism", "base_size": 25, "height": 55, "resting_on": "rectangular_face"}),
+        ("solids", {"solid_type": "square_prism", "base_size": 30, "height": 60, "axis_hp_deg": 90, "axis_vp_deg": 0}),
+        ("development", {"solid_type": "hexagonal_prism", "base_size": 25, "height": 55}),
+        ("isometric_orthographic", {"block_type": "l_bracket", "isometric_mode": "isometric_view"}),
+        ("oblique_auxiliary", {"mode": "oblique", "projection_type": "cabinet", "length": 60, "width": 40, "height": 45}),
+        ("oblique_auxiliary", {"mode": "auxiliary", "length": 50, "width": 35, "height": 45, "aux_angle_deg": 35}),
+        ("mechanisms_gears", {"mode": "screw_thread", "thread_pitch": 12}),
+    ]
+    for topic_name, params in cases:
+        sol = dispatch_geometry_solver(topic_name, params)
+        vr = sol.explanation["verification_report"]
+        assert vr["duplicate_point_labels"] == [], f"Duplicates in {topic_name} {params}: {vr['duplicate_point_labels']}"
+        assert vr["audit_checklist"]["point_labels_unique"] is True
+        assert any(el.kind == "point" for el in sol.projections_2d), f"Missing 2D points in {topic_name} {params}"
+        if topic_name == "planes":
+            assert any(el.kind == "point" and el.view == "true_shape" for el in sol.projections_2d)
+        if topic_name == "isometric_orthographic":
+            for v_name in ("front", "top", "side"):
+                assert len([el for el in sol.projections_2d if el.kind == "point" and el.view == v_name]) >= 4
+
+
+

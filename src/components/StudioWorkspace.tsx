@@ -68,6 +68,7 @@ import {
   exportSolutionPdf,
   exportSolutionDxf,
 } from "@/lib/export";
+import { assignPointColours } from "@/lib/pointColors";
 
 const TOPIC_DEFAULTS: Record<EDTopic, Record<string, unknown>> = {
   intro: {
@@ -998,21 +999,51 @@ export function StudioWorkspace({
     () => AnimationController.computeFrameState(solution, currentStep),
     [solution, currentStep]
   );
+  const pointColorRegistry = useMemo(
+    () => assignPointColours(solution),
+    [solution]
+  );
   const visiblePointRows = useMemo(() => {
-    if (!solution) return [] as { label: string; view: string; coords: number[] }[];
-    const rows: { label: string; view: string; coords: number[] }[] = [];
+    if (!solution)
+      return [] as {
+        label: string;
+        view: string;
+        coords: number[];
+        color: string;
+        colorName: string;
+        pointDisplay: string;
+      }[];
+    const rows: {
+      label: string;
+      view: string;
+      coords: number[];
+      color: string;
+      colorName: string;
+      pointDisplay: string;
+    }[] = [];
     solution.projections_2d.forEach((el, idx) => {
       if (el.kind === "point" && animStateStudio.visibleElementIndices.has(idx)) {
         const d = el.data as Record<string, unknown>;
         const lbl = String(d.label || "").trim();
         const pos = d.pos as number[];
         if (lbl && Array.isArray(pos) && pos.length >= 2) {
-          rows.push({ label: lbl, view: el.view, coords: [pos[0], pos[1]] });
+          const assigned = pointColorRegistry.getFor2DPoint(el.view, lbl, [
+            Number(pos[0]),
+            Number(pos[1]),
+          ]);
+          rows.push({
+            label: lbl,
+            view: el.view,
+            coords: [pos[0], pos[1]],
+            color: assigned.hex,
+            colorName: assigned.colorName,
+            pointDisplay: assigned.pointDisplay,
+          });
         }
       }
     });
     return rows;
-  }, [solution, animStateStudio]);
+  }, [solution, animStateStudio, pointColorRegistry]);
   const activeEvent = useMemo(
     () => getActiveTimelineEvent(solution, currentStep),
     [solution, currentStep]
@@ -2760,16 +2791,24 @@ export function StudioWorkspace({
                 {visiblePointRows.length > 0 && (
                   <div>
                     <div className="text-[10px] font-mono uppercase tracking-wider text-[#475569] mb-1">
-                      Plotted Construction Points ({visiblePointRows.length})
+                      Colour-Coded Point Identification ({visiblePointRows.length})
                     </div>
-                    <div className="max-h-28 overflow-y-auto grid grid-cols-2 gap-1 pr-0.5">
-                      {visiblePointRows.slice(0, 36).map((pt, idx) => (
+                    <div className="max-h-36 overflow-y-auto grid grid-cols-1 gap-1 pr-0.5">
+                      {visiblePointRows.map((pt, idx) => (
                         <div
                           key={`${pt.label}_${pt.view}_${idx}`}
-                          className="flex items-center justify-between gap-1 px-2 py-0.5 rounded bg-white border border-[#E2E8F0] text-[10px] font-mono text-[#0F172A]"
+                          className="flex items-center justify-between gap-1.5 px-2 py-0.5 rounded bg-white border border-[#E2E8F0] text-[10px] font-mono text-[#0F172A]"
                         >
-                          <span className="font-semibold">{pt.label}</span>
-                          <span className="text-[#475569] truncate">
+                          <span className="flex items-center gap-1.5 min-w-0 truncate">
+                            <span
+                              className="inline-block w-2.5 h-2.5 rounded-full border border-[#0F172A] shrink-0"
+                              style={{ backgroundColor: pt.color }}
+                            />
+                            <span className="truncate">
+                              {pt.colorName} = <strong>Point {pt.label}</strong> ({pt.view.toUpperCase()})
+                            </span>
+                          </span>
+                          <span className="text-[#475569] shrink-0">
                             ({pt.coords[0].toFixed(1)}, {pt.coords[1].toFixed(1)})
                           </span>
                         </div>
