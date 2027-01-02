@@ -213,6 +213,14 @@ def solve_scale_construction(
                 step=1,
             )
         )
+        projections_2d.append(
+            Projection2DElement(
+                kind="angle",
+                view="front",
+                data={"vertex": [Bx, 0.0], "radius": 10.0, "startDeg": 90.0, "endDeg": 180.0, "label": "∠90°", "color": "#1D4ED8"},
+                step=1,
+            )
+        )
         lines.append(GeometryLine(id="base_ad", start=[Ax, 0.0, 0.0], end=[round(Dx, 3), 0.0, 0.0], color="#0F172A", thickness=2.2, step=1))
         lines.append(GeometryLine(id="perp_bc", start=[Bx, 0.0, 0.0], end=[Bx, 0.0, Cy], color="#475569", thickness=1.6, step=1))
         for pid, lbl, pt, col in [

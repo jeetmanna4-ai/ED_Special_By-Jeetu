@@ -171,7 +171,23 @@ def solve_section_of_solid(
 
     # Cutting plane trace V.T. + angle & axis/base dimensions
     projections_2d.append(Projection2DElement(kind="line", view="front", data={"start": cp_fv_start, "end": cp_fv_end, "style": "section_plane", "color": "#f43f5e"}, step=4))
-    projections_2d.append(Projection2DElement(kind="text", view="front", data={"pos": [cp_fv_end[0] + 4.0, cp_fv_end[1]], "text": f"V.T. ({section_angle_hp_deg:.0f}°)", "color": "#DC2626", "fontSize": 6.4, "textAnchor": "start"}, step=4))
+    projections_2d.append(Projection2DElement(kind="line", view="front", data={"start": cp_fv_start, "end": [round(cp_fv_start[0] + 24.0, 2), cp_fv_start[1]], "style": "dash_dot", "color": "#64748b"}, step=4))
+    projections_2d.append(
+        Projection2DElement(
+            kind="angle",
+            view="front",
+            data={
+                "vertex": cp_fv_start,
+                "radius": 14.0,
+                "startDeg": 0.0,
+                "endDeg": round(math.degrees(math.atan2(cp_fv_end[1] - cp_fv_start[1], cp_fv_end[0] - cp_fv_start[0])), 2),
+                "label": f"∠{section_angle_hp_deg:.0f}°",
+                "color": "#DC2626",
+            },
+            step=4,
+        )
+    )
+    projections_2d.append(Projection2DElement(kind="text", view="front", data={"pos": [cp_fv_end[0] + 4.0, cp_fv_end[1]], "text": "V.T.", "color": "#DC2626", "fontSize": 6.4, "textAnchor": "start"}, step=4))
 
     for e in hid_tv:
         projections_2d.append(Projection2DElement(kind="line", view="top", data={"start": tv_2d_pts[e[0]], "end": tv_2d_pts[e[1]], "style": "dashed", "color": "#34d399"}, step=3))

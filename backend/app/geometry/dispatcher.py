@@ -170,7 +170,7 @@ def _verify_solution_consistency(sol: GeometrySolution) -> None:
         raise ValueError(f"Pre-render check failed: bounds_mm out of range ({sol.bounds_mm}).")
     for el in sol.projections_2d:
         d = el.data or {}
-        for k in ("pos", "start", "end", "target"):
+        for k in ("pos", "start", "end", "target", "vertex"):
             pt = d.get(k)
             if isinstance(pt, list) and len(pt) >= 2:
                 x_v, y_v = float(pt[0]), float(pt[1])

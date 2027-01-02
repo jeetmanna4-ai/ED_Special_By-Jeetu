@@ -680,7 +680,37 @@ def solve_solid_projection(
         s2_fv_ax0 = project_3d_to_2d_sheet(to_list(s2_ax0_p), "front", convention)
         s2_fv_ax1 = project_3d_to_2d_sheet(to_list(s2_ax1_p), "front", convention)
         projections_2d.append(Projection2DElement(kind="line", view="front", data={"start": s2_fv_ax0, "end": s2_fv_ax1, "style": "dash_dot", "color": "#fbbf24"}, step=4))
-        projections_2d.append(Projection2DElement(kind="text", view="front", data={"pos": [round((s2_fv_ax0[0] + s2_fv_ax1[0]) * 0.5, 2), round(max(s2_fv_ax0[1], s2_fv_ax1[1]) + 7.0, 2)], "text": f"θ = {axis_hp_deg:.0f}°", "color": "#BE185D", "fontSize": 6.4}, step=4))
+        s2_dx = s2_fv_ax1[0] - s2_fv_ax0[0]
+        s2_dy = s2_fv_ax1[1] - s2_fv_ax0[1]
+        if abs(axis_hp_deg) > 0.5 and abs(axis_hp_deg) < 89.5 and math.hypot(s2_dx, s2_dy) > 1e-3:
+            s2_ref_sign = 1.0 if s2_dx >= 0.0 else -1.0
+            s2_ref_deg = 0.0 if s2_dx >= 0.0 else 180.0
+            s2_arm_deg = math.degrees(math.atan2(s2_dy, s2_dx))
+            if s2_dx < 0.0 and s2_arm_deg < 0.0:
+                s2_arm_deg += 360.0
+            projections_2d.append(
+                Projection2DElement(
+                    kind="line",
+                    view="front",
+                    data={"start": s2_fv_ax0, "end": [round(s2_fv_ax0[0] + s2_ref_sign * 22.0, 2), s2_fv_ax0[1]], "style": "dash_dot", "color": "#64748b"},
+                    step=4,
+                )
+            )
+            projections_2d.append(
+                Projection2DElement(
+                    kind="angle",
+                    view="front",
+                    data={
+                        "vertex": s2_fv_ax0,
+                        "radius": 14.0,
+                        "startDeg": s2_ref_deg,
+                        "endDeg": round(s2_arm_deg, 2),
+                        "label": f"∠{axis_hp_deg:.0f}°",
+                        "color": "#BE185D",
+                    },
+                    step=4,
+                )
+            )
         for idx in range(0, n_v, max(1, n_v // 6)):
             b_lbl = _base_lbl(idx, n_v)
             projections_2d.append(Projection2DElement(kind="point", view="front", data={"pos": s2_fv[idx], "label": f"{b_lbl}\u2081'", "color": "#f472b6"}, step=4))
@@ -713,7 +743,40 @@ def solve_solid_projection(
                 projections_2d.append(Projection2DElement(kind="line", view="top", data={"start": s3_tv[e[0]], "end": s3_tv[e[1]], "style": "dashed", "color": "#34d399"}, step=7))
             for e in vis_tv:
                 projections_2d.append(Projection2DElement(kind="line", view="top", data={"start": s3_tv[e[0]], "end": s3_tv[e[1]], "style": "solid", "color": "#34d399"}, step=7))
-            projections_2d.append(Projection2DElement(kind="text", view="top", data={"pos": [x_s3, round(min(p[1] for p in s3_tv) - 8.0, 2)], "text": f"φ = {axis_vp_deg:.0f}°", "color": "#047857", "fontSize": 6.4}, step=7))
+            s3_tv_ax0 = project_3d_to_2d_sheet(to_list(ax0 + np.array([x_s3, 0.0, 0.0])), "top", convention)
+            s3_tv_ax1 = project_3d_to_2d_sheet(to_list(ax1 + np.array([x_s3, 0.0, 0.0])), "top", convention)
+            projections_2d.append(Projection2DElement(kind="line", view="top", data={"start": s3_tv_ax0, "end": s3_tv_ax1, "style": "dash_dot", "color": "#fbbf24"}, step=7))
+            s3_dx = s3_tv_ax1[0] - s3_tv_ax0[0]
+            s3_dy = s3_tv_ax1[1] - s3_tv_ax0[1]
+            if math.hypot(s3_dx, s3_dy) > 1e-3:
+                s3_ref_sign = 1.0 if s3_dx >= 0.0 else -1.0
+                s3_ref_deg = 0.0 if s3_dx >= 0.0 else 180.0
+                s3_arm_deg = math.degrees(math.atan2(s3_dy, s3_dx))
+                if s3_dx < 0.0 and s3_arm_deg < 0.0:
+                    s3_arm_deg += 360.0
+                projections_2d.append(
+                    Projection2DElement(
+                        kind="line",
+                        view="top",
+                        data={"start": s3_tv_ax0, "end": [round(s3_tv_ax0[0] + s3_ref_sign * 22.0, 2), s3_tv_ax0[1]], "style": "dash_dot", "color": "#64748b"},
+                        step=7,
+                    )
+                )
+                projections_2d.append(
+                    Projection2DElement(
+                        kind="angle",
+                        view="top",
+                        data={
+                            "vertex": s3_tv_ax0,
+                            "radius": 14.0,
+                            "startDeg": s3_ref_deg,
+                            "endDeg": round(s3_arm_deg, 2),
+                            "label": f"∠{axis_vp_deg:.0f}°",
+                            "color": "#047857",
+                        },
+                        step=7,
+                    )
+                )
             for idx in range(0, n_v, max(1, n_v // 8)):
                 b_lbl = _base_lbl(idx, n_v)
                 projections_2d.append(Projection2DElement(kind="line", view="top", data={"start": s3_tv[idx], "end": [s3_tv[idx][0], 0.0], "style": "projector", "color": "#64748b"}, step=7))

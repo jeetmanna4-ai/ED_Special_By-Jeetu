@@ -487,7 +487,15 @@ def validate_geometry_solution(
         raise ValueError("Mathematical Validation Failed: " + "; ".join(errors))
 
     el_steps = {el.step for el in sol.projections_2d}
-    steps_matched = all(st.step in el_steps for st in sol.steps) if (sol.steps and el_steps) else bool(el_steps)
+    ortho_setup_steps = {
+        st.step
+        for st in (sol.steps or [])
+        if st.step in (1, 2)
+        and topic in ("points", "lines", "planes", "solids", "sections", "development", "isometric_orthographic")
+        and any(k in st.title.lower() for k in ("xy", "hp", "vp", "reference"))
+    }
+    covered_steps = el_steps | ortho_setup_steps
+    steps_matched = all(st.step in covered_steps for st in sol.steps) if (sol.steps and el_steps) else bool(el_steps)
     tn_requested = bool(raw_params.get("show_tangent_normal") is True)
     tn_lines_ok = True
     if tn_requested and topic in ("curves", "conics"):

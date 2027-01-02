@@ -107,16 +107,58 @@ def solve_intro_construction(
         B = [round(length * math.cos(rad), 3), round(length * math.sin(rad), 3)]
         half_rad = rad / 2.0
         C = [round(length * 0.9 * math.cos(half_rad), 3), round(length * 0.9 * math.sin(half_rad), 3)]
+        r_arc = round(length * 0.45, 2)
+        p_oa = [r_arc, 0.0]
+        p_ob = [round(r_arc * math.cos(rad), 3), round(r_arc * math.sin(rad), 3)]
 
         projections_2d = [
             Projection2DElement(kind="line", view="front", data={"start": O, "end": A, "style": "solid", "color": "#38bdf8"}, step=1),
             Projection2DElement(kind="line", view="front", data={"start": O, "end": B, "style": "solid", "color": "#38bdf8"}, step=1),
+            Projection2DElement(kind="angle", view="front", data={"vertex": O, "radius": round(min(22.0, max(12.0, length * 0.3)), 2), "startDeg": 0.0, "endDeg": round(angle_deg, 2), "label": f"∠{angle_deg:g}°", "color": "#38bdf8"}, step=1),
             Projection2DElement(kind="line", view="front", data={"start": O, "end": C, "style": "dash_dot", "color": "#34d399"}, step=3),
+            Projection2DElement(kind="angle", view="front", data={"vertex": O, "radius": round(min(34.0, max(20.0, length * 0.48)), 2), "startDeg": 0.0, "endDeg": round(angle_deg / 2.0, 2), "label": f"∠{angle_deg / 2.0:g}°", "color": "#34d399"}, step=3),
             Projection2DElement(kind="point", view="front", data={"pos": O, "label": "O", "color": "#38bdf8"}, step=1),
             Projection2DElement(kind="point", view="front", data={"pos": A, "label": "A", "color": "#38bdf8"}, step=1),
             Projection2DElement(kind="point", view="front", data={"pos": B, "label": "B", "color": "#38bdf8"}, step=1),
             Projection2DElement(kind="point", view="front", data={"pos": C, "label": "C", "color": "#34d399"}, step=3),
         ]
+        # Step 2: Compass arc centered at O cutting OA and OB + equal intersecting compass arcs meeting near C
+        for k in range(12):
+            a0 = rad * (k / 12.0)
+            a1 = rad * ((k + 1) / 12.0)
+            projections_2d.append(
+                Projection2DElement(
+                    kind="line",
+                    view="front",
+                    data={
+                        "start": [round(r_arc * math.cos(a0), 3), round(r_arc * math.sin(a0), 3)],
+                        "end": [round(r_arc * math.cos(a1), 3), round(r_arc * math.sin(a1), 3)],
+                        "style": "construction",
+                        "color": "#64748b",
+                    },
+                    step=2,
+                )
+            )
+        r_cross = math.hypot(C[0] - p_oa[0], C[1] - p_oa[1])
+        ang_c_oa = math.atan2(C[1] - p_oa[1], C[0] - p_oa[0])
+        ang_c_ob = math.atan2(C[1] - p_ob[1], C[0] - p_ob[0])
+        for center_pt, ang_mid in ((p_oa, ang_c_oa), (p_ob, ang_c_ob)):
+            for k in range(8):
+                a0 = ang_mid - 0.22 + (0.44 * k / 8.0)
+                a1 = ang_mid - 0.22 + (0.44 * (k + 1) / 8.0)
+                projections_2d.append(
+                    Projection2DElement(
+                        kind="line",
+                        view="front",
+                        data={
+                            "start": [round(center_pt[0] + r_cross * math.cos(a0), 3), round(center_pt[1] + r_cross * math.sin(a0), 3)],
+                            "end": [round(center_pt[0] + r_cross * math.cos(a1), 3), round(center_pt[1] + r_cross * math.sin(a1), 3)],
+                            "style": "construction",
+                            "color": "#94a3b8",
+                        },
+                        step=2,
+                    )
+                )
         lines = [
             GeometryLine(id="OA", start=[0, 0, 0], end=[A[0], 0, A[1]], color="#38bdf8", thickness=2.4, step=1),
             GeometryLine(id="OB", start=[0, 0, 0], end=[B[0], 0, B[1]], color="#38bdf8", thickness=2.4, step=1),
@@ -150,7 +192,7 @@ def solve_intro_construction(
             Projection2DElement(kind="polygon", view="front", data={"points": circ1, "color": "#38bdf8", "fill": "rgba(56,189,248,0.1)"}, step=1),
             Projection2DElement(kind="polygon", view="front", data={"points": circ2, "color": "#38bdf8", "fill": "rgba(56,189,248,0.1)"}, step=1),
             Projection2DElement(kind="line", view="front", data={"start": c1, "end": c2, "style": "dash_dot", "color": "#94a3b8"}, step=1),
-            Projection2DElement(kind="line", view="front", data={"start": t1, "end": t2, "style": "solid", "color": "#fbbf24"}, step=3),
+            Projection2DElement(kind="line", view="front", data={"start": t1, "end": t2, "style": "solid", "color": "#fbbf24", "tn_role": "tangent"}, step=3),
             Projection2DElement(kind="point", view="front", data={"pos": t1, "label": "T1", "color": "#fbbf24"}, step=2),
             Projection2DElement(kind="point", view="front", data={"pos": t2, "label": "T2", "color": "#fbbf24"}, step=2),
         ]
@@ -184,6 +226,7 @@ def solve_intro_construction(
             Projection2DElement(kind="point", view="front", data={"pos": A, "label": "A", "color": "#38bdf8"}, step=1),
             Projection2DElement(kind="point", view="front", data={"pos": B, "label": "B", "color": "#38bdf8"}, step=1),
             Projection2DElement(kind="line", view="front", data={"start": A, "end": C, "style": "construction", "color": "#64748b"}, step=2),
+            Projection2DElement(kind="angle", view="front", data={"vertex": A, "radius": 14.0, "startDeg": 0.0, "endDeg": 32.0, "label": "∠32°", "color": "#64748b"}, step=2),
             Projection2DElement(kind="point", view="front", data={"pos": C, "label": "C", "color": "#94a3b8"}, step=2),
             Projection2DElement(kind="dimension", view="front", data={"start": A, "end": B, "label": f"{length:.0f}", "offset": -16}, step=1),
         ]
@@ -428,7 +471,7 @@ def solve_intro_construction(
             Projection2DElement(kind="polygon", view="front", data={"points": circ1, "color": "#38bdf8", "fill": "rgba(56,189,248,0.1)"}, step=1),
             Projection2DElement(kind="polygon", view="front", data={"points": circ2, "color": "#38bdf8", "fill": "rgba(56,189,248,0.1)"}, step=1),
             Projection2DElement(kind="line", view="front", data={"start": c1, "end": c2, "style": "dash_dot", "color": "#94a3b8"}, step=1),
-            Projection2DElement(kind="line", view="front", data={"start": t1, "end": t2, "style": "solid", "color": "#fbbf24"}, step=3),
+            Projection2DElement(kind="line", view="front", data={"start": t1, "end": t2, "style": "solid", "color": "#fbbf24", "tn_role": "tangent"}, step=3),
             Projection2DElement(kind="point", view="front", data={"pos": t1, "label": "T1", "color": "#fbbf24"}, step=2),
             Projection2DElement(kind="point", view="front", data={"pos": t2, "label": "T2", "color": "#fbbf24"}, step=2),
         ]

@@ -203,13 +203,72 @@ def solve_plane_projection(
         # Stage 2 (Intermediate Position: Inclined to HP by theta)
         Projection2DElement(kind="line", view="front", data={"start": [x_s2, 0.0], "end": s2_fv[max(range(n), key=lambda i: s2_fv[i][0])], "style": "solid", "color": "#BE185D"}, step=4),
         Projection2DElement(kind="polygon", view="top", data={"points": s2_tv, "color": "#047857", "fill": "rgba(4,120,87,0.08)"}, step=4),
-        Projection2DElement(kind="text", view="front", data={"pos": [x_s2 + 12.0, 5.5], "text": f"θ = {theta_hp_deg:.0f}°", "color": "#BE185D", "fontSize": 6.2}, step=4),
+        *(
+            [Projection2DElement(
+                kind="angle",
+                view="front",
+                data={
+                    "vertex": [round(x_s2, 3), 0.0],
+                    "radius": round(min(18.0, max(10.0, s1_w * 0.35)), 2),
+                    "startDeg": 0.0,
+                    "endDeg": round(theta_hp_deg, 2),
+                    "label": f"∠{theta_hp_deg:g}°",
+                    "color": "#BE185D",
+                },
+                step=4,
+            )]
+            if abs(theta_hp_deg) > 0.5
+            else []
+        ),
         Projection2DElement(kind="text", view="top", data={"pos": [(x_s2 + s2_max_x) / 2, s1_min_y - 11.0], "text": "Stage 2", "color": "#475569", "fontSize": 6.2}, step=4),
 
         # Stage 3 (Final Position: Inclined to Both HP & VP)
         Projection2DElement(kind="polygon", view="front", data={"points": s3_fv, "color": "#1D4ED8", "fill": "rgba(29,78,216,0.12)"}, step=5),
         Projection2DElement(kind="polygon", view="top", data={"points": s3_tv, "color": "#1D4ED8", "fill": "rgba(29,78,216,0.12)"}, step=6),
-        Projection2DElement(kind="text", view="top", data={"pos": [x_s3 + 8.0, -6.0], "text": f"φ = {phi_vp_deg:.0f}°", "color": "#047857", "fontSize": 6.2}, step=6),
+        *(
+            [
+                Projection2DElement(
+                    kind="line",
+                    view="top",
+                    data={
+                        "start": s3_tv[piv_idx],
+                        "end": [round(s3_tv[piv_idx][0] + 24.0, 3), s3_tv[piv_idx][1]],
+                        "style": "construction",
+                        "color": "#64748b",
+                    },
+                    step=6,
+                ),
+                Projection2DElement(
+                    kind="line",
+                    view="top",
+                    data={
+                        "start": s3_tv[piv_idx],
+                        "end": [
+                            round(s3_tv[piv_idx][0] + 24.0 * math.cos(ph_rad), 3),
+                            round(s3_tv[piv_idx][1] + 24.0 * math.sin(ph_rad), 3),
+                        ],
+                        "style": "construction",
+                        "color": "#047857",
+                    },
+                    step=6,
+                ),
+                Projection2DElement(
+                    kind="angle",
+                    view="top",
+                    data={
+                        "vertex": s3_tv[piv_idx],
+                        "radius": round(min(16.0, max(10.0, s1_w * 0.32)), 2),
+                        "startDeg": 0.0,
+                        "endDeg": round(-phi_vp_deg, 2),
+                        "label": f"∠{phi_vp_deg:g}°",
+                        "color": "#047857",
+                    },
+                    step=6,
+                ),
+            ]
+            if abs(phi_vp_deg) > 0.5
+            else []
+        ),
         Projection2DElement(kind="text", view="top", data={"pos": [(x_s3 + s3_max_x) / 2, min(p[1] for p in s3_tv) - 11.0], "text": "Stage 3 (Final)", "color": "#1D4ED8", "fontSize": 6.4}, step=6),
 
         # Side View (S.V.) via X1-Y1 and 45° Mitre Line
@@ -218,7 +277,7 @@ def solve_plane_projection(
         Projection2DElement(kind="text", view="front", data={"pos": [x_x1y1, max(p[1] for p in s3_fv) + 20.0], "text": "X1", "color": "#475569", "fontSize": 6.5}, step=7),
         Projection2DElement(kind="text", view="top", data={"pos": [x_x1y1, -mitre_span - 5.0], "text": "Y1", "color": "#475569", "fontSize": 6.5}, step=7),
         Projection2DElement(kind="text", view="front", data={"pos": [x_x1y1 - 4.0, 4.0], "text": "o", "color": "#475569", "fontSize": 6.2}, step=7),
-        Projection2DElement(kind="text", view="top", data={"pos": [x_x1y1 + 14.0, -8.0], "text": "45°", "color": "#1D4ED8", "fontSize": 6.0}, step=7),
+        Projection2DElement(kind="angle", view="top", data={"vertex": [x_x1y1, 0.0], "radius": 14.0, "startDeg": 0.0, "endDeg": -45.0, "label": "∠45°", "color": "#1D4ED8"}, step=7),
         Projection2DElement(kind="polygon", view="front", data={"points": s3_sv, "color": "#DC2626", "fill": "rgba(220,38,38,0.12)"}, step=7),
         Projection2DElement(kind="text", view="front", data={"pos": [x_x1y1 + mitre_span * 0.55, max(p[1] for p in s3_sv) + 12.0], "text": "Side View", "color": "#DC2626", "fontSize": 6.8}, step=7),
 

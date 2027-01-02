@@ -144,7 +144,21 @@ def solve_development(
             lbl_arc = "1" if di == 0 else ("1'" if di == segs else str(di // 2 + 1))
             projections_2d.append(Projection2DElement(kind="point", view="development", data={"pos": arc_pts[1 + di], "label": lbl_arc, "color": "#6D28D9"}, step=5))
         projections_2d.append(Projection2DElement(kind="dimension", view="development", data={"start": [0.0, 0.0], "end": arc_pts[1], "label": f"L = {slant:.1f} mm", "offset": 12}, step=5))
-        projections_2d.append(Projection2DElement(kind="text", view="development", data={"pos": [round(slant * 0.45, 2), 0.0], "text": f"θ = {sector_deg:.1f}°", "color": "#1D4ED8", "fontSize": 6.8}, step=5))
+        projections_2d.append(
+            Projection2DElement(
+                kind="angle",
+                view="development",
+                data={
+                    "vertex": [0.0, 0.0],
+                    "radius": round(min(26.0, max(12.0, slant * 0.32)), 2),
+                    "startDeg": round(-sector_deg / 2.0, 2),
+                    "endDeg": round(sector_deg / 2.0, 2),
+                    "label": f"∠{sector_deg:.1f}°",
+                    "color": "#1D4ED8",
+                },
+                step=5,
+            )
+        )
         projections_2d.append(Projection2DElement(kind="text", view="development", data={"pos": [round(slant * 0.5, 2), round(max(p[1] for p in arc_pts) + 12.0, 2)], "text": "DEVELOPMENT OF CONE", "color": "#1D4ED8", "fontSize": 6.8}, step=5))
         # Also place unfolded sector in 3D beside the solid (x >= 40)
         dev_3d = [[45.0 + p[0], 35.0, p[1] + slant * 0.5] for p in arc_pts]

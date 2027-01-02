@@ -304,3 +304,61 @@ def test_part4_inclined_cycloid_mandatory_and_corruption_detection():
     with pytest.raises(ValueError):
         validate_geometry_solution(bad_tn, "curves", parsed.parameters)
 
+
+def test_complete_pointwise_angles_and_tangent_normal_identification():
+    import math
+    from app.geometry.core import point_to_line_distance
+
+    # 1. Exact angle arcs with '∠' symbol & finite vertex across all angular construction types
+    angle_cases = [
+        ("intro", {"construction_type": "bisect_angle", "length": 80, "angle_deg": 60}),
+        ("intro", {"construction_type": "divide_line", "length": 90, "parts": 5}),
+        ("scales", {"scale_type": "scale_of_chords"}),
+        ("lines", {"true_length": 75, "theta_deg": 30, "phi_deg": 45}),
+        ("curves", {"curve_type": "cycloid", "radius": 25, "surface_angle_deg": 30, "show_tangent_normal": True}),
+        ("curves", {"curve_type": "epicycloid", "radius": 20, "radius2": 60}),
+        ("planes", {"shape": "pentagon", "size": 30, "theta_hp_deg": 45, "phi_vp_deg": 30}),
+        ("solids", {"solid_type": "pentagonal_prism", "base_size": 25, "height": 60, "axis_hp_deg": 40, "axis_vp_deg": 30}),
+        ("sections", {"solid_type": "cylinder", "base_size": 50, "height": 70, "section_angle_hp_deg": 45}),
+        ("development", {"solid_type": "cone", "base_size": 50, "height": 65}),
+        ("oblique_auxiliary", {"projection_type": "cabinet", "length": 60, "width": 40, "height": 45, "recede_angle_deg": 45}),
+        ("oblique_auxiliary", {"projection_type": "auxiliary", "length": 50, "width": 35, "height": 45, "aux_angle_deg": 35}),
+    ]
+    for topic_name, params in angle_cases:
+        sol = dispatch_geometry_solver(topic_name, params)
+        vr = sol.explanation["verification_report"]
+        assert vr["duplicate_point_labels"] == [], f"Duplicate labels in {topic_name}: {vr['duplicate_point_labels']}"
+        assert vr["final_verification_report"]["status"] in ("VERIFIED", "WARNING")
+        angles = [el for el in sol.projections_2d if el.kind == "angle"]
+        assert len(angles) >= 1, f"Expected angle arc element(s) for {topic_name} {params}"
+        for ang_el in angles:
+            d = ang_el.data
+            v = d.get("vertex")
+            assert isinstance(v, list) and len(v) == 2
+            assert math.isfinite(v[0]) and math.isfinite(v[1])
+            assert float(d.get("radius", 0)) > 0
+            assert abs(float(d.get("endDeg", 0)) - float(d.get("startDeg", 0))) > 0.25
+            lbl = str(d.get("label", ""))
+            assert lbl.startswith("∠") and "°" in lbl, f"Invalid angle label {lbl} in {topic_name}"
+
+    # 2. Verify tangent & normal line geometry always carry named collinear points & tn_role metadata
+    tn_cases = [
+        ("curves", {"curve_type": "cycloid", "radius": 25, "show_tangent_normal": True, "tangent_point_index": 4}),
+        ("conics", {"conic_type": "ellipse", "major_axis": 100, "minor_axis": 60, "method": "concentric_circle", "show_tangent_normal": True}),
+        ("intro", {"construction_type": "tangency", "radius1": 30, "radius2": 18}),
+    ]
+    for topic_name, params in tn_cases:
+        sol = dispatch_geometry_solver(topic_name, params)
+        tan_lines = [el for el in sol.projections_2d if el.kind == "line" and el.data.get("tn_role") == "tangent"]
+        assert tan_lines, f"Missing tn_role='tangent' line in {topic_name}"
+        t_el = tan_lines[0]
+        ts, te = t_el.data["start"], t_el.data["end"]
+        collinear_pts = [
+            pt.data.get("label")
+            for pt in sol.projections_2d
+            if pt.kind == "point" and pt.view == t_el.view and pt.data.get("label")
+            and point_to_line_distance(pt.data["pos"], ts, te) < 0.8
+        ]
+        assert len(collinear_pts) >= 2, f"Expected >=2 named points on tangent in {topic_name}, got {collinear_pts}"
+
+

@@ -116,6 +116,12 @@ def solve_oblique_projection(
             )
         )
     projections_2d.append(
+        Projection2DElement(kind="line", view="front", data={"start": front[1], "end": [round(front[1][0] + 22.0, 2), front[1][1]], "style": "dash_dot", "color": "#64748b"}, step=2)
+    )
+    projections_2d.append(
+        Projection2DElement(kind="angle", view="front", data={"vertex": front[1], "radius": 13.0, "startDeg": 0.0, "endDeg": round(recede_angle_deg, 2), "label": f"∠{recede_angle_deg:g}°", "color": "#fbbf24"}, step=2)
+    )
+    projections_2d.append(
         Projection2DElement(kind="dimension", view="front", data={"start": front[0], "end": front[1], "label": f"{L:.0f} mm", "offset": -15}, step=3)
     )
 
@@ -193,6 +199,8 @@ def solve_auxiliary_projection(
         Projection2DElement(kind="line", view="front", data={"start": [-70.0, 0.0], "end": [70.0, 0.0], "style": "solid", "color": "#94a3b8"}, step=1),
         Projection2DElement(kind="polygon", view="front", data={"points": tv, "color": "#38bdf8", "fill": "rgba(56,189,248,0.14)"}, step=1),
         Projection2DElement(kind="line", view="front", data={"start": x1_a, "end": x1_b, "style": "dash_dot", "color": "#fbbf24"}, step=2),
+        Projection2DElement(kind="line", view="front", data={"start": x1_a, "end": [round(x1_a[0] + 24.0, 2), x1_a[1]], "style": "dash_dot", "color": "#64748b"}, step=2),
+        Projection2DElement(kind="angle", view="front", data={"vertex": x1_a, "radius": 14.0, "startDeg": 0.0, "endDeg": round(aux_angle_deg, 2), "label": f"∠{aux_angle_deg:g}°", "color": "#fbbf24"}, step=2),
         Projection2DElement(kind="point", view="front", data={"pos": x1_a, "label": "X1", "color": "#fbbf24"}, step=2),
         Projection2DElement(kind="point", view="front", data={"pos": x1_b, "label": "Y1", "color": "#fbbf24"}, step=2),
         Projection2DElement(kind="polygon", view="front", data={"points": aux_base, "color": "#34d399", "fill": "none"}, step=3),

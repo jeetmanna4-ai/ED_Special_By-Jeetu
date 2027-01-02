@@ -618,15 +618,82 @@ def solve_line_projection(
         )
     fv_mid = [(a_fv_2d[0] + b_fv_2d[0]) / 2.0, (a_fv_2d[1] + b_fv_2d[1]) / 2.0]
     tv_mid = [(a_tv_2d[0] + b_tv_2d[0]) / 2.0, (a_tv_2d[1] + b_tv_2d[1]) / 2.0]
-    fv_alpha_y = a_fv_2d[1] + 0.34 * (b_fv_2d[1] - a_fv_2d[1]) + (fv_sign * z_dir * 7.5 if abs(a_fv_2d[1]) < 22.0 and abs(alpha_deg) < 5.0 else -fv_sign * z_dir * 7.5)
-    tv_beta_y = a_tv_2d[1] + 0.34 * (b_tv_2d[1] - a_tv_2d[1]) + (tv_sign * y_dir * 7.5 if abs(a_tv_2d[1]) < 22.0 and abs(beta_deg) < 5.0 else -tv_sign * y_dir * 7.5)
+
+    # Add exact geometrical angle arcs (∠θ, ∠φ, ∠α, ∠β) at actual vertices a' and a
+    th_arm_deg = math.degrees(math.atan2(b1_fv_2d[1] - a_fv_2d[1], b1_fv_2d[0] - a_fv_2d[0]))
+    ph_arm_deg = math.degrees(math.atan2(b1_tv_2d[1] - a_tv_2d[1], b1_tv_2d[0] - a_tv_2d[0]))
+    al_arm_deg = math.degrees(math.atan2(b_fv_2d[1] - a_fv_2d[1], b_fv_2d[0] - a_fv_2d[0]))
+    be_arm_deg = math.degrees(math.atan2(b_tv_2d[1] - a_tv_2d[1], b_tv_2d[0] - a_tv_2d[0]))
+    if abs(theta_deg) >= 0.5:
+        projections_2d.append(
+            Projection2DElement(
+                kind="angle",
+                view="front",
+                data={
+                    "vertex": a_fv_2d,
+                    "radius": round(min(18.0, max(11.0, true_length * 0.24)), 2),
+                    "startDeg": 0.0,
+                    "endDeg": round(th_arm_deg, 2),
+                    "label": f"∠{abs(theta_deg):.1f}°",
+                    "color": "#0284C7",
+                },
+                step=5 if mode == "apparent_angles" else 4,
+            )
+        )
+    if abs(phi_deg) >= 0.5:
+        projections_2d.append(
+            Projection2DElement(
+                kind="angle",
+                view="top",
+                data={
+                    "vertex": a_tv_2d,
+                    "radius": round(min(18.0, max(11.0, true_length * 0.24)), 2),
+                    "startDeg": 0.0,
+                    "endDeg": round(ph_arm_deg, 2),
+                    "label": f"∠{abs(phi_deg):.1f}°",
+                    "color": "#0284C7",
+                },
+                step=5 if mode == "apparent_angles" else 4,
+            )
+        )
+    if fv_length > 1e-3 and abs(alpha_deg) >= 0.5 and abs(alpha_deg - theta_deg) > 1.5:
+        projections_2d.append(
+            Projection2DElement(
+                kind="angle",
+                view="front",
+                data={
+                    "vertex": a_fv_2d,
+                    "radius": round(min(28.0, max(20.0, fv_length * 0.36)), 2),
+                    "startDeg": 0.0,
+                    "endDeg": round(al_arm_deg, 2),
+                    "label": f"∠{abs(alpha_deg):.1f}°",
+                    "color": "#DB2777",
+                },
+                step=4 if mode == "apparent_angles" else 6,
+            )
+        )
+    if tv_length > 1e-3 and abs(beta_deg) >= 0.5 and abs(beta_deg - phi_deg) > 1.5:
+        projections_2d.append(
+            Projection2DElement(
+                kind="angle",
+                view="top",
+                data={
+                    "vertex": a_tv_2d,
+                    "radius": round(min(28.0, max(20.0, tv_length * 0.36)), 2),
+                    "startDeg": 0.0,
+                    "endDeg": round(be_arm_deg, 2),
+                    "label": f"∠{abs(beta_deg):.1f}°",
+                    "color": "#059669",
+                },
+                step=3 if mode == "apparent_angles" else 6,
+            )
+        )
+
     projections_2d.extend([
         Projection2DElement(kind="callout", view="front", data={"target": fv_mid, "text": f"Front View ({ls_fv}{le_fv}, {fv_length:.2f} mm)", "color": "#0F172A", "preferSide": "top" if fv_mid[1] >= 0 else "bottom"}, step=4 if mode == "apparent_angles" else 6),
         Projection2DElement(kind="callout", view="top", data={"target": tv_mid, "text": f"Top View ({ls_tv}{le_tv}, {tv_length:.2f} mm)", "color": "#0F172A", "preferSide": "bottom" if tv_mid[1] <= 0 else "top"}, step=3 if mode == "apparent_angles" else 6),
-        Projection2DElement(kind="text", view="front", data={"pos": [a_fv_2d[0] + 0.56 * (b1_fv_2d[0] - a_fv_2d[0]), b1_fv_2d[1] + fv_sign * z_dir * 8.0], "text": f"TL={true_length:g} mm, θ={theta_deg:.2f}°", "color": "#38bdf8", "fontSize": 6.2}, step=dim_step),
-        Projection2DElement(kind="text", view="top", data={"pos": [a_tv_2d[0] + 0.56 * (b1_tv_2d[0] - a_tv_2d[0]), b1_tv_2d[1] + tv_sign * y_dir * 8.0], "text": f"TL={true_length:g} mm, φ={phi_deg:.2f}°", "color": "#38bdf8", "fontSize": 6.2}, step=dim_step),
-        Projection2DElement(kind="text", view="front", data={"pos": [a_fv_2d[0] + 0.34 * (b_fv_2d[0] - a_fv_2d[0]), fv_alpha_y], "text": f"α={alpha_deg:.1f}°", "color": "#f472b6", "fontSize": 6.4}, step=dim_step),
-        Projection2DElement(kind="text", view="top", data={"pos": [a_tv_2d[0] + 0.34 * (b_tv_2d[0] - a_tv_2d[0]), tv_beta_y], "text": f"β={beta_deg:.1f}°", "color": "#34d399", "fontSize": 6.4}, step=dim_step),
+        Projection2DElement(kind="text", view="front", data={"pos": [a_fv_2d[0] + 0.56 * (b1_fv_2d[0] - a_fv_2d[0]), b1_fv_2d[1] + fv_sign * z_dir * 8.0], "text": f"TL={true_length:g} mm", "color": "#38bdf8", "fontSize": 6.2}, step=dim_step),
+        Projection2DElement(kind="text", view="top", data={"pos": [a_tv_2d[0] + 0.56 * (b1_tv_2d[0] - a_tv_2d[0]), b1_tv_2d[1] + tv_sign * y_dir * 8.0], "text": f"TL={true_length:g} mm", "color": "#38bdf8", "fontSize": 6.2}, step=dim_step),
     ])
 
     if mode == "apparent_angles":

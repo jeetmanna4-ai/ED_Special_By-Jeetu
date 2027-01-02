@@ -790,6 +790,19 @@ def solve_engineering_curve(
             Projection2DElement(kind="point", view="front", data={"pos": [round(cx0, 3), round(cy0, 3)], "label": "C0", "color": "#EA580C", "suppressLeader": True}, step=1),
             Projection2DElement(kind="point", view="front", data={"pos": [round(p0_wx, 3), round(p0_wy, 3)], "label": "P0", "color": "#059669", "suppressLeader": True}, step=1),
             Projection2DElement(kind="line", view="front", data={"start": [0.0, 0.0], "end": [round(cx0, 3), round(cy0, 3)], "style": "projector", "color": "#2563EB"}, step=1),
+            Projection2DElement(
+                kind="angle",
+                view="front",
+                data={
+                    "vertex": [0.0, 0.0],
+                    "radius": round(max(14.0, min(R * 0.35, r * 0.85)), 2),
+                    "startDeg": round(math.degrees(ang_start), 3),
+                    "endDeg": round(math.degrees(ang_end), 3),
+                    "label": f"∠{theta_deg:.1f}°",
+                    "color": "#7c3aed",
+                },
+                step=1,
+            ),
             Projection2DElement(kind="dimension", view="front", data={"start": [0.0, 0.0], "end": [round(nc0x, 3), round(nc0y, 3)], "label": f"R = {R:g} mm", "offset": 10}, step=1),
         ])
 
@@ -1467,13 +1480,19 @@ def solve_engineering_curve(
                 step=1,
             ),
         )
-        _emit_arc_lines(projections_2d, piv_x, piv_y, max(18.0, r * 0.85), 0.0, ang_r, step=1, style="construction", color="#7c3aed", segs=10)
         projections_2d.insert(
             1,
             Projection2DElement(
-                kind="text",
+                kind="angle",
                 view="front",
-                data={"pos": [round(piv_x + ref_len * 0.55, 2), round(piv_y - 6.0, 2)], "text": f"α = {surf_ang:g}°", "color": "#0F172A", "fontSize": 5.8, "fixedPosition": True},
+                data={
+                    "vertex": [round(piv_x, 3), round(piv_y, 3)],
+                    "radius": round(max(18.0, r * 0.85), 2),
+                    "startDeg": 0.0,
+                    "endDeg": round(surf_ang, 3),
+                    "label": f"∠{abs(surf_ang):g}°",
+                    "color": "#7c3aed",
+                },
                 step=1,
             ),
         )
