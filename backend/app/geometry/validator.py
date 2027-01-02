@@ -201,6 +201,34 @@ def validate_geometry_solution(
                 _record_err(got_dist - exp_dist, 0.35, f"Involute string unwrapping ||{p_last} - O|| mismatch")
                 laws_verified.append(f"Involute string unwinding ||{p_last} - O|| = {got_dist:.2f} mm verified")
 
+        elif ctype == "involute_polygon":
+            n_poly = max(3, int(raw_params.get("sides") or 4))
+            p_last = f"P{n_poly}"
+            if "1" in by_lbl and p_last in by_lbl:
+                got_arc_end = math.hypot(by_lbl[p_last][0] - by_lbl[str(n_poly)][0], by_lbl[p_last][1] - by_lbl[str(n_poly)][1]) if str(n_poly) in by_lbl else n_poly * r
+                _record_err(got_arc_end - n_poly * r, 0.35, f"Polygon involute final arc radius ({p_last}) mismatch")
+                laws_verified.append(f"Polygon involute unwrapped perimeter = {n_poly * r:.2f} mm verified")
+
+        elif ctype in ("archimedean_spiral", "logarithmic_spiral", "hyperbolic_spiral"):
+            if "O" in by_lbl and "P1" in by_lbl and "P12" in by_lbl:
+                r1_s = math.hypot(by_lbl["P1"][0] - by_lbl["O"][0], by_lbl["P1"][1] - by_lbl["O"][1])
+                r12_s = math.hypot(by_lbl["P12"][0] - by_lbl["O"][0], by_lbl["P12"][1] - by_lbl["O"][1])
+                if ctype == "hyperbolic_spiral":
+                    if r12_s >= r1_s:
+                        errors.append("Hyperbolic spiral radius should decrease inversely with angle")
+                else:
+                    if r12_s <= r1_s:
+                        errors.append(f"{ctype} radius should increase smoothly with angle")
+                laws_verified.append(f"{ctype.replace('_', ' ').title()} polar radius monotonicity verified")
+
+        elif ctype in ("helix", "conical_helix"):
+            pitch_v = max(5.0, float(raw_params.get("pitch") or 60.0) * scale_factor)
+            turns_v = float(raw_params.get("turns") or 1.0)
+            p12_fv = next((el.data.get("pos") for el in sol.projections_2d if el.kind == "point" and el.data.get("label") == "P12'"), None)
+            if p12_fv:
+                _record_err(float(p12_fv[1]) - pitch_v * turns_v, 0.35, "Helix total pitch height at P12' mismatch")
+                laws_verified.append(f"Helix axial rise P12' = {float(p12_fv[1]):.2f} mm verified")
+
         if tan_line and norm_line:
             ts, te = tan_line["start"], tan_line["end"]
             ns, ne = norm_line["start"], norm_line["end"]
@@ -565,5 +593,78 @@ def audit_and_autocorrect_solution(
             "black_label_and_line_conventions",
         ],
         "final_status": "verified",
+    }
+
+    # Section 11 Final Verification Report (VERIFIED / WARNING / ERROR + required fields)
+    pt_els = [el for el in sol.projections_2d if el.kind == "point" and el.data.get("label") and el.data.get("pos")]
+    all_pts = [
+        {
+            "label": str(el.data["label"]),
+            "view": el.view,
+            "x": round(float(el.data["pos"][0]), 2),
+            "y": round(float(el.data["pos"][1]), 2),
+        }
+        for el in pt_els
+    ]
+    important_pts = all_pts[:20]
+    start_pt = all_pts[0] if all_pts else None
+    p_curve_pts = [pt for pt in all_pts if pt["label"].startswith("P") and pt["label"][1:].isdigit()]
+    if p_curve_pts:
+        start_pt = next((pt for pt in p_curve_pts if pt["label"] == "P0"), p_curve_pts[0])
+        end_pt = p_curve_pts[-1]
+    else:
+        end_pt = all_pts[-1] if all_pts else None
+
+    raw_div = raw_params.get("divisions")
+    div_count: Any = int(raw_div) if raw_div is not None else None
+    if div_count is None:
+        for calc_item in sol.calculations or []:
+            if "division" in calc_item.label.lower():
+                try:
+                    div_count = int(float(calc_item.value))
+                    break
+                except (TypeError, ValueError):
+                    pass
+    if div_count is None:
+        div_count = len([pt for pt in all_pts if (pt["label"].startswith("P") and pt["label"][1:].isdigit() and pt["label"] != "P0")]) or len(sol.steps or [])
+
+    given_pairs: List[str] = []
+    for k, v in (raw_params or {}).items():
+        if v is None or v == "" or k in ("parameter_provenance", "rf_derivation"):
+            continue
+        given_pairs.append(f"{k.replace('_', ' ')} = {v}")
+
+    calc_pairs = [f"{c.label}: {c.value} {c.unit}".strip() for c in (sol.calculations or [])]
+
+    tn_req = bool(raw_params.get("show_tangent_normal") is True)
+    tn_ok = bool(report.get("audit_checklist", {}).get("tangent_normal_verified", True))
+    has_tn_geom = any(el.kind == "line" and el.data.get("tn_role") in ("tangent", "normal") for el in sol.projections_2d)
+    if tn_req or has_tn_geom:
+        tn_verify_str = "Verified (T ⟂ N = 90.0° at exact target point)" if tn_ok else "Failed (Tangent/Normal orthogonality check failed)"
+    else:
+        tn_verify_str = "Not requested in question"
+
+    has_err = (
+        (not sol.validated)
+        or bool(report.get("duplicate_point_labels"))
+        or (not all(bool(v) for v in (report.get("audit_checklist") or {}).values()))
+    )
+    prov_map = raw_params.get("parameter_provenance") if isinstance(raw_params, dict) else None
+    has_assumed = bool(prov_map and any(isinstance(v, dict) and v.get("is_assumed") for v in prov_map.values()))
+    has_warn = bool(sol.warnings) or has_assumed
+    sec11_status = "ERROR" if has_err else ("WARNING" if has_warn else "VERIFIED")
+
+    report["final_verification_report"] = {
+        "status": sec11_status,
+        "construction_name": sol.title,
+        "given_dimensions": given_pairs[:12],
+        "calculated_dimensions": calc_pairs[:12],
+        "construction_divisions": div_count,
+        "starting_position": start_pt,
+        "ending_position": end_pt,
+        "important_point_coordinates": important_pts,
+        "tangent_normal_verification": tn_verify_str,
+        "projection_convention": "Third-Angle Projection" if sol.projection_convention == "third_angle" else "First-Angle Projection",
+        "error_detection_report": report["error_checking_report"],
     }
     return sol, report

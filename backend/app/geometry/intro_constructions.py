@@ -36,6 +36,9 @@ def solve_intro_construction(
         "inscribed_circle",
         "internal_tangent",
         "equal_area_triangle",
+        "line_types",
+        "lettering",
+        "transformation",
     ] = "bisect_line",
     length: float = 80.0,
     angle_deg: float = 60.0,
@@ -475,6 +478,108 @@ def solve_intro_construction(
             CalculationResult(label="Base EB", value=f"{abs(B[0]-E[0]):.2f}", unit="mm"),
         ]
         title = "Triangle Equal In Area To Quadrilateral"
+
+    elif construction_type == "line_types":
+        span = max(70.0, length)
+        hx = span / 2.0
+        specs = [
+            ("L1", "Visible Outline (Continuous Thick HB)", 36.0, "solid", "#0F172A"),
+            ("L2", "Construction / Dimension (Thin 2H)", 22.0, "construction", "#64748B"),
+            ("L3", "Hidden Edge (Medium Dashed)", 8.0, "dashed", "#334155"),
+            ("L4", "Centre / Axis Line (Chain Thin Dash-Dot)", -6.0, "dash_dot", "#2563EB"),
+            ("L5", "Cutting Plane Line (Chain Thick Ends)", -20.0, "section_plane", "#DC2626"),
+            ("L6", "Projection Line (Thin Continuous)", -34.0, "projector", "#2563EB"),
+        ]
+        for idx_s, (pt_id, desc_lbl, y_v, st_val, col_val) in enumerate(specs, start=1):
+            step_v = 1 if idx_s <= 3 else 2
+            p_l = [-hx, y_v]
+            p_r = [hx, y_v]
+            projections_2d.extend([
+                Projection2DElement(kind="line", view="front", data={"start": p_l, "end": p_r, "style": st_val, "color": col_val}, step=step_v),
+                Projection2DElement(kind="point", view="front", data={"pos": p_l, "label": pt_id, "color": "#0F172A"}, step=step_v),
+                Projection2DElement(kind="point", view="front", data={"pos": p_r, "label": f"R{idx_s}", "color": "#0F172A"}, step=step_v),
+                Projection2DElement(kind="text", view="front", data={"pos": [0.0, y_v + 4.8], "text": desc_lbl, "color": "#0F172A", "fontSize": 3.4}, step=step_v),
+            ])
+            lines.append(GeometryLine(id=f"lt_{idx_s}", start=[p_l[0], 0.0, y_v], end=[p_r[0], 0.0, y_v], color=col_val, line_type="solid" if st_val == "solid" else ("dashed" if st_val == "dashed" else "construction"), thickness=2.0, step=step_v))
+        steps = [
+            ConstructionStep(step=1, title="Draw Primary Visible, Construction & Hidden Lines", description="Rule thick continuous HB visible line, thin continuous 2H construction line, and evenly dashed hidden edge line."),
+            ConstructionStep(step=2, title="Draw Centre, Cutting-Plane & Projector Lines", description="Rule dash-dot chain center line, section cutting-plane line, and projection line to complete BIS SP:46 conventions."),
+        ]
+        calculations = [
+            CalculationResult(label="Reference Line Length", value=f"{span:.1f}", unit="mm"),
+            CalculationResult(label="Thick-to-Thin Ratio", value="2 : 1", unit="BIS SP:46"),
+        ]
+        title = "BIS SP:46 Engineering Drawing Line Conventions"
+
+    elif construction_type == "lettering":
+        h_let = max(20.0, min(50.0, length * 0.45))
+        w_box = max(80.0, length * 1.15)
+        hx = w_box / 2.0
+        tilt_rad = math.radians(75.0)
+        dx_t = h_let / math.tan(tilt_rad)
+        # Step 1: Vertical 90° and Inclined 75° single-stroke Gothic lettering guideline grid
+        projections_2d.extend([
+            Projection2DElement(kind="line", view="front", data={"start": [-hx, h_let], "end": [hx, h_let], "style": "construction", "color": "#64748B"}, step=1),
+            Projection2DElement(kind="line", view="front", data={"start": [-hx, 0.0], "end": [hx, 0.0], "style": "construction", "color": "#64748B"}, step=1),
+            Projection2DElement(kind="line", view="front", data={"start": [-hx, -h_let * 1.3], "end": [hx, -h_let * 1.3], "style": "construction", "color": "#64748B"}, step=1),
+            Projection2DElement(kind="line", view="front", data={"start": [-hx, -h_let * 2.3], "end": [hx, -h_let * 2.3], "style": "construction", "color": "#64748B"}, step=1),
+            Projection2DElement(kind="point", view="front", data={"pos": [-hx, h_let], "label": "G0", "color": "#0F172A"}, step=1),
+            Projection2DElement(kind="point", view="front", data={"pos": [hx, 0.0], "label": "G1", "color": "#0F172A"}, step=1),
+            Projection2DElement(kind="text", view="front", data={"pos": [0.0, h_let * 0.5], "text": "VERTICAL GOTHIC ABCDEF 12345 (90°)", "color": "#0F172A", "fontSize": 4.2}, step=2),
+            Projection2DElement(kind="text", view="front", data={"pos": [0.0, -h_let * 1.8], "text": "INCLINED SINGLE-STROKE ABC 123 (75°)", "color": "#0F172A", "fontSize": 4.2}, step=2),
+            Projection2DElement(kind="dimension", view="front", data={"start": [hx, 0.0], "end": [hx, h_let], "label": f"h = {h_let:.0f} mm", "offset": 12}, step=2),
+        ])
+        for gx in (-hx * 0.7, -hx * 0.25, hx * 0.25, hx * 0.7):
+            projections_2d.append(Projection2DElement(kind="line", view="front", data={"start": [gx, 0.0], "end": [gx, h_let], "style": "projector", "color": "#2563EB"}, step=1))
+            projections_2d.append(Projection2DElement(kind="line", view="front", data={"start": [gx, -h_let * 2.3], "end": [gx + dx_t, -h_let * 1.3], "style": "projector", "color": "#2563EB"}, step=2))
+        steps = [
+            ConstructionStep(step=1, title=f"Draw Horizontal & 90° Vertical Guidelines (h = {h_let:.0f} mm)", description="Rule thin 2H upper/base guidelines and perpendicular verticals for vertical single-stroke Gothic lettering (height:width = 7:5)."),
+            ConstructionStep(step=2, title="Draw 75° Inclined Guidelines & Single-Stroke Characters", description="Rule 75° slope guides below the vertical row and place uniform single-stroke HB lettering cleanly."),
+        ]
+        calculations = [
+            CalculationResult(label="Lettering Height (h)", value=f"{h_let:.1f}", unit="mm"),
+            CalculationResult(label="Standard Stroke / Height Ratio", value="7 : 5", unit="BIS"),
+            CalculationResult(label="Inclined Slope Angle", value="75.0", unit="°"),
+        ]
+        title = f"Single-Stroke Engineering Lettering (h = {h_let:.0f} mm)"
+
+    elif construction_type == "transformation":
+        # Rigid rotation + translation of triangle/quadrilateral about pivot O
+        s_tr = max(25.0, length * 0.5)
+        ang_r = math.radians(angle_deg if abs(angle_deg) > 1e-3 else 45.0)
+        ca_t, sa_t = math.cos(ang_r), math.sin(ang_r)
+        orig_pts = [[0.0, 0.0], [round(s_tr, 2), 0.0], [round(s_tr, 2), round(s_tr * 0.7, 2)], [0.0, round(s_tr * 0.7, 2)]]
+        pivot = [-s_tr * 0.65, -s_tr * 0.35]
+        shift_x, shift_y = s_tr * 1.45, 0.0
+        trans_pts = []
+        for ox, oy in orig_pts:
+            dx, dy = ox - pivot[0], oy - pivot[1]
+            tx = round(pivot[0] + shift_x + dx * ca_t - dy * sa_t, 2)
+            ty = round(pivot[1] + shift_y + dx * sa_t + dy * ca_t, 2)
+            trans_pts.append([tx, ty])
+        projections_2d.extend([
+            Projection2DElement(kind="polygon", view="front", data={"points": orig_pts, "color": "#475569", "fill": "rgba(100,116,139,0.12)"}, step=1),
+            Projection2DElement(kind="polygon", view="front", data={"points": trans_pts, "color": "#0F172A", "fill": "rgba(56,189,248,0.16)"}, step=3),
+            Projection2DElement(kind="point", view="front", data={"pos": pivot, "label": "O", "color": "#EA580C"}, step=1),
+        ])
+        for k in range(4):
+            lbl_o = chr(65 + k)
+            projections_2d.extend([
+                Projection2DElement(kind="point", view="front", data={"pos": orig_pts[k], "label": lbl_o, "color": "#475569"}, step=1),
+                Projection2DElement(kind="line", view="front", data={"start": orig_pts[k], "end": trans_pts[k], "style": "projector", "color": "#2563EB"}, step=2),
+                Projection2DElement(kind="point", view="front", data={"pos": trans_pts[k], "label": f"{lbl_o}'", "color": "#0F172A"}, step=3),
+            ])
+        steps = [
+            ConstructionStep(step=1, title="Draw Original Figure ABCD & Reference Pivot O", description="Construct the initial planar polygon and mark transformation center O."),
+            ConstructionStep(step=2, title=f"Project Rigid Rotation ({angle_deg:g}°) + Translation", description="Transform each vertex A..D through rigid rotation & translation loci while preserving side lengths."),
+            ConstructionStep(step=3, title="Join Transformed Vertices A'B'C'D'", description="Connect transformed image vertices cleanly and verify area/length invariance."),
+        ]
+        calculations = [
+            CalculationResult(label="Base Width", value=f"{s_tr:.1f}", unit="mm"),
+            CalculationResult(label="Rotation Angle (θ)", value=f"{angle_deg:.1f}", unit="°"),
+            CalculationResult(label="Translation Offset", value=f"{shift_x:.1f}", unit="mm"),
+        ]
+        title = f"Geometrical Transformation (Rotate {angle_deg:g}° & Translate)"
 
     else:
         pts = regular_polygon_2d(max(3, sides), length, 0.0)

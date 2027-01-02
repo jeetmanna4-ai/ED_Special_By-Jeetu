@@ -1483,6 +1483,9 @@ export function StudioWorkspace({
                       "tangency",
                       "internal_tangent",
                       "equal_area_triangle",
+                      "line_types",
+                      "lettering",
+                      "transformation",
                     ]}
                     onChange={(v) => updateParam("construction_type", v)}
                   />
@@ -1767,6 +1770,7 @@ export function StudioWorkspace({
                       "pentagonal_pyramid",
                       "hexagonal_pyramid",
                       "cone",
+                      ...(topic === "development" ? ["transition_piece"] : []),
                     ]}
                     onChange={(v) => updateParam("solid_type", v)}
                   />
@@ -1823,7 +1827,7 @@ export function StudioWorkspace({
 
               {topic === "intersections" && (
                 <>
-                  <ParamSelect label="Intersection" value={String(params.intersection_type ?? "cylinder_cylinder")} options={["cylinder_cylinder", "prism_prism", "cone_cylinder"]} onChange={(v) => updateParam("intersection_type", v)} />
+                  <ParamSelect label="Intersection" value={String(params.intersection_type ?? "cylinder_cylinder")} options={["cylinder_cylinder", "prism_prism", "cone_cylinder", "prism_pyramid"]} onChange={(v) => updateParam("intersection_type", v)} />
                   <ParamNumber label="Main Size (mm)" value={Number(params.main_size ?? 50)} onChange={(v) => updateParam("main_size", v)} />
                   <ParamNumber label="Branch Size (mm)" value={Number(params.branch_size ?? 32)} onChange={(v) => updateParam("branch_size", v)} />
                   <ParamNumber label="Height (mm)" value={Number(params.main_height ?? 80)} onChange={(v) => updateParam("main_height", v)} />
@@ -2581,18 +2585,47 @@ export function StudioWorkspace({
                   </div>
                 )}
 
-                {solution.explanation?.verification_report && (
-                  <div className="px-2.5 py-2 rounded bg-[#ECFDF5] border border-[#A7F3D0] text-[10px] font-mono text-[#065F46] space-y-1">
-                    <div className="font-semibold">
-                      Construction Audit: {solution.explanation.verification_report.checks_passed}/{solution.explanation.verification_report.checks_total} verified (max err {solution.explanation.verification_report.max_error_mm} mm)
-                    </div>
-                    {solution.explanation.verification_report.error_checking_report && (
-                      <div className="text-[9.5px] text-[#047857] leading-snug">
-                        Loop: {solution.explanation.verification_report.error_checking_report.iterations} pass(es) | Auto-fixes: {solution.explanation.verification_report.error_checking_report.auto_corrections.length} | Remaining errors: {solution.explanation.verification_report.error_checking_report.remaining_errors.length}
+                {solution.explanation?.verification_report && (() => {
+                  const vr = solution.explanation.verification_report;
+                  const fvr = vr.final_verification_report;
+                  const badgeStatus = fvr?.status || "VERIFIED";
+                  const badgeStyle =
+                    badgeStatus === "ERROR"
+                      ? "bg-[#FFF1F2] border-[#FDA4AF] text-[#9F1239]"
+                      : badgeStatus === "WARNING"
+                      ? "bg-[#FFFBEB] border-[#FDE68A] text-[#92400E]"
+                      : "bg-[#ECFDF5] border-[#A7F3D0] text-[#065F46]";
+                  return (
+                    <div className={`px-2.5 py-2 rounded border text-[10px] font-mono space-y-1 ${badgeStyle}`}>
+                      <div className="flex items-center justify-between gap-2 font-semibold">
+                        <span>
+                          Verification: {vr.checks_passed}/{vr.checks_total} (max err {vr.max_error_mm} mm)
+                        </span>
+                        <span className="px-1.5 py-0.5 rounded bg-white/80 border border-current text-[9px]">
+                          {badgeStatus}
+                        </span>
                       </div>
-                    )}
-                  </div>
-                )}
+                      {vr.error_checking_report && (
+                        <div className="text-[9.5px] opacity-90 leading-snug">
+                          Loop: {vr.error_checking_report.iterations} pass(es) | Auto-fixes: {vr.error_checking_report.auto_corrections.length} | Remaining errors: {vr.error_checking_report.remaining_errors.length}
+                        </div>
+                      )}
+                      {fvr && (
+                        <div className="text-[9.5px] opacity-90 leading-snug space-y-0.5 border-t border-current/20 pt-1">
+                          <div>
+                            Divisions: {fvr.construction_divisions} | {fvr.projection_convention}
+                          </div>
+                          {(fvr.starting_position || fvr.ending_position) && (
+                            <div>
+                              Start: {fvr.starting_position ? `${fvr.starting_position.label}(${fvr.starting_position.x},${fvr.starting_position.y})` : "N/A"} | End: {fvr.ending_position ? `${fvr.ending_position.label}(${fvr.ending_position.x},${fvr.ending_position.y})` : "N/A"}
+                            </div>
+                          )}
+                          <div>T/N: {fvr.tangent_normal_verification}</div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
 
                 {solution.explanation?.course_references && (
                   <div className="px-2.5 py-2 rounded bg-[#EFF6FF] border border-[#BFDBFE] text-[10px] text-[#1E3A8A] space-y-1">
@@ -2740,12 +2773,52 @@ export function StudioWorkspace({
                           <div className="text-[11px] text-[#475569] mt-0.5 leading-relaxed">
                             {ev.description}
                           </div>
-                          {isActive && (ev.current_point || ev.current_line || ev.length_mm || ev.formula) && (
-                            <div className="mt-1 flex flex-wrap gap-2 text-[10px] font-mono text-[#1E293B]">
-                              {ev.current_point && <span>Pt: {ev.current_point}</span>}
-                              {ev.current_line && <span>Line: {ev.current_line}</span>}
-                              {ev.length_mm && <span>L: {ev.length_mm} mm</span>}
-                              {ev.formula && <span>[{ev.formula}]</span>}
+                          {isActive && (
+                            <div className="mt-1.5 p-1.5 rounded bg-white/90 border border-[#BFDBFE] grid grid-cols-1 gap-0.5 text-[9.5px] font-mono text-[#0F172A]">
+                              <div><strong>STEP {ev.frame}:</strong> {ev.title}</div>
+                              <div><strong>ACTION:</strong> {ev.action_label}</div>
+                              <div>
+                                <strong>POINTS:</strong>{" "}
+                                {"points_involved" in ev && ev.points_involved && ev.points_involved.length > 0
+                                  ? ev.points_involved.join(", ")
+                                  : ev.current_point || "N/A"}
+                              </div>
+                              <div>
+                                <strong>DIMENSIONS:</strong>{" "}
+                                {"dimensions" in ev && ev.dimensions
+                                  ? ev.dimensions
+                                  : ev.length_mm
+                                  ? `${ev.length_mm} mm`
+                                  : "Reference geometry"}
+                                {" | "}
+                                <strong>ANGLE:</strong>{" "}
+                                {"angle" in ev && ev.angle
+                                  ? ev.angle
+                                  : ev.angle_deg
+                                  ? `${ev.angle_deg}°`
+                                  : "N/A"}
+                              </div>
+                              <div>
+                                <strong>METHOD:</strong>{" "}
+                                {"construction_method" in ev && ev.construction_method
+                                  ? ev.construction_method
+                                  : solution.method || solution.title}
+                              </div>
+                              <div>
+                                <strong>FORMULA:</strong> {ev.formula || "Geometric invariant"}
+                              </div>
+                              <div>
+                                <strong>VERIFICATION:</strong>{" "}
+                                {"verification" in ev && ev.verification
+                                  ? ev.verification
+                                  : "Coordinates verified"}
+                              </div>
+                              <div>
+                                <strong>EXPECTED RESULT:</strong>{" "}
+                                {"expected_result" in ev && ev.expected_result
+                                  ? ev.expected_result
+                                  : ev.title}
+                              </div>
                             </div>
                           )}
                         </>

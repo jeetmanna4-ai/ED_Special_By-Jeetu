@@ -187,6 +187,7 @@ export const Projection2DViewer = React.memo(
     const [zoom, setZoom] = useState(1);
     const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
     const [inkMode, setInkMode] = useState<"bw" | "color">("color");
+    const [examSheet, setExamSheet] = useState<boolean>(false);
     const [showGrid, setShowGrid] = useState<boolean>(true);
     const [showConstruction, setShowConstruction] = useState<boolean>(true);
     const [showAuxiliary, setShowAuxiliary] = useState<boolean>(true);
@@ -1610,7 +1611,7 @@ export const Projection2DViewer = React.memo(
 
           {/* Pure white drafting sheet & toggleable graph paper grid */}
           <rect x={vbX - 800} y={vbY - 800} width={vbW + 1600} height={vbH + 1600} fill="#ffffff" />
-          {showGrid && (
+          {showGrid && !examSheet && (
             <rect
               x={Math.min(sheetFrame.x, vbX - 300)}
               y={Math.min(sheetFrame.y, vbY - 300)}
@@ -2085,6 +2086,76 @@ export const Projection2DViewer = React.memo(
             strokeWidth={1.25}
             vectorEffect="non-scaling-stroke"
           />
+
+          {/* Section 10 Examination Sheet Inner Margin & Compact Bottom-Right Title Block */}
+          {examSheet && (() => {
+            const mIn = Math.max(2.5, Math.min(4.5, sheetFrame.w * 0.015));
+            const tbW = Math.min(sheetFrame.w * 0.48, Math.max(58, 72 * symScale));
+            const tbH = Math.min(sheetFrame.h * 0.16, Math.max(12, 15 * symScale));
+            const tbX = sheetFrame.x + sheetFrame.w - mIn - tbW;
+            const tbY = sheetFrame.y + sheetFrame.h - mIn - tbH;
+            const fSz = Number(Math.max(2.0, Math.min(2.8, 2.35 * symScale)).toFixed(2));
+            const rfCalc = solution.calculations.find((c) => c.label.toLowerCase().includes("scale"));
+            const scaleTxt = rfCalc ? rfCalc.value : "1:1";
+            const stBadge = solution.explanation?.verification_report?.final_verification_report?.status || (solution.validated ? "VERIFIED" : "ERROR");
+            return (
+              <g pointerEvents="none">
+                <rect
+                  x={sheetFrame.x + mIn}
+                  y={sheetFrame.y + mIn}
+                  width={Math.max(10, sheetFrame.w - 2 * mIn)}
+                  height={Math.max(10, sheetFrame.h - 2 * mIn)}
+                  fill="none"
+                  stroke="#0F172A"
+                  strokeWidth={0.65}
+                  vectorEffect="non-scaling-stroke"
+                />
+                <rect
+                  x={tbX}
+                  y={tbY}
+                  width={tbW}
+                  height={tbH}
+                  fill="#FFFFFF"
+                  fillOpacity={0.96}
+                  stroke="#0F172A"
+                  strokeWidth={0.8}
+                  vectorEffect="non-scaling-stroke"
+                />
+                <line x1={tbX} y1={tbY + tbH * 0.5} x2={tbX + tbW} y2={tbY + tbH * 0.5} stroke="#0F172A" strokeWidth={0.45} vectorEffect="non-scaling-stroke" />
+                <line x1={tbX + tbW * 0.55} y1={tbY + tbH * 0.5} x2={tbX + tbW * 0.55} y2={tbY + tbH} stroke="#0F172A" strokeWidth={0.45} vectorEffect="non-scaling-stroke" />
+                <text
+                  x={tbX + 1.8 * symScale}
+                  y={tbY + tbH * 0.27}
+                  fill="#0F172A"
+                  fontSize={fSz}
+                  fontFamily="monospace"
+                  dominantBaseline="central"
+                >
+                  {`JEETU DRAFTING STUDIO | ${(solution.title || "").slice(0, 28)}`}
+                </text>
+                <text
+                  x={tbX + 1.8 * symScale}
+                  y={tbY + tbH * 0.75}
+                  fill="#0F172A"
+                  fontSize={fSz}
+                  fontFamily="monospace"
+                  dominantBaseline="central"
+                >
+                  {`SCALE ${scaleTxt} | MM | ${isFirstAngle ? "1ST ANGLE" : "3RD ANGLE"}`}
+                </text>
+                <text
+                  x={tbX + tbW * 0.58}
+                  y={tbY + tbH * 0.75}
+                  fill="#0F172A"
+                  fontSize={fSz}
+                  fontFamily="monospace"
+                  dominantBaseline="central"
+                >
+                  {`STATUS: ${stBadge}`}
+                </text>
+              </g>
+            );
+          })()}
         </svg>
         </div>
 
@@ -2213,6 +2284,24 @@ export const Projection2DViewer = React.memo(
               title="Switch between Learning Color Mode and Monochrome Examination Mode"
             >
               {inkMode === "bw" ? "Exam B&W" : "Learning Color"}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setExamSheet((prev) => {
+                  const next = !prev;
+                  if (next) setInkMode("bw");
+                  return next;
+                });
+              }}
+              className={`min-h-[28px] px-2 py-1 rounded border-r border-[#E2E8F0] text-[10px] font-mono transition-colors ${
+                examSheet
+                  ? "bg-[#0F172A] text-white"
+                  : "bg-white text-[#475569] hover:text-[#0F172A]"
+              }`}
+              title="Toggle Examination Sheet Margins & Title Block"
+            >
+              Exam Sheet
             </button>
             <button
               type="button"

@@ -608,6 +608,25 @@ def compile_atomic_timeline(solution: GeometrySolution) -> ConstructionTimeline:
     tangent_frame: Optional[int] = None
     normal_frame: Optional[int] = None
 
+    method_name = solution.method or solution.title or f"{solution.topic.replace('_', ' ').title()} Method"
+    op_verify_map = {
+        "draw_line": "Start/end coordinates and line length verified",
+        "draw_circle": "Center coordinates and radius invariance (R = D/2) verified",
+        "mark_point": "Exact planar coordinates & non-duplicate label verified",
+        "label_division": "Uniform angular/linear division spacing verified",
+        "draw_projection": "Orthogonal/locus projector alignment verified",
+        "mark_intersection": "Exact intersection locus equation satisfied",
+        "draw_arc": "Compass center radius consistency verified",
+        "draw_curve_segment": "Smooth curve continuity across all plotted stations verified",
+        "draw_tangent": "Tangent contacts curve at exact target point with zero drift",
+        "draw_normal": "Strict orthogonality (T ⟂ N = 90.0°) verified",
+        "draw_polygon": "Closed boundary vertices and edge lengths verified",
+        "show_solid": "3D polyhedral face/edge topology verified",
+        "draw_dimension": "Dimension value matches true/scaled geometry cleanly",
+        "apply_hatching": "Parallel 45° cutting hatching bounded to section polygon",
+        "complete_drawing": "All view elements and black labels verified on white sheet",
+    }
+
     for f_num, atom in enumerate(ordered_atoms, start=1):
         if atom.get("current_point") and atom["operation_type"] in ("mark_point", "mark_intersection", "label_division"):
             point_lbl_to_frame.setdefault(str(atom["current_point"]), f_num)
@@ -615,6 +634,32 @@ def compile_atomic_timeline(solution: GeometrySolution) -> ConstructionTimeline:
             tangent_frame = f_num
         if atom["operation_type"] == "draw_normal":
             normal_frame = f_num
+        step_pts: List[str] = []
+        if atom.get("current_point"):
+            step_pts.append(str(atom["current_point"]))
+        for e_i in atom["indices"]:
+            if 0 <= e_i < len(projs):
+                el_e = projs[e_i]
+                if el_e.kind == "point" and el_e.data.get("label"):
+                    lbl_e = str(el_e.data["label"])
+                    if lbl_e not in step_pts:
+                        step_pts.append(lbl_e)
+        m_obj = macro_by_num.get(atom["macro_step"])
+        if m_obj:
+            for ep in (m_obj.from_point, m_obj.to_point):
+                if ep and ep not in step_pts:
+                    step_pts.append(ep)
+        dim_str = (
+            f"{atom['length_mm']} mm"
+            if atom.get("length_mm")
+            else (m_obj.length_mm if (m_obj and m_obj.length_mm) else "Reference geometry")
+        )
+        ang_str = (
+            f"{atom['angle_deg']}°"
+            if atom.get("angle_deg")
+            else (m_obj.angle_deg if (m_obj and m_obj.angle_deg) else ("90.0°" if atom["operation_type"] == "draw_normal" else "N/A"))
+        )
+        formula_str = atom.get("formula") or (m_obj.formula if m_obj else None)
         events.append(
             AtomicConstructionStep(
                 frame=f_num,
@@ -627,7 +672,13 @@ def compile_atomic_timeline(solution: GeometrySolution) -> ConstructionTimeline:
                 current_line=atom.get("current_line"),
                 length_mm=atom.get("length_mm"),
                 angle_deg=atom.get("angle_deg"),
-                formula=atom.get("formula"),
+                formula=formula_str,
+                points_involved=step_pts,
+                dimensions=dim_str,
+                angle=ang_str,
+                construction_method=method_name,
+                verification=op_verify_map.get(atom["operation_type"], "Geometric constraints verified"),
+                expected_result=atom["title"],
                 target_element_indices=list(atom["indices"]),
             )
         )

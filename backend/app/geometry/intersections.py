@@ -19,7 +19,7 @@ from .schemas import (
 
 
 def solve_intersection_of_solids(
-    intersection_type: Literal["cylinder_cylinder", "prism_prism", "cone_cylinder"] = "cylinder_cylinder",
+    intersection_type: Literal["cylinder_cylinder", "prism_prism", "cone_cylinder", "prism_pyramid"] = "cylinder_cylinder",
     main_size: float = 50.0,
     branch_size: float = 32.0,
     main_height: float = 80.0,
@@ -119,6 +119,42 @@ def solve_intersection_of_solids(
             GeometryLine(id="pp2", start=[hr - sr, 0, z_mid], end=[hr, 0, z_mid - sr], color="#fbbf24", thickness=2.6, step=3),
         ])
         title = "Intersection Of Two Square Prisms"
+
+    elif intersection_type == "prism_pyramid":
+        # Vertical square pyramid (base 2R x 2R, height H) penetrated horizontally by square prism (half-width sr at z_mid)
+        hr = R * 0.95
+        sr = min(hr * 0.55, max(7.0, r * 0.72))
+        z_top_p = min(H * 0.78, z_mid + sr)
+        z_bot_p = max(H * 0.16, z_mid - sr)
+        x_top_int = round(hr * max(0.08, (H - z_top_p) / H), 3)
+        x_mid_int = round(hr * max(0.08, (H - z_mid) / H), 3)
+        x_bot_int = round(hr * max(0.08, (H - z_bot_p) / H), 3)
+        p0 = [x_top_int, round(z_top_p, 2)]
+        p1 = [round(max(0.0, x_mid_int - sr * 0.35), 3), round(z_mid, 2)]
+        p2 = [x_bot_int, round(z_bot_p, 2)]
+        p3 = [x_mid_int, round(z_mid, 2)]
+        projections_2d.extend([
+            Projection2DElement(kind="polygon", view="front", data={"points": [[-hr, 0], [hr, 0], [0, H]], "color": "#38bdf8", "fill": "rgba(56,189,248,0.1)"}, step=1),
+            Projection2DElement(kind="line", view="front", data={"start": [0, 0], "end": [0, H], "style": "dash_dot", "color": "#94a3b8"}, step=1),
+            Projection2DElement(kind="line", view="front", data={"start": [p0[0], z_top_p], "end": [L, z_top_p], "style": "solid", "color": "#34d399"}, step=2),
+            Projection2DElement(kind="line", view="front", data={"start": [p2[0], z_bot_p], "end": [L, z_bot_p], "style": "solid", "color": "#34d399"}, step=2),
+            Projection2DElement(kind="line", view="front", data={"start": [L, z_bot_p], "end": [L, z_top_p], "style": "solid", "color": "#34d399"}, step=2),
+            Projection2DElement(kind="line", view="front", data={"start": p0, "end": p1, "style": "solid", "color": "#fbbf24"}, step=3),
+            Projection2DElement(kind="line", view="front", data={"start": p1, "end": p2, "style": "solid", "color": "#fbbf24"}, step=3),
+            Projection2DElement(kind="point", view="front", data={"pos": [0.0, H], "label": "O", "color": "#0F172A"}, step=1),
+            Projection2DElement(kind="point", view="front", data={"pos": p0, "label": "P0", "color": "#0F172A"}, step=3),
+            Projection2DElement(kind="point", view="front", data={"pos": p1, "label": "P1", "color": "#0F172A"}, step=3),
+            Projection2DElement(kind="point", view="front", data={"pos": p2, "label": "P2", "color": "#0F172A"}, step=3),
+            Projection2DElement(kind="point", view="front", data={"pos": p3, "label": "P3", "color": "#0F172A"}, step=3),
+        ])
+        pyr_verts = [[-hr, -hr, 0.0], [hr, -hr, 0.0], [hr, hr, 0.0], [-hr, hr, 0.0], [0.0, 0.0, H]]
+        pyr_edges = [[0, 1], [1, 2], [2, 3], [3, 0], [0, 4], [1, 4], [2, 4], [3, 4]]
+        solids.append(GeometrySolid(id="main_pyr", solid_type="square_pyramid", vertices=pyr_verts, faces=[[0, 1, 4], [1, 2, 4], [2, 3, 4], [3, 0, 4]], edges=pyr_edges, color="#38bdf8", opacity=0.22, step=1))
+        lines.extend([
+            GeometryLine(id="ppyr_0", start=[p0[0], 0.0, p0[1]], end=[p1[0], sr, p1[1]], color="#fbbf24", thickness=2.6, step=3),
+            GeometryLine(id="ppyr_1", start=[p1[0], sr, p1[1]], end=[p2[0], 0.0, p2[1]], color="#fbbf24", thickness=2.6, step=3),
+        ])
+        title = "Intersection Of Square Pyramid And Square Prism"
 
     else:
         # Cone intersected by horizontal cylinder (Fig 18.5)

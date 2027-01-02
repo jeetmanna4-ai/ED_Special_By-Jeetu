@@ -34,7 +34,21 @@ def solve_development(
     convention: Literal["first_angle", "third_angle"] = "first_angle",
 ) -> GeometrySolution:
     st = solid_type.lower().replace(" ", "_")
-    verts, faces, edges, ax0, ax1 = build_solid_mesh(st, base_size, height, base_size)
+    is_transition = "transition" in st
+    if is_transition:
+        hs_tr = base_size / 2.0
+        r_tr = max(8.0, base_size * 0.34)
+        verts_raw: List[List[float]] = [[-hs_tr, -hs_tr, 0.0], [hs_tr, -hs_tr, 0.0], [hs_tr, hs_tr, 0.0], [-hs_tr, hs_tr, 0.0]]
+        for k_t in range(12):
+            a_t = 2.0 * math.pi * k_t / 12.0
+            verts_raw.append([round(r_tr * math.cos(a_t), 3), round(r_tr * math.sin(a_t), 3), height])
+        verts = [np.array(v, dtype=float) for v in verts_raw]
+        faces = [[0, 3, 2, 1], list(range(4, 16))]
+        edges = [[0, 1], [1, 2], [2, 3], [3, 0]] + [[4 + k, 4 + (k + 1) % 12] for k in range(12)] + [[min(3, k // 3), 4 + k] for k in range(12)]
+        ax0 = np.array([0.0, 0.0, 0.0])
+        ax1 = np.array([0.0, 0.0, height])
+    else:
+        verts, faces, edges, ax0, ax1 = build_solid_mesh(st, base_size, height, base_size)
     vp_shift = np.array([0.0, 35.0, 0.0])
     verts = [v + vp_shift for v in verts]
     ax0 = ax0 + vp_shift
@@ -62,19 +76,20 @@ def solve_development(
     tv_2d_pts = [project_3d_to_2d_sheet(v, "top", convention) for v in verts_list]
 
     projections_2d: List[Projection2DElement] = []
+    min_fx, max_fx = min(p[0] for p in fv_2d_pts), max(p[0] for p in fv_2d_pts)
+    min_ty = min(p[1] for p in tv_2d_pts)
+    projections_2d.append(Projection2DElement(kind="line", view="front", data={"start": [min_fx - 14.0, 0.0], "end": [max_fx + 14.0, 0.0], "style": "construction", "color": "#64748B"}, step=1))
+    for e in hid_tv:
+        projections_2d.append(Projection2DElement(kind="line", view="top", data={"start": tv_2d_pts[e[0]], "end": tv_2d_pts[e[1]], "style": "dashed", "color": "#34d399"}, step=2))
+    for e in vis_tv:
+        projections_2d.append(Projection2DElement(kind="line", view="top", data={"start": tv_2d_pts[e[0]], "end": tv_2d_pts[e[1]], "style": "solid", "color": "#34d399"}, step=2))
+    projections_2d.append(Projection2DElement(kind="line", view="front", data={"start": project_3d_to_2d_sheet(to_list(ax0), "front", convention), "end": project_3d_to_2d_sheet(to_list(ax1), "front", convention), "style": "dash_dot", "color": "#fbbf24"}, step=2))
     for e in hid_fv:
         projections_2d.append(Projection2DElement(kind="line", view="front", data={"start": fv_2d_pts[e[0]], "end": fv_2d_pts[e[1]], "style": "dashed", "color": "#f472b6"}, step=3))
     for e in vis_fv:
         projections_2d.append(Projection2DElement(kind="line", view="front", data={"start": fv_2d_pts[e[0]], "end": fv_2d_pts[e[1]], "style": "solid", "color": "#f472b6"}, step=3))
-    for e in hid_tv:
-        projections_2d.append(Projection2DElement(kind="line", view="top", data={"start": tv_2d_pts[e[0]], "end": tv_2d_pts[e[1]], "style": "dashed", "color": "#34d399"}, step=3))
-    for e in vis_tv:
-        projections_2d.append(Projection2DElement(kind="line", view="top", data={"start": tv_2d_pts[e[0]], "end": tv_2d_pts[e[1]], "style": "solid", "color": "#34d399"}, step=3))
-    projections_2d.append(Projection2DElement(kind="line", view="front", data={"start": project_3d_to_2d_sheet(to_list(ax0), "front", convention), "end": project_3d_to_2d_sheet(to_list(ax1), "front", convention), "style": "dash_dot", "color": "#fbbf24"}, step=3))
-    min_fx, max_fx = min(p[0] for p in fv_2d_pts), max(p[0] for p in fv_2d_pts)
-    min_ty = min(p[1] for p in tv_2d_pts)
     projections_2d.append(Projection2DElement(kind="dimension", view="front", data={"start": [max_fx, 0.0], "end": [max_fx, height], "label": f"{height:.0f} mm", "offset": 16}, step=3))
-    projections_2d.append(Projection2DElement(kind="dimension", view="top", data={"start": [min_fx, min_ty], "end": [max_fx, min_ty], "label": f"Ø{base_size:.0f} mm" if ("cone" in st or "cylinder" in st) else f"{base_size:.0f} mm", "offset": 14}, step=3))
+    projections_2d.append(Projection2DElement(kind="dimension", view="top", data={"start": [min_fx, min_ty], "end": [max_fx, min_ty], "label": f"Ø{base_size:.0f} mm" if ("cone" in st or "cylinder" in st) else f"{base_size:.0f} mm", "offset": 14}, step=4))
 
     dev_polygons_3d: List[GeometryPolygon] = []
     calculations: List[CalculationResult] = []
@@ -84,7 +99,36 @@ def solve_development(
     is_cone = st == "cone"
     is_cylinder = st == "cylinder"
 
-    if is_cone:
+    if is_transition:
+        dev_method = "Triangulation Method (Square-to-Circle Transition Piece)"
+        hs_tr = base_size / 2.0
+        r_tr = max(8.0, base_size * 0.34)
+        seam_y = math.hypot(hs_tr, height)
+        flat_rad = math.hypot(hs_tr * math.sqrt(2.0) - r_tr, height)
+        top_w = round(2.0 * math.pi * r_tr, 2)
+        bot_pts = [[0.0, 0.0], [round(base_size, 2), 0.0], [round(2.0 * base_size, 2), 0.0], [round(3.0 * base_size, 2), 0.0], [round(4.0 * base_size, 2), 0.0]]
+        top_pts = [[round(i * (top_w / 4.0) + (4.0 * base_size - top_w) * 0.5, 2), round(flat_rad, 2)] for i in range(5)]
+        poly_tr = bot_pts + list(reversed(top_pts))
+        projections_2d.append(Projection2DElement(kind="polygon", view="development", data={"points": poly_tr, "color": "#a78bfa", "fill": "rgba(167,139,250,0.16)"}, step=5))
+        for k in range(5):
+            projections_2d.append(Projection2DElement(kind="line", view="development", data={"start": bot_pts[k], "end": top_pts[k], "style": "dashed", "color": "#a78bfa"}, step=5))
+            if k < 4:
+                projections_2d.append(Projection2DElement(kind="line", view="development", data={"start": bot_pts[k], "end": top_pts[k + 1], "style": "construction", "color": "#64748b"}, step=5))
+            lbl_b = "1'" if k == 4 else str(k + 1)
+            lbl_t = "a'" if k == 4 else chr(97 + k)
+            projections_2d.append(Projection2DElement(kind="point", view="development", data={"pos": bot_pts[k], "label": lbl_b, "color": "#6D28D9"}, step=5))
+            projections_2d.append(Projection2DElement(kind="point", view="development", data={"pos": top_pts[k], "label": lbl_t, "color": "#1D4ED8"}, step=5))
+        projections_2d.append(Projection2DElement(kind="dimension", view="development", data={"start": bot_pts[0], "end": bot_pts[4], "label": f"4s = {4.0 * base_size:.0f} mm", "offset": 14}, step=5))
+        projections_2d.append(Projection2DElement(kind="text", view="development", data={"pos": [round(2.0 * base_size, 2), round(flat_rad + 12.0, 2)], "text": "DEVELOPMENT OF TRANSITION PIECE", "color": "#1D4ED8", "fontSize": 6.8}, step=5))
+        dev_3d = [[45.0 + p[0] * 0.5, 35.0, p[1]] for p in poly_tr]
+        dev_polygons_3d.append(GeometryPolygon(id="dev_trans", vertices=dev_3d, color="#a78bfa", opacity=0.35, step=5))
+        calculations.extend([
+            CalculationResult(label="Base Square Perimeter (4s)", value=f"{4.0 * base_size:.2f}", unit="mm"),
+            CalculationResult(label="Top Circular Opening (2πr)", value=f"{top_w:.2f}", unit="mm"),
+            CalculationResult(label="True Seam Length (L_true)", value=f"{seam_y:.2f}", unit="mm", formula="sqrt((s/2)^2 + H^2)"),
+            CalculationResult(label="True Diagonal Length", value=f"{flat_rad:.2f}", unit="mm", formula="sqrt(d_plan^2 + H^2)"),
+        ])
+    elif is_cone:
         dev_method = "Radial-Line Development (Cone Sector)"
         R = base_size / 2.0
         slant = math.hypot(R, height)
@@ -127,7 +171,7 @@ def solve_development(
             projections_2d.append(Projection2DElement(kind="line", view="development", data={"start": [0.0, 0.0], "end": pts_dev[i], "style": "dashed", "color": "#a78bfa"}, step=5))
         projections_2d.append(Projection2DElement(kind="point", view="development", data={"pos": [0.0, 0.0], "label": "O", "color": "#1D4ED8"}, step=5))
         for i in range(sides + 1):
-            lbl_p = "A" if i == sides else chr(65 + i)
+            lbl_p = "A'" if i == sides else chr(65 + i)
             projections_2d.append(Projection2DElement(kind="point", view="development", data={"pos": pts_dev[1 + i], "label": lbl_p, "color": "#6D28D9"}, step=5))
         projections_2d.append(Projection2DElement(kind="dimension", view="development", data={"start": [0.0, 0.0], "end": pts_dev[1], "label": f"L = {slant_edge:.1f} mm", "offset": 12}, step=5))
         projections_2d.append(Projection2DElement(kind="text", view="development", data={"pos": [round(slant_edge * 0.5, 2), round(max(p[1] for p in pts_dev) + 12.0, 2)], "text": "DEVELOPMENT OF PYRAMID", "color": "#1D4ED8", "fontSize": 6.8}, step=5))
@@ -186,8 +230,8 @@ def solve_development(
             projections_2d.append(Projection2DElement(kind="line", view="development", data={"start": [u, 0.0], "end": [u, z_top], "style": "dashed", "color": "#a78bfa"}, step=5))
         for i in range(sides + 1):
             u = round(i * base_size, 3)
-            lbl_bot = "1" if i == sides else str(i + 1)
-            lbl_top = "A" if i == sides else chr(65 + i)
+            lbl_bot = "1'" if i == sides else str(i + 1)
+            lbl_top = "A'" if i == sides else chr(65 + i)
             projections_2d.append(Projection2DElement(kind="point", view="development", data={"pos": [u, 0.0], "label": lbl_bot, "color": "#6D28D9"}, step=5))
             projections_2d.append(Projection2DElement(kind="point", view="development", data={"pos": [u, height], "label": lbl_top, "color": "#6D28D9"}, step=5))
         projections_2d.append(Projection2DElement(kind="dimension", view="development", data={"start": [0.0, 0.0], "end": [round(perim, 3), 0.0], "label": f"Perimeter = {perim:.0f} mm", "offset": 14}, step=5))

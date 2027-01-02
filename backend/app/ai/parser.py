@@ -1115,8 +1115,15 @@ def _parse_ed_text_impl(text: str) -> tuple[Any, ...]:
             confidence=0.95,
         ), exp_o
 
-    if any(k in low for k in ["interpenetration", "intersection of", "intersecting cylinder", "intersecting prism", "t-joint"]):
-        itype = "prism_prism" if "prism" in low else ("cone_cylinder" if "cone" in low else "cylinder_cylinder")
+    if any(k in low for k in ["interpenetration", "intersection of", "intersecting cylinder", "intersecting prism", "intersecting pyramid", "t-joint"]):
+        if "pyramid" in low and "prism" in low:
+            itype = "prism_pyramid"
+        elif "prism" in low:
+            itype = "prism_prism"
+        elif "cone" in low:
+            itype = "cone_cylinder"
+        else:
+            itype = "cylinder_cylinder"
         main_v = _extract_dimension_mm(low, [r"(?:main|vertical|larger)\s*(?:cylinder|prism|cone)?\s*(?:diameter|side|size)?\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?"])
         br_v = _extract_dimension_mm(low, [r"(?:branch|horizontal|penetrating|smaller)\s*(?:cylinder|prism|cone)?\s*(?:diameter|side|size)?\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?"])
         mh_v = _extract_dimension_mm(low, [r"(?:main\s*)?height\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?"])
@@ -1137,6 +1144,30 @@ def _parse_ed_text_impl(text: str) -> tuple[Any, ...]:
             parameters=int_params,
             confidence=0.95,
         ), exp_i
+
+    if any(k in low for k in ["types of lines", "types of line", "line types", "line type", "line conventions", "line convention", "single-stroke", "single stroke", "engineering lettering", "gothic lettering", "lettering", "geometrical transformation"]):
+        ctype_f = (
+            "line_types" if ("line" in low and ("type" in low or "convention" in low))
+            else ("lettering" if ("lettering" in low or "single" in low) else "transformation")
+        )
+        raw_len_f = _extract_dimension_mm(low, [r"(\d+(?:\.\d+)?)\s*(mm|cm)"])
+        ang_m_f = re.search(r"(\d+(?:\.\d+)?)\s*(?:deg|degree|degrees|°)", low)
+        f_intro_p: Dict[str, Any] = {
+            "construction_type": ctype_f,
+            "length": raw_len_f if raw_len_f is not None else 80.0,
+        }
+        exp_fi: set[str] = {"construction_type"}
+        if raw_len_f is not None:
+            exp_fi.add("length")
+        if ang_m_f:
+            f_intro_p["angle_deg"] = float(ang_m_f.group(1))
+            exp_fi.add("angle_deg")
+        return InterpretationResult(
+            extracted_text=raw,
+            topic="intro",
+            parameters=f_intro_p,
+            confidence=0.95,
+        ), exp_fi
 
     # 0A. Detect Scales (guard against solids/conics/isometrics that only mention 'scale 1:2' or 'full scale')
     _explicit_scale_phrases = (
@@ -2390,8 +2421,11 @@ def _parse_ed_text_impl(text: str) -> tuple[Any, ...]:
             ), explicit, derived_reasons
 
     # 1. Detect Development of Surfaces (before Sections so "development of truncated cone" routes cleanly to development)
-    if "develop" in low or "development" in low or "unfold" in low or "lateral surface" in low:
-        solid_type = _detect_solid_type(low) or "cone"
+    if "develop" in low or "development" in low or "unfold" in low or "lateral surface" in low or "transition piece" in low:
+        if "transition piece" in low or "square to circle" in low or "square-to-circle" in low or "duct transition" in low:
+            solid_type = "transition_piece"
+        else:
+            solid_type = _detect_solid_type(low) or "cone"
         base_v = _extract_dimension_mm(low, [
             r"(?:base\s*(?:side|size|edge|diameter)?|edge\s+of\s+(?:the\s+)?base|side|size|edge|diameter)\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?",
             r"(\d+(?:\.\d+)?)\s*(mm|cm)\s*(?:base\s*)?(?:side|edge|diameter|base)\b",
@@ -3239,17 +3273,21 @@ def _parse_ed_text_impl(text: str) -> tuple[Any, ...]:
             missing_fields=missing,
         ), explicit
 
-    # 8. Detect Basic Geometrical Constructions (Intro)
-    if any(k in low for k in ["bisect", "divide", "polygon", "hexagon", "pentagon", "triangle", "tangent", "inscribed circle"]):
+    # 8. Detect Basic Geometrical Constructions & Engineering Drawing Fundamentals (Intro)
+    if any(k in low for k in ["types of line", "line type", "line convention", "lettering", "single stroke", "single-stroke", "transformation", "translate", "bisect", "divide", "polygon", "hexagon", "pentagon", "triangle", "tangent", "inscribed circle"]):
         ctype = (
-            "bisect_angle" if "bisect" in low and "angle" in low
-            else ("bisect_line" if "bisect" in low
-                  else ("divide_circle" if "divide" in low and "circle" in low
-                        else ("divide_line" if "divide" in low
-                              else ("tangency" if "tangent" in low
-                                    else ("inscribed_circle" if "inscribed" in low else "regular_polygon")))))
+            "line_types" if ("types of line" in low or "line type" in low or "line convention" in low)
+            else ("lettering" if ("lettering" in low or "single stroke" in low or "single-stroke" in low)
+                  else ("transformation" if ("transformation" in low or "translate" in low)
+                        else ("bisect_angle" if "bisect" in low and "angle" in low
+                              else ("bisect_line" if "bisect" in low
+                                    else ("divide_circle" if "divide" in low and "circle" in low
+                                          else ("divide_line" if "divide" in low
+                                                else ("tangency" if "tangent" in low
+                                                      else ("inscribed_circle" if "inscribed" in low else "regular_polygon"))))))))
         )
         raw_len = _extract_dimension_mm(low, [r"(\d+(?:\.\d+)?)\s*(mm|cm)"])
+        ang_m_intro = re.search(r"(\d+(?:\.\d+)?)\s*(?:deg|degree|degrees|°)", low)
         named_sides = (
             6 if "hex" in low
             else (5 if "pent" in low
@@ -3279,10 +3317,14 @@ def _parse_ed_text_impl(text: str) -> tuple[Any, ...]:
         explicit.add("construction_type")
         if raw_len is not None:
             explicit.add("length")
+        intro_p: Dict[str, Any] = {"construction_type": ctype, "length": length_v, "sides": sides}
+        if ang_m_intro:
+            intro_p["angle_deg"] = float(ang_m_intro.group(1))
+            explicit.add("angle_deg")
         return InterpretationResult(
             extracted_text=raw,
             topic="intro",
-            parameters={"construction_type": ctype, "length": length_v, "sides": sides},
+            parameters=intro_p,
             confidence=0.95,
             clarification_needed=False,
         ), explicit, derived_reasons

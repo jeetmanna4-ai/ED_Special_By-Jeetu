@@ -185,6 +185,12 @@ class AtomicConstructionStep(BaseModel):
     length_mm: Optional[str] = None
     angle_deg: Optional[str] = None
     formula: Optional[str] = None
+    points_involved: List[str] = Field(default_factory=list)
+    dimensions: Optional[str] = None
+    angle: Optional[str] = None
+    construction_method: Optional[str] = None
+    verification: Optional[str] = None
+    expected_result: Optional[str] = None
     target_element_indices: List[int] = Field(default_factory=list)
     target_point_ids: List[str] = Field(default_factory=list)
     target_line_ids: List[str] = Field(default_factory=list)

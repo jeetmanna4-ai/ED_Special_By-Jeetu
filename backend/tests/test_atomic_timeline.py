@@ -143,3 +143,77 @@ def test_az_zero_duplicate_labels_inclined_cycloid_and_autocorrect():
     assert corrected.bounds_mm > 90.0
     assert rep["error_checking_report"]["iterations"] == 2
     assert len(rep["error_checking_report"]["auto_corrections"]) >= 1
+
+
+def test_universal_section8_section11_and_new_az_solvers():
+    from app.ai.parser import parse_ed_text_with_explicit
+
+    # 1. Section 8 10-field atomic steps + Section 11 Final Verification Report on verified cycloid
+    sol_ok = dispatch_geometry_solver(
+        "curves",
+        {"curve_type": "cycloid", "radius": 25, "show_tangent_normal": True, "tangent_point_index": 4},
+    )
+    assert sol_ok.timeline is not None
+    for ev in sol_ok.timeline.events:
+        assert ev.action_label
+        assert ev.construction_method
+        assert ev.dimensions is not None
+        assert ev.angle is not None
+        assert ev.verification
+        assert ev.expected_result
+
+    fvr_ok = sol_ok.explanation["verification_report"]["final_verification_report"]
+    assert fvr_ok["status"] == "VERIFIED"
+    assert fvr_ok["construction_name"] == sol_ok.title
+    assert fvr_ok["construction_divisions"] == 12
+    assert fvr_ok["starting_position"]["label"] == "P0"
+    assert fvr_ok["ending_position"]["label"] == "P12"
+    assert "90.0°" in fvr_ok["tangent_normal_verification"]
+    assert fvr_ok["projection_convention"] == "First-Angle Projection"
+    assert fvr_ok["error_detection_report"]["remaining_errors"] == []
+
+    # 2. Honest WARNING status when assumed parameters are present
+    sol_warn = dispatch_geometry_solver(
+        "curves",
+        {
+            "curve_type": "cycloid",
+            "radius": 25,
+            "parameter_provenance": {"radius": {"value": 25.0, "unit": "mm", "source": "default", "is_assumed": True, "reason": "Default 50 mm diameter"}},
+        },
+    )
+    assert sol_warn.explanation["verification_report"]["final_verification_report"]["status"] == "WARNING"
+
+    # 3. Newly added A-Z subtopics & parser routes + duplicate-free developments
+    az_prompts = [
+        ("Show engineering drawing types of lines of 90 mm length.", "intro", "line_types"),
+        ("Construct single-stroke vertical lettering of 40 mm length.", "intro", "lettering"),
+        ("Construct geometrical transformation rotating square 45 deg.", "intro", "transformation"),
+        ("Draw development of a square to circle transition piece base 40 mm height 60 mm.", "development", "transition_piece"),
+        ("Draw intersection of square pyramid 50 mm and horizontal square prism 28 mm.", "intersections", "prism_pyramid"),
+    ]
+    for q_txt, exp_topic, exp_sub in az_prompts:
+        parsed, _ = parse_ed_text_with_explicit(q_txt)
+        assert parsed.topic == exp_topic, f"Wrong topic for {q_txt}: {parsed.topic}"
+        sol = dispatch_geometry_solver(parsed.topic, parsed.parameters)
+        assert exp_sub in (sol.method or "").lower().replace(" ", "_") or exp_sub in str(parsed.parameters)
+        vr = sol.explanation["verification_report"]
+        assert vr["duplicate_point_labels"] == []
+        assert vr["final_verification_report"]["status"] in ("VERIFIED", "WARNING")
+
+    # 4. Verify zero duplicates in pyramid & prism developments + non-cycloid curves math validation
+    extra_solvers = [
+        ("development", {"solid_type": "square_pyramid", "base_size": 35, "height": 60}),
+        ("development", {"solid_type": "hexagonal_prism", "base_size": 25, "height": 55}),
+        ("curves", {"curve_type": "involute_polygon", "radius": 25, "sides": 4}),
+        ("curves", {"curve_type": "archimedean_spiral", "radius": 30, "turns": 1}),
+        ("curves", {"curve_type": "logarithmic_spiral", "radius": 25, "turns": 1}),
+        ("curves", {"curve_type": "hyperbolic_spiral", "radius": 30, "turns": 1}),
+        ("curves", {"curve_type": "helix", "radius": 25, "pitch": 60, "turns": 1}),
+        ("curves", {"curve_type": "conical_helix", "radius": 30, "pitch": 60, "turns": 1}),
+    ]
+    for tp, prm in extra_solvers:
+        s = dispatch_geometry_solver(tp, prm)
+        vr = s.explanation["verification_report"]
+        assert vr["duplicate_point_labels"] == [], f"Duplicates in {tp} {prm}: {vr['duplicate_point_labels']}"
+        assert vr["final_verification_report"]["status"] == "VERIFIED"
+

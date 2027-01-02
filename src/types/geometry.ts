@@ -139,6 +139,12 @@ export interface AtomicConstructionStep {
   length_mm?: string | null;
   angle_deg?: string | null;
   formula?: string | null;
+  points_involved?: string[];
+  dimensions?: string | null;
+  angle?: string | null;
+  construction_method?: string | null;
+  verification?: string | null;
+  expected_result?: string | null;
   target_element_indices: number[];
   target_point_ids: string[];
   target_line_ids: string[];
@@ -213,6 +219,19 @@ export interface GeometrySolution {
         remaining_errors: string[];
         section1_pillars_verified: string[];
         final_status: string;
+      };
+      final_verification_report?: {
+        status: "VERIFIED" | "WARNING" | "ERROR";
+        construction_name: string;
+        given_dimensions: string[];
+        calculated_dimensions: string[];
+        construction_divisions: number | string;
+        starting_position?: { label: string; view: string; x: number; y: number } | null;
+        ending_position?: { label: string; view: string; x: number; y: number } | null;
+        important_point_coordinates?: { label: string; view: string; x: number; y: number }[];
+        tangent_normal_verification: string;
+        projection_convention: string;
+        error_detection_report?: Record<string, unknown>;
       };
     };
     course_references?: CourseReferencesInfo;
