@@ -639,4 +639,81 @@ def test_rgpv_mandatory_cycloid_regression_suite():
     assert sol_inv["explanation"]["verification_report"]["status"] == "passed"
 
 
+def test_part2_right_side_cycloid_exact_coordinates_and_variants():
+    # Exact Part 2 prompt: D=50mm, 1 complete rev, point P at the right of circular plane
+    q_part2 = (
+        "Draw a cycloid for a circular plane 50 mm diameter which rolls on a horizontal surface "
+        "for one complete revolution. Assume that point P is at the right of circular plane."
+    )
+    r = client.post("/api/interpret", data={"text": q_part2})
+    assert r.status_code == 200
+    d = r.json()
+    assert d["topic"] == "curves"
+    assert d["clarification_needed"] is False
+    p = d["parameters"]
+    assert p["curve_type"] == "cycloid"
+    assert p["radius"] == 25.0
+    assert p["turns"] == 1.0
+    assert p["rolling_direction"] == "clockwise"
+    assert p["initial_position"] == "right"
+
+    sol = client.post("/api/solve", json={"topic": "curves", "parameters": p}).json()
+    assert sol["validated"] is True
+    assert sol["explanation"]["verification_report"]["status"] == "passed"
+    assert sol["explanation"]["animation_3d"]["kind"] == "cycloid"
+    assert math.isclose(sol["explanation"]["animation_3d"]["phi0"], 0.0, abs_tol=1e-4)
+
+    calcs = {c["label"]: c["value"] for c in sol["calculations"]}
+    assert calcs["Base Tangent Length"] == "157.08"
+    assert calcs["Base Division Distance (L/N)"] == "13.09"
+
+    pts = {el["data"]["label"]: el["data"]["pos"] for el in sol["projections_2d"] if el["kind"] == "point"}
+    c0x = pts["C0"][0]
+    base_y = -25.0
+    expected_shifted = {
+        "P0": (25.00, 25.00),
+        "P3": (39.27, 0.00),
+        "P6": (53.54, 25.00),
+        "P9": (117.81, 50.00),
+        "P12": (182.08, 25.00),
+    }
+    for lbl, (ex, ey) in expected_shifted.items():
+        gx = pts[lbl][0] - c0x
+        gy = pts[lbl][1] - base_y
+        assert math.isclose(gx, ex, abs_tol=0.05), f"{lbl}.x got {gx:.2f}, expected {ex:.2f}"
+        assert math.isclose(gy, ey, abs_tol=0.05), f"{lbl}.y got {gy:.2f}, expected {ey:.2f}"
+
+    # Verify wording variants don't confuse initial_position ("to the left of", "to the right of") with rolling_direction
+    p_left = parse_ed_text_deterministic(
+        "Draw a cycloid for a 50 mm circle rolling on a straight line when point P is to the left of the circular plane."
+    )
+    assert p_left.parameters["initial_position"] == "left"
+    assert p_left.parameters["rolling_direction"] == "clockwise"
+
+    p_roll_ccw = parse_ed_text_deterministic(
+        "A circle of 50 mm diameter rolls to the left on a straight line with point P initially at the top."
+    )
+    assert p_roll_ccw.parameters["rolling_direction"] == "counterclockwise"
+    assert p_roll_ccw.parameters["initial_position"] == "top"
+
+    # Epitrochoid / Hypotrochoid solver checks
+    for ct in ("curtate_epicycloid", "prolate_epicycloid", "curtate_hypocycloid", "prolate_hypocycloid"):
+        s_tr = client.post(
+            "/api/solve",
+            json={
+                "topic": "curves",
+                "parameters": {
+                    "curve_type": ct,
+                    "radius": 20.0,
+                    "directing_radius": 60.0,
+                    "point_offset": 28.0 if "prolate" in ct else 12.0,
+                    "turns": 1.0,
+                },
+            },
+        )
+        assert s_tr.status_code == 200
+        assert s_tr.json()["explanation"]["verification_report"]["status"] == "passed"
+
+
+
 

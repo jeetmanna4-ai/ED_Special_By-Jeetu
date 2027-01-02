@@ -429,6 +429,160 @@ const AnimatedStepLine3D = React.memo(function AnimatedStepLine3D({
   );
 });
 
+type RollingAnimMeta =
+  | {
+      kind: "cycloid";
+      radius: number;
+      point_offset: number;
+      x_shift: number;
+      circ: number;
+      turns: number;
+      dir_sign: number;
+      phi0: number;
+    }
+  | {
+      kind: "epi_hypo";
+      is_epi: boolean;
+      R: number;
+      r: number;
+      d_pt: number;
+      turns: number;
+      dir_sign: number;
+      phase_rad: number;
+      theta_rad: number;
+      rot_angle: number;
+    };
+
+const RollingCurveWheel3D = React.memo(function RollingCurveWheel3D({
+  anim,
+  currentStep,
+  isPlaying,
+  playbackSpeed,
+  rollingEnabled,
+}: {
+  anim: RollingAnimMeta;
+  currentStep: number;
+  isPlaying: boolean;
+  playbackSpeed: number;
+  rollingEnabled: boolean;
+}) {
+  const wheelGroupRef = useRef<THREE.Group | null>(null);
+  const spokeGroupRef = useRef<THREE.Group | null>(null);
+  const contactPinRef = useRef<THREE.Mesh | null>(null);
+  const phaseRef = useRef<number>(currentStep <= 1 ? 0 : 0.35);
+
+  const r = anim.kind === "cycloid" ? anim.radius : anim.r;
+  const dPt = anim.kind === "cycloid" ? anim.point_offset : anim.d_pt;
+  const wheelDepth = Math.max(1.6, Math.min(4.2, r * 0.1));
+
+  useFrame((_, delta) => {
+    const dt = Math.min(delta, 0.05);
+    if (currentStep <= 1) {
+      phaseRef.current = 0;
+    } else if (isPlaying) {
+      phaseRef.current = (phaseRef.current + dt * 0.28 * Math.max(0.25, playbackSpeed)) % 1;
+    } else if (rollingEnabled) {
+      phaseRef.current = (phaseRef.current + dt * 0.18 * Math.max(0.25, playbackSpeed)) % 1;
+    }
+
+    const u = Math.max(0, Math.min(1, phaseRef.current));
+    let cx = 0;
+    let cy = 0;
+    let spokeAng = 0;
+    let nx = 0;
+    let ny = -r;
+
+    if (anim.kind === "cycloid") {
+      const t = 2 * Math.PI * anim.turns * u;
+      cx = anim.x_shift + anim.dir_sign * anim.radius * t;
+      cy = 0;
+      spokeAng = anim.phi0 - anim.dir_sign * t;
+      nx = cx;
+      ny = -anim.radius;
+    } else {
+      const phi = anim.theta_rad * u;
+      const angC = anim.rot_angle - anim.dir_sign * phi;
+      const rCenter = anim.is_epi ? anim.R + anim.r : Math.abs(anim.R - anim.r);
+      cx = rCenter * Math.cos(angC);
+      cy = rCenter * Math.sin(angC);
+      const x0 = anim.is_epi
+        ? (anim.R + anim.r) * Math.cos(phi) -
+          anim.d_pt * Math.cos(((anim.R + anim.r) / anim.r) * phi + anim.phase_rad)
+        : (anim.R - anim.r) * Math.cos(phi) +
+          anim.d_pt * Math.cos(((anim.R - anim.r) / anim.r) * phi - anim.phase_rad);
+      const y0 = anim.is_epi
+        ? (anim.R + anim.r) * Math.sin(phi) -
+          anim.d_pt * Math.sin(((anim.R + anim.r) / anim.r) * phi + anim.phase_rad)
+        : (anim.R - anim.r) * Math.sin(phi) -
+          anim.d_pt * Math.sin(((anim.R - anim.r) / anim.r) * phi - anim.phase_rad);
+      const ly = anim.dir_sign > 0 ? -y0 : y0;
+      const cosR = Math.cos(anim.rot_angle);
+      const sinR = Math.sin(anim.rot_angle);
+      const wx = x0 * cosR - ly * sinR;
+      const wy = x0 * sinR + ly * cosR;
+      spokeAng = Math.atan2(wy - cy, wx - cx);
+      nx = anim.R * Math.cos(angC);
+      ny = anim.R * Math.sin(angC);
+    }
+
+    if (wheelGroupRef.current) {
+      wheelGroupRef.current.position.set(cx, cy, 0);
+    }
+    if (spokeGroupRef.current) {
+      spokeGroupRef.current.rotation.z = spokeAng;
+    }
+    if (contactPinRef.current) {
+      contactPinRef.current.position.set(nx, ny, wheelDepth * 0.55);
+    }
+  });
+
+  return (
+    <group>
+      <group ref={wheelGroupRef}>
+        <mesh rotation={[Math.PI / 2, 0, 0]} castShadow renderOrder={2}>
+          <cylinderGeometry args={[r, r, wheelDepth, 40]} />
+          <meshStandardMaterial
+            color="#0EA5E9"
+            transparent
+            opacity={0.28}
+            roughness={0.35}
+            metalness={0.1}
+            depthWrite={false}
+          />
+        </mesh>
+        <mesh>
+          <torusGeometry args={[r, Math.max(0.45, wheelDepth * 0.24), 10, 48]} />
+          <meshStandardMaterial color="#DC2626" roughness={0.4} />
+        </mesh>
+        {Math.abs(dPt - r) > 0.3 && (
+          <mesh>
+            <torusGeometry args={[dPt, Math.max(0.32, wheelDepth * 0.16), 8, 40]} />
+            <meshStandardMaterial color="#2563EB" roughness={0.45} />
+          </mesh>
+        )}
+        <mesh>
+          <sphereGeometry args={[Math.max(1.3, wheelDepth * 0.55), 16, 16]} />
+          <meshStandardMaterial color="#EA580C" roughness={0.3} />
+        </mesh>
+        <group ref={spokeGroupRef}>
+          <mesh position={[dPt * 0.5, 0, wheelDepth * 0.58]}>
+            <boxGeometry args={[dPt, Math.max(0.75, wheelDepth * 0.35), Math.max(0.45, wheelDepth * 0.25)]} />
+            <meshStandardMaterial color="#D97706" roughness={0.35} />
+          </mesh>
+          <mesh position={[dPt, 0, wheelDepth * 0.62]}>
+            <sphereGeometry args={[Math.max(1.6, wheelDepth * 0.68), 18, 18]} />
+            <meshStandardMaterial color="#059669" roughness={0.25} />
+          </mesh>
+        </group>
+      </group>
+      <mesh ref={contactPinRef}>
+        <sphereGeometry args={[Math.max(1.0, wheelDepth * 0.42), 14, 14]} />
+        <meshStandardMaterial color="#7C3AED" roughness={0.3} />
+      </mesh>
+    </group>
+  );
+});
+
 type PresetAngle = "iso" | "front" | "top" | "side";
 
 interface CameraRigProps {
@@ -463,8 +617,8 @@ function getPresetOffset(preset: PresetAngle, dist: number, planarFrontIso = fal
   if (preset === "top") return new THREE.Vector3(0, dist, 0.01);
   if (preset === "side") return new THREE.Vector3(dist, 0, 0);
   if (planarFrontIso) {
-    // Showcase 2D-in-VP planar curves/conics/scales upright from a crisp 3/4 front angle
-    return new THREE.Vector3(dist * 0.24, dist * 0.16, dist * 0.96);
+    // Showcase 2D-in-VP planar curves/conics/scales upright with clear HP table surface depth
+    return new THREE.Vector3(dist * 0.28, dist * 0.22, dist * 0.94);
   }
   // Balanced isometric diagonal
   return new THREE.Vector3(dist * 0.62, dist * 0.48, dist * 0.68);
@@ -641,6 +795,7 @@ export const Viewport3D = React.memo(
     const isDraggingRef = useRef(false);
 
     const [cursorTiltEnabled, setCursorTiltEnabled] = useState(true);
+    const [rollingEnabled, setRollingEnabled] = useState(true);
     const [hoverInfo, setHoverInfo] = useState<string | null>(null);
     const [hoveredPointId, setHoveredPointId] = useState<string | null>(null);
     const [fitRequest, setFitRequest] = useState<{ preset: PresetAngle; seq: number }>({
@@ -755,6 +910,15 @@ export const Viewport3D = React.memo(
         [-h, h, 0], [-h, -h, 0],
       ];
     }, [planeSize]);
+
+    const rollingAnimMeta = useMemo<RollingAnimMeta | null>(() => {
+      const raw = solution?.explanation?.animation_3d as Record<string, unknown> | undefined;
+      if (!raw || typeof raw !== "object") return null;
+      if (raw.kind === "cycloid" || raw.kind === "epi_hypo") {
+        return raw as unknown as RollingAnimMeta;
+      }
+      return null;
+    }, [solution]);
 
     const labelScale = Math.max(2.4, Math.min(3.6, bounds * 0.026));
     const isPlanarVpTopic = Boolean(
@@ -946,6 +1110,15 @@ export const Viewport3D = React.memo(
                 {/* Solution Geometry Elements */}
                 {solution && (
                   <group>
+                    {rollingAnimMeta && (
+                      <RollingCurveWheel3D
+                        anim={rollingAnimMeta}
+                        currentStep={currentStep}
+                        isPlaying={isPlaying}
+                        playbackSpeed={playbackSpeed}
+                        rollingEnabled={rollingEnabled}
+                      />
+                    )}
                     {solution.solids
                       .filter((s) => s.step <= currentStep)
                       .map((s) => (
@@ -958,7 +1131,11 @@ export const Viewport3D = React.memo(
                       ))}
 
                     {solution.polygons
-                      .filter((p) => p.step <= currentStep)
+                      .filter((p) => {
+                        if (p.step > currentStep) return false;
+                        if (rollingAnimMeta && p.id === "rolling_wheel_disk") return false;
+                        return true;
+                      })
                       .map((p) => (
                         <PolygonMesh
                           key={p.id}
@@ -1171,6 +1348,20 @@ export const Viewport3D = React.memo(
               {lbl}
             </button>
           ))}
+          {rollingAnimMeta && (
+            <button
+              type="button"
+              onClick={() => setRollingEnabled((v) => !v)}
+              className={`min-h-[26px] px-2 py-1 rounded border transition-colors ${
+                rollingEnabled
+                  ? "bg-[#EFF6FF] border-[#93C5FD] text-[#1D4ED8]"
+                  : "border-transparent text-[#475569] hover:text-[#0F172A]"
+              }`}
+              title="Toggle 3D Rolling Wheel Motion"
+            >
+              {rollingEnabled ? "Rolling" : "Roll"}
+            </button>
+          )}
         </div>
       </div>
     );

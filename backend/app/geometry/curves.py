@@ -216,6 +216,7 @@ def solve_engineering_curve(
     dir_sign = -1.0 if rolling_direction == "counterclockwise" else 1.0
     init_pos = (initial_position or "contact").lower()
     tangent_normal_step = 4
+    anim_3d_meta: Optional[dict] = None
 
     given_text = ""
     concept_text = ""
@@ -305,13 +306,26 @@ def solve_engineering_curve(
                 )
             )
             if k > 0:
-                lx = round(x_shift + (r + 4.0 * u_scale) * math.cos(ang_k), 3)
-                ly = round((r + 4.0 * u_scale) * math.sin(ang_k), 3)
+                ca, sa = math.cos(ang_k), math.sin(ang_k)
+                nudged_y = (r + 4.3 * u_scale) * sa
+                if abs(sa) < 0.2:
+                    nudged_y += 3.4 * u_scale
+                elif ca > 0.25:
+                    nudged_y += (2.4 if sa >= 0 else -2.4) * u_scale
+                lx = round(x_shift + (r + 4.3 * u_scale) * ca, 3)
+                ly = round(nudged_y, 3)
                 projections_2d.append(
                     Projection2DElement(
                         kind="text",
                         view="front",
-                        data={"pos": [lx, ly], "text": str(k), "color": "#475569", "fontSize": 5.8, "textAnchor": "middle", "fixedPosition": True},
+                        data={
+                            "pos": [lx, ly],
+                            "text": str(k),
+                            "color": "#475569",
+                            "fontSize": 5.8,
+                            "textAnchor": "middle",
+                            "localShiftMax": 5.2,
+                        },
                         step=1,
                     )
                 )
@@ -501,9 +515,20 @@ def solve_engineering_curve(
             CalculationResult(label="Initial Tracing Position", value=pos_desc, unit=""),
             CalculationResult(label="Circle Divisions", value=f"{n_div}", unit="parts"),
             CalculationResult(label="Base Tangent Length", value=f"{circ:.2f}", unit="mm", formula=f"{turns_val:g} × πD"),
+            CalculationResult(label="Base Division Distance (L/N)", value=f"{circ / n_div:.2f}", unit="mm", formula=f"L / {n_div}"),
             CalculationResult(label="Peak Height Above Base Line", value=f"{r + d_pt:.2f}", unit="mm", formula="r + d"),
             CalculationResult(label="Parametric Law", value=f"φ(t) = {math.degrees(phi0):g}° ∓ t", unit="", formula="x = r·t + d·cos φ, y_c = d·sin φ"),
         ]
+        anim_3d_meta = {
+            "kind": "cycloid",
+            "radius": round(r, 3),
+            "point_offset": round(d_pt, 3),
+            "x_shift": round(x_shift, 3),
+            "circ": round(circ, 3),
+            "turns": round(turns_val, 3),
+            "dir_sign": dir_sign,
+            "phi0": round(phi0, 6),
+        }
         title = f"{sub_label.split(' (')[0]} (r={r:g} mm, d={d_pt:g} mm, Start: {init_pos.title()})"
         steps = [
             ConstructionStep(
@@ -736,6 +761,18 @@ def solve_engineering_curve(
             CalculationResult(label="Closure Revolutions", value=f"{closure_revs}", unit="rev", formula=f"R/r = {R:g}/{r:g} = {closure_revs}/{closure_ratio.denominator}"),
             CalculationResult(label="Rolling Center Arc Radius", value=f"{r_center_locus:.2f}", unit="mm", formula="R + r" if is_epi else "|R - r|"),
         ]
+        anim_3d_meta = {
+            "kind": "epi_hypo",
+            "is_epi": is_epi,
+            "R": round(R, 3),
+            "r": round(r, 3),
+            "d_pt": round(d_pt, 3),
+            "turns": round(turns_val, 3),
+            "dir_sign": dir_sign,
+            "phase_rad": round(phase_rad, 6),
+            "theta_rad": round(theta_rad, 6),
+            "rot_angle": round(rot_angle, 6),
+        }
         title = f"{curve_pretty} (r={r:g}, R={R:g}, d={d_pt:g} mm)"
         steps = [
             ConstructionStep(
@@ -1168,6 +1205,7 @@ def solve_engineering_curve(
             "verification": f"Verified {len(pts_2d)} parametric locus points within {dyn_bounds:g} mm bounds and step {tangent_normal_step} completion.",
             "common_mistake": common_mistake or "Using inconsistent divisions or omitting tangent/normal construction.",
             "exam_answer": title,
+            **({"animation_3d": anim_3d_meta} if anim_3d_meta else {}),
         },
         validated=True,
     )

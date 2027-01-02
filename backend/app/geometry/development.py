@@ -178,11 +178,7 @@ def solve_development(
             z_top = min(height, max(5.0, cut_height_z + bx * tan_a)) if abs(cut_angle_deg) > 1e-3 else height
             pts_dev.append([round(u, 3), round(z_top, 3)])
         projections_2d.append(Projection2DElement(kind="polygon", view="development", data={"points": pts_dev, "color": "#a78bfa", "fill": "rgba(167,139,250,0.16)"}, step=5))
-        projections_2d.append(Projection2DElement(kind="dimension", view="development", data={"start": [0.0, 0.0], "end": [round(circ, 3), 0.0], "label": f"πD = {circ:.1f} mm", "offset": 14}, step=5))
-        projections_2d.append(Projection2DElement(kind="dimension", view="development", data={"start": [round(circ, 3), 0.0], "end": [round(circ, 3), height], "label": f"{height:.0f} mm", "offset": 14}, step=5))
-        projections_2d.append(Projection2DElement(kind="point", view="development", data={"pos": [0.0, 0.0], "label": "1", "color": "#6D28D9"}, step=5))
-        projections_2d.append(Projection2DElement(kind="point", view="development", data={"pos": [round(circ, 3), 0.0], "label": "1'", "color": "#6D28D9"}, step=5))
-        projections_2d.append(Projection2DElement(kind="text", view="development", data={"pos": [round(circ * 0.5, 2), round(height + 12.0, 2)], "text": "DEVELOPMENT OF CYLINDER", "color": "#1D4ED8", "fontSize": 6.8}, step=5))
+        projections_2d.append(Projection2DElement(kind="text", view="development", data={"pos": [round(perim * 0.5, 2), round(height + 12.0, 2)], "text": f"DEVELOPMENT OF {st.replace('_', ' ').upper()}", "color": "#1D4ED8", "fontSize": 6.8}, step=5))
         for i in range(1, sides):
             u = i * base_size
             bx = base_2d[i][0]

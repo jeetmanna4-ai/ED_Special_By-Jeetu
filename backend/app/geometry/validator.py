@@ -85,6 +85,7 @@ def validate_geometry_solution(
         r = max(2.0, float(raw_params.get("radius") or 25.0) * scale_factor)
         by_lbl: Dict[str, List[float]] = {}
         seen_curve_pts: List[str] = []
+        seen_center_pts: List[str] = []
         tan_line = None
         norm_line = None
         for el in sol.projections_2d:
@@ -93,6 +94,8 @@ def validate_geometry_solution(
                 lbl = str(d["label"])
                 if lbl.startswith("P") and lbl[1:].isdigit():
                     seen_curve_pts.append(lbl)
+                elif lbl.startswith("C") and lbl[1:].isdigit():
+                    seen_center_pts.append(lbl)
                 by_lbl[lbl] = list(d["pos"])
             elif el.kind == "line":
                 c_low = str(d.get("color", "")).lower()
@@ -104,6 +107,8 @@ def validate_geometry_solution(
 
         if seen_curve_pts and len(seen_curve_pts) != len(set(seen_curve_pts)):
             errors.append(f"Duplicate curve point labels detected: {seen_curve_pts}")
+        if seen_center_pts and len(seen_center_pts) != len(set(seen_center_pts)):
+            errors.append(f"Duplicate rolling center labels detected: {seen_center_pts}")
 
         if ctype in ("cycloid", "prolate_cycloid", "curtate_cycloid"):
             # Verify P_0 distance from C_0 and rolling center-to-point distance invariance ||P_k - C_k|| == d
@@ -137,6 +142,10 @@ def validate_geometry_solution(
                     _record_err((by_lbl["P0"][0] - by_lbl["C0"][0]) - d0, 0.15, "Right initial position x(P0) mismatch")
                 else:
                     _record_err((by_lbl["P0"][1] - by_lbl["C0"][1]) + d0, 0.15, "Contact/Bottom initial position y(P0) mismatch")
+
+                turns_v = float(raw_params.get("turns") or 1.0)
+                if abs(turns_v - round(turns_v)) < 1e-4 and f"P{max_k}" in by_lbl:
+                    _record_err(by_lbl[f"P{max_k}"][1] - by_lbl["P0"][1], 0.2, "Integer-turn cycloid start/end height mismatch")
                 laws_verified.append(f"Cycloid compass invariance ||Pk - Ck|| = {d0:.2f} mm & initial position ({init_pos}) verified")
 
             raw_th = raw_params.get("tangent_height_mm")

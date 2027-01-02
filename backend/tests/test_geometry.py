@@ -422,3 +422,65 @@ def test_line_contradiction_validation():
             quadrant=1,
         )
 
+
+@pytest.mark.parametrize(
+    "solid_type",
+    [
+        "cone",
+        "cylinder",
+        "triangular_prism",
+        "square_prism",
+        "pentagonal_prism",
+        "hexagonal_prism",
+        "cube",
+        "cuboid",
+        "square_pyramid",
+        "pentagonal_pyramid",
+        "hexagonal_pyramid",
+        "tetrahedron",
+    ],
+)
+def test_development_all_solids_no_crash_and_valid(solid_type):
+    sol = solve_development(solid_type=solid_type, base_size=40.0, height=65.0)
+    assert sol.validated is True
+    assert any(el.view == "development" for el in sol.projections_2d)
+    assert len(sol.calculations) >= 2
+
+
+def test_line_parallel_to_hp_and_vp_no_cluttered_el_pl():
+    from app.geometry.validator import validate_geometry_solution
+
+    sol = solve_line_projection(
+        label_start="A",
+        label_end="B",
+        true_length=70.0,
+        theta_deg=0.0,
+        phi_deg=0.0,
+        start_hp_dist=15.0,
+        start_vp_dist=20.0,
+    )
+    texts = [str(el.data.get("text", "")) for el in sol.projections_2d if el.kind == "text"]
+    assert not any(t.startswith("EL=") or t.startswith("PL=") for t in texts)
+    report = validate_geometry_solution(
+        sol,
+        "lines",
+        {"label_start": "A", "label_end": "B", "true_length": 70.0, "theta_deg": 0.0, "phi_deg": 0.0},
+    )
+    assert report["status"] == "passed"
+
+
+def test_advanced_solvers_oblique_intersections_mechanisms():
+    from app.geometry import (
+        solve_oblique_projection,
+        solve_auxiliary_projection,
+        solve_intersection_of_solids,
+        solve_mechanism_cam_gear,
+    )
+
+    assert solve_oblique_projection(projection_type="cabinet").validated is True
+    assert solve_auxiliary_projection().validated is True
+    assert solve_intersection_of_solids("cylinder_cylinder").validated is True
+    assert solve_mechanism_cam_gear("cam_profile").validated is True
+    assert solve_mechanism_cam_gear("involute_gear").validated is True
+    assert solve_mechanism_cam_gear("slider_crank").validated is True
+

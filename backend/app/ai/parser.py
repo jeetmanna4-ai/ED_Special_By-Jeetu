@@ -1744,7 +1744,7 @@ def _parse_ed_text_impl(text: str) -> tuple[Any, ...]:
     # 0C. Detect Engineering Curves (Cycloidal, Trochoids, Involutes, Spirals, Helices, Catenary, Evolute, Lissajous)
     _rolling_flat_cue = bool(
         re.search(
-            r"\b(?:is\s+|are\s+)?(?:roll|rolls|rolling|move|moves|moving|travel|travels|travelling)\s+(?:in|along|on|over|across)\s+(?:a\s+|an\s+|the\s+)?(?:[a-z]+\s+){0,2}(?:line|path|table|surface|floor|road|ground|plane)\b",
+            r"\b(?:is\s+|are\s+)?(?:roll|rolls|rolling|move|moves|moving|travel|travels|travelling)\s+(?:(?:to\s+the\s+(?:left|right)|(?:counter|anti-?)?clockwise)\s+)?(?:in|along|on|over|across)\s+(?:a\s+|an\s+|the\s+)?(?:[a-z]+\s+){0,2}(?:line|path|table|surface|floor|road|ground|plane)\b",
             low,
         )
     )
@@ -2025,24 +2025,70 @@ def _parse_ed_text_impl(text: str) -> tuple[Any, ...]:
 
             sides_v = 6 if "hex" in low else (5 if "pent" in low else (3 if "triang" in low else 4))
             default_dir = "counterclockwise" if ("epicycloid" in c_type) else "clockwise"
-            if "counterclockwise" in low or "anticlockwise" in low or "anti-clockwise" in low or "to the left" in low:
+            has_ccw_dir = (
+                "counterclockwise" in low
+                or "anticlockwise" in low
+                or "anti-clockwise" in low
+                or bool(re.search(r"\b(?:roll|rolls|rolling|move|moves|moving|travel|travels)\b[^.\n]{0,24}\b(?:to\s+the\s+)?left\b", low))
+            )
+            has_cw_dir = (
+                "clockwise" in low
+                or bool(re.search(r"\b(?:roll|rolls|rolling|move|moves|moving|travel|travels)\b[^.\n]{0,24}\b(?:to\s+the\s+)?right\b", low))
+            )
+            if has_ccw_dir and not has_cw_dir:
                 roll_dir = "counterclockwise"
                 explicit.add("rolling_direction")
-            elif "clockwise" in low or "to the right" in low:
+            elif has_cw_dir:
                 roll_dir = "clockwise"
                 explicit.add("rolling_direction")
             else:
                 roll_dir = default_dir
 
             # Extract initial position of generating/tracing point P (Type 1 contact/bottom, Type 2 top, Type 3 left, Type 4 right)
-            init_pos = "contact"
-            if any(
+            has_right_pos = any(
+                k in low
+                for k in (
+                    "rightmost",
+                    "right end",
+                    "right side",
+                    "at the right",
+                    "at right",
+                    "on the right",
+                    "to the right of",
+                    "initially at the right",
+                    "initially at right",
+                    "initially right",
+                    "3 o'clock",
+                    "type 4",
+                    "type iv",
+                )
+            ) or bool(re.search(r"\bpoint\s*(?:p\s*)?(?:is\s*)?(?:assumed\s*(?:to\s*be\s*)?)?(?:at|on|to)\s*(?:the\s*)?right\b", low))
+            has_left_pos = any(
+                k in low
+                for k in (
+                    "leftmost",
+                    "left end",
+                    "left side",
+                    "at the left",
+                    "at left",
+                    "on the left",
+                    "to the left of",
+                    "initially at the left",
+                    "initially at left",
+                    "initially left",
+                    "9 o'clock",
+                    "type 3",
+                    "type iii",
+                )
+            ) or bool(re.search(r"\bpoint\s*(?:p\s*)?(?:is\s*)?(?:assumed\s*(?:to\s*be\s*)?)?(?:at|on|to)\s*(?:the\s*)?left\b", low))
+            has_top_pos = any(
                 k in low
                 for k in (
                     "initially at the top",
                     "initially at top",
                     "at the top",
                     "at top",
+                    "on the top",
                     "topmost",
                     "highest point",
                     "highest position",
@@ -2053,31 +2099,42 @@ def _parse_ed_text_impl(text: str) -> tuple[Any, ...]:
                     "type 2",
                     "type ii",
                 )
-            ):
-                init_pos = "top"
-                explicit.add("initial_position")
-            elif any(
+            ) or bool(re.search(r"\bpoint\s*(?:p\s*)?(?:is\s*)?(?:assumed\s*(?:to\s*be\s*)?)?(?:at|on)\s*(?:the\s*)?top\b", low))
+            has_contact_pos = any(
                 k in low
                 for k in (
-                    "leftmost",
-                    "left end",
-                    "at the left",
-                    "initially left",
-                    "initially at left",
-                    "9 o'clock",
-                    "horizontal diameter",
-                    "horizontal position",
-                    "type 3",
-                    "type iii",
+                    "point of contact",
+                    "contact point",
+                    "in contact with",
+                    "at the bottom",
+                    "at bottom",
+                    "bottommost",
+                    "initially bottom",
+                    "initially on the road",
+                    "initially on road",
+                    "initially on the table",
+                    "initially on table",
+                    "6 o'clock",
+                    "type 1",
+                    "type i",
                 )
-            ) and "rightmost" not in low and "right end" not in low:
-                init_pos = "left"
+            )
+
+            init_pos = "contact"
+            if has_top_pos:
+                init_pos = "top"
                 explicit.add("initial_position")
-            elif any(k in low for k in ("rightmost", "right end", "initially at the right", "initially at right", "3 o'clock", "type 4", "type iv")):
+            elif has_right_pos and not has_left_pos:
                 init_pos = "right"
                 explicit.add("initial_position")
-            elif any(k in low for k in ("point of contact", "contact point", "in contact with", "at the bottom", "initially bottom", "initially on the road", "initially on road", "initially on the table", "6 o'clock", "type 1", "type i")):
+            elif has_left_pos and not has_right_pos:
+                init_pos = "left"
+                explicit.add("initial_position")
+            elif has_contact_pos:
                 init_pos = "contact"
+                explicit.add("initial_position")
+            elif "horizontal diameter" in low or "horizontal position" in low:
+                init_pos = "left"
                 explicit.add("initial_position")
 
             resolved_r = rad if rad is not None else 25.0

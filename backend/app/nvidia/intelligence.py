@@ -683,9 +683,36 @@ def _normalize_and_validate_result(res: InterpretationResult, source_text: str) 
             p["point_offset"] = _coerce_float(det_p.get("point_offset"), _coerce_float(p.get("radius"), 25.0))
         if "rolling_direction" not in p or p.get("rolling_direction") not in ("clockwise", "counterclockwise"):
             p["rolling_direction"] = str(det_p.get("rolling_direction") or "clockwise")
-        if p.get("initial_position") not in ("contact", "bottom", "top", "left", "right"):
+        init_pos_raw = str(p.get("initial_position", "")).strip().lower().replace("-", "_").replace(" ", "_")
+        init_pos_aliases = {
+            "rightmost": "right",
+            "right_end": "right",
+            "right_side": "right",
+            "at_right": "right",
+            "at_the_right": "right",
+            "3_oclock": "right",
+            "leftmost": "left",
+            "left_end": "left",
+            "left_side": "left",
+            "at_left": "left",
+            "at_the_left": "left",
+            "9_oclock": "left",
+            "topmost": "top",
+            "at_top": "top",
+            "at_the_top": "top",
+            "highest": "top",
+            "12_oclock": "top",
+            "bottommost": "contact",
+            "at_bottom": "contact",
+            "point_of_contact": "contact",
+            "6_oclock": "contact",
+        }
+        norm_init_pos = init_pos_aliases.get(init_pos_raw, init_pos_raw)
+        if norm_init_pos not in ("contact", "bottom", "top", "left", "right"):
             p["initial_position"] = str(det_p.get("initial_position") or "contact")
-        elif "initial_position" in det_explicit and det_p.get("initial_position"):
+        else:
+            p["initial_position"] = norm_init_pos
+        if "initial_position" in det_explicit and det_p.get("initial_position"):
             p["initial_position"] = str(det_p["initial_position"])
         if _coerce_float(p.get("sides"), 0.0) < 3.0:
             p["sides"] = int(_coerce_float(det_p.get("sides"), 4.0))
@@ -1025,7 +1052,7 @@ class NvidiaEngineeringIntelligence:
             "intro={construction_type, length, sides}; "
             "scales={scale_type(plain|diagonal|vernier|comparative|scale_of_chords), rf_numerator, rf_denominator, rf_derivation, max_length_value, max_unit, target_reading}; "
             "conics={conic_type(ellipse|parabola|hyperbola), method(concentric_circle|rectangle|focus_directrix|arcs_of_circles|trammel|ordinate_method|tangent_method|rectangular_hyperbola), major_axis, minor_axis, base_width, height, eccentricity, focus_directrix_dist, point_x, point_y}; "
-            "curves={curve_type(cycloid|prolate_cycloid|curtate_cycloid|epicycloid|prolate_epicycloid|curtate_epicycloid|hypocycloid|prolate_hypocycloid|curtate_hypocycloid|involute_circle|involute_polygon|archimedean_spiral|logarithmic_spiral|hyperbolic_spiral|helix|conical_helix|catenary|evolute|lissajous), radius, directing_radius, point_offset, tangent_height_mm, rolling_direction, pitch, turns, sides}; "
+            "curves={curve_type(cycloid|prolate_cycloid|curtate_cycloid|epicycloid|prolate_epicycloid|curtate_epicycloid|hypocycloid|prolate_hypocycloid|curtate_hypocycloid|involute_circle|involute_polygon|archimedean_spiral|logarithmic_spiral|hyperbolic_spiral|helix|conical_helix|catenary|evolute|lissajous), radius, directing_radius, point_offset, initial_position(contact|top|left|right), tangent_height_mm, rolling_direction, pitch, turns, sides}; "
             "points={label, hp_dist, hp_pos(above|below|on), vp_dist, vp_pos(in_front|behind|on), convention}; "
             "lines={label_start, label_end, solve_mode(true_angles|apparent_angles), true_length, theta_deg, phi_deg, alpha_deg, beta_deg, start_hp_dist, start_hp_pos(above|below|on), start_vp_dist, start_vp_pos(in_front|behind|on), vt_dist, vt_pos(above|below|on), ht_dist, ht_pos(in_front|behind|on), quadrant(1|2|3|4), convention}; "
             "planes={shape, size, width, theta_hp_deg, phi_vp_deg, convention}; "

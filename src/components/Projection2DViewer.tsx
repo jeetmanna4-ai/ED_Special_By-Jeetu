@@ -447,6 +447,7 @@ export const Projection2DViewer = React.memo(
           bw: number;
           bh: number;
           anchor: string;
+          localShiftMax?: number;
         }[] = [];
 
         for (const el of allInView) {
@@ -456,6 +457,8 @@ export const Projection2DViewer = React.memo(
             const txt = (d.text as string) || "";
             const fullW = Math.max(8 * symS, txt.length * 2.55 * symS);
             const anchor = (d.textAnchor as string) || "middle";
+            const localShiftMax =
+              typeof d.localShiftMax === "number" ? d.localShiftMax : undefined;
             const boxX =
               anchor === "start" ? tp[0] + fullW / 2 : anchor === "end" ? tp[0] - fullW / 2 : tp[0];
             const isFixedAnchor =
@@ -470,7 +473,7 @@ export const Projection2DViewer = React.memo(
               placedTexts.set(el, tp);
               placedBoxes.push({ x: boxX, y: tp[1], w: fullW, h: 5.5 * symS });
             } else {
-              deferTextEls.push({ el, tp, txt, bw: fullW, bh: 5.8 * symS, anchor });
+              deferTextEls.push({ el, tp, txt, bw: fullW, bh: 5.8 * symS, anchor, localShiftMax });
             }
           } else if (el.kind === "dimension") {
             const s = mapPt(d.start as number[], el.view);
@@ -513,7 +516,7 @@ export const Projection2DViewer = React.memo(
           checkSegments = false,
           targetPt?: [number, number]
         ) => {
-          if ((view === "front" || view === "top") && by - bh / 2 < 4.5 * symS && by + bh / 2 > -4.5 * symS) {
+          if (showXY && (view === "front" || view === "top") && by - bh / 2 < 4.5 * symS && by + bh / 2 > -4.5 * symS) {
             return true;
           }
           if (requireOutside && solution.topic !== "scales") {
@@ -576,52 +579,62 @@ export const Projection2DViewer = React.memo(
           const suppressInlineLabel = Boolean(d.suppressInlineLabel);
           const suppressLeader = Boolean(d.suppressLeader);
           const color = resolveWhite2DColor(d.color as string | undefined, undefined, el.view, inkMode);
-          const vs = viewStats[el.view] || {
-            minX: pos[0] - 20 * symS,
-            maxX: pos[0] + 20 * symS,
-            minY: pos[1] - 20 * symS,
-            maxY: pos[1] + 20 * symS,
-            cx: pos[0],
-            cy: pos[1],
-          };
 
-          let dx = pos[0] - vs.cx;
-          let dy = pos[1] - vs.cy;
-          const dist = Math.hypot(dx, dy);
-          if (dist < 2.0 * symS) {
-            dx = -1.0;
-            dy = el.view === "top" ? 1.0 : -1.0;
-          }
-          const baseAng = Math.atan2(dy, dx);
           const bw = Math.max(5.5 * symS, label.length * 2.2 * symS);
           const bh = 4.4 * symS;
+          const textLeadPad = suppressLeader ? 0.65 * symS : 1.4 * symS;
 
-          let chosenPos: [number, number] = [pos[0] + 10 * symS * Math.cos(baseAng), pos[1] + 10 * symS * Math.sin(baseAng)];
+          // Priority order: Top-right -> Top-left -> Bottom-right -> Bottom-left -> Right -> Left -> Top -> Bottom
+          const priorityAngles = [
+            -Math.PI / 4,
+            (-3 * Math.PI) / 4,
+            Math.PI / 4,
+            (3 * Math.PI) / 4,
+            0,
+            Math.PI,
+            -Math.PI / 2,
+            Math.PI / 2,
+          ];
+          const initR = (solution.topic === "scales" || suppressLeader ? 5.2 : 10) * symS;
+          let chosenPos: [number, number] = [
+            pos[0] + initR * Math.cos(priorityAngles[0]),
+            pos[1] + initR * Math.sin(priorityAngles[0]),
+          ];
+          let chosenBoxX = chosenPos[0] + textLeadPad + bw * 0.5;
           if (!suppressInlineLabel && label) {
-            const angleOffsets = [0, 0.35, -0.35, 0.7, -0.7, 1.15, -1.15, Math.PI / 2, -Math.PI / 2];
-            const radii = (
-              solution.topic === "scales" || suppressLeader
-                ? [3.2, 4.8, 6.6, 8.6]
-                : [10, 14.5, 19.5, 25]
-            ).map((v) => v * symS);
+            const tightRadii = [5.4, 6.8, 8.6, 10.4].map((v) => v * symS);
+            const relaxTightRadii = [4.2, 5.6, 7.6].map((v) => v * symS);
+            const leaderRadii = [9.5, 13.5, 18.5, 24].map((v) => v * symS);
 
             let found = false;
-            const passes: [boolean, boolean][] =
+            const passes: [boolean, boolean, number[]][] =
               solution.topic === "scales" || suppressLeader
-                ? [[false, false]]
+                ? [
+                    [false, true, tightRadii],
+                    [false, false, relaxTightRadii],
+                  ]
                 : [
-                    [true, true],
-                    [true, false],
-                    [false, false],
+                    [true, true, leaderRadii],
+                    [true, false, leaderRadii],
+                    [false, true, leaderRadii],
+                    [false, false, leaderRadii],
                   ];
-            for (const [requireOut, segChk] of passes) {
+            for (const [requireOut, segChk, radii] of passes) {
               for (const r of radii) {
-                for (const ao of angleOffsets) {
-                  const ang = baseAng + ao;
+                for (const ang of priorityAngles) {
                   const cx = pos[0] + r * Math.cos(ang);
                   const cy = pos[1] + r * Math.sin(ang);
-                  if (!collides(cx, cy, bw, bh, el.view, requireOut, segChk)) {
+                  const candAnchor: "start" | "end" | "middle" =
+                    cx - pos[0] > 1.8 * symS ? "start" : cx - pos[0] < -1.8 * symS ? "end" : "middle";
+                  const boxX =
+                    candAnchor === "start"
+                      ? cx + textLeadPad + bw * 0.5
+                      : candAnchor === "end"
+                      ? cx - textLeadPad - bw * 0.5
+                      : cx;
+                  if (!collides(boxX, cy, bw, bh, el.view, requireOut, segChk, pos)) {
                     chosenPos = [cx, cy];
+                    chosenBoxX = boxX;
                     found = true;
                     break;
                   }
@@ -630,11 +643,11 @@ export const Projection2DViewer = React.memo(
               }
               if (found) break;
             }
-            placedBoxes.push({ x: chosenPos[0], y: chosenPos[1], w: bw, h: bh });
+            placedBoxes.push({ x: chosenBoxX, y: chosenPos[1], w: bw, h: bh });
           }
 
           const anchor: "start" | "end" | "middle" =
-            chosenPos[0] - pos[0] > 2 * symS ? "start" : chosenPos[0] - pos[0] < -2 * symS ? "end" : "middle";
+            chosenPos[0] - pos[0] > 1.8 * symS ? "start" : chosenPos[0] - pos[0] < -1.8 * symS ? "end" : "middle";
 
           annotations.push({
             idx,
@@ -768,6 +781,19 @@ export const Projection2DViewer = React.memo(
 
         // Resolve collisions among deferred canvas text labels (e.g., TL vs alpha/beta/theta/phi)
         // so neighboring angle/length/view annotations never overlap one another or dimension lines.
+        const localTextShifts: [number, number][] = [
+          [0, 0],
+          [0, -3.2],
+          [0, 3.2],
+          [3.2, 0],
+          [-3.2, 0],
+          [3.2, -3.2],
+          [-3.2, -3.2],
+          [3.2, 3.2],
+          [-3.2, 3.2],
+          [0, -4.8],
+          [0, 4.8],
+        ];
         const textShiftOffsets: [number, number][] = [
           [0, 0],
           [0, 6.2],
@@ -788,19 +814,30 @@ export const Projection2DViewer = React.memo(
           [-18, -6.5],
           [0, 21.0],
           [0, -21.0],
+          [24, 9.5],
+          [-24, 9.5],
+          [24, -9.5],
+          [-24, -9.5],
+          [0, 26.0],
+          [0, -26.0],
         ];
         for (const item of deferTextEls) {
-          const { el, tp, bw, bh, anchor } = item;
+          const { el, tp, bw, bh, anchor, localShiftMax } = item;
           const anchorOffsetX = anchor === "start" ? bw / 2 : anchor === "end" ? -bw / 2 : 0;
+          const activeShifts = localShiftMax !== undefined
+            ? localTextShifts.filter(([dx, dy]) => Math.hypot(dx, dy) <= localShiftMax + 0.05)
+            : textShiftOffsets;
+          const activeBw = localShiftMax !== undefined ? Math.max(4.4 * symS, item.txt.length * 2.1 * symS) : bw;
+          const activeBh = localShiftMax !== undefined ? 4.2 * symS : bh;
           let chosenPos: [number, number] = [tp[0], tp[1]];
           let resolved = false;
           for (const checkSeg of [true, false]) {
-            for (const [dxBase, dyBase] of textShiftOffsets) {
+            for (const [dxBase, dyBase] of activeShifts) {
               const candPos: [number, number] = [tp[0] + dxBase * symS, tp[1] + dyBase * symS];
               const boxX = candPos[0] + anchorOffsetX;
               const boxY = candPos[1];
-              const checkView = Math.abs(tp[1]) < 5.5 * symS ? "reference" : el.view;
-              if (!collides(boxX, boxY, bw, bh, checkView, false, checkSeg)) {
+              const checkView = !showXY || Math.abs(tp[1]) < 5.5 * symS ? "reference" : el.view;
+              if (!collides(boxX, boxY, activeBw, activeBh, checkView, false, checkSeg)) {
                 chosenPos = candPos;
                 resolved = true;
                 break;
@@ -809,10 +846,16 @@ export const Projection2DViewer = React.memo(
             if (resolved) break;
           }
           if (!resolved) {
-            chosenPos = [tp[0], tp[1] + (deferTextEls.indexOf(item) % 2 === 0 ? 7.5 * symS : -7.5 * symS)];
+            let fy = tp[1] + (deferTextEls.indexOf(item) % 2 === 0 ? 7.5 * symS : -7.5 * symS);
+            if (localShiftMax !== undefined) {
+              fy = tp[1];
+            } else if (showXY && (el.view === "front" || el.view === "top") && Math.abs(fy) < 6.0 * symS) {
+              fy = tp[1] < 0 ? Math.min(tp[1] - 6.5 * symS, -6.8 * symS) : Math.max(tp[1] + 6.5 * symS, 6.8 * symS);
+            }
+            chosenPos = [tp[0], fy];
           }
           placedTexts.set(el, chosenPos);
-          placedBoxes.push({ x: chosenPos[0] + anchorOffsetX, y: chosenPos[1], w: bw, h: bh });
+          placedBoxes.push({ x: chosenPos[0] + anchorOffsetX, y: chosenPos[1], w: activeBw, h: activeBh });
         }
 
         // Compute exact bounding box over ALL rendered geometry + labels + dimension offsets
@@ -1806,9 +1849,13 @@ export const Projection2DViewer = React.memo(
                     <text
                       x={
                         ann.labelPos[0] +
-                        (ann.textAnchor === "start" ? 1.4 * symScale : ann.textAnchor === "end" ? -1.4 * symScale : 0)
+                        (ann.textAnchor === "start"
+                          ? (ann.suppressLeader ? 0.65 : 1.4) * symScale
+                          : ann.textAnchor === "end"
+                          ? -(ann.suppressLeader ? 0.65 : 1.4) * symScale
+                          : 0)
                       }
-                      y={ann.labelPos[1] + 1.0 * symScale}
+                      y={ann.labelPos[1]}
                       fill={isHighlighted ? "#2563EB" : ann.color}
                       stroke={isHighlighted ? "#2563EB" : ann.color}
                       strokeWidth={Number((0.15 * symScale).toFixed(3))}
@@ -1818,6 +1865,7 @@ export const Projection2DViewer = React.memo(
                       fontFamily="monospace"
                       fontWeight="400"
                       textAnchor={ann.textAnchor}
+                      dominantBaseline="central"
                     >
                       {ann.label}
                     </text>

@@ -156,6 +156,7 @@ export interface GeometrySolution {
     common_mistake?: string;
     exam_answer?: string;
     parameter_provenance?: Record<string, ParameterProvenanceItem>;
+    animation_3d?: Record<string, unknown>;
   };
   validated: boolean;
   warnings: string[];
