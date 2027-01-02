@@ -3,6 +3,7 @@
 import React, { forwardRef, useMemo, useState, useEffect, useRef } from "react";
 import { ZoomIn, ZoomOut, Maximize, RotateCcw } from "lucide-react";
 import { GeometrySolution, Projection2DElement } from "@/types/geometry";
+import { AnimationController, PlaybackController } from "@/lib/constructionTimeline";
 
 interface Projection2DViewerProps {
   solution: GeometrySolution | null;
@@ -19,6 +20,7 @@ interface Projection2DViewerProps {
 
 interface PlacedPointAnnotation {
   idx: number;
+  origIdx: number;
   view: string;
   pos: [number, number];
   origPos: [number, number];
@@ -269,9 +271,12 @@ export const Projection2DViewer = React.memo(
       placedTexts,
       stepAnimMap,
       stepAnimTotal,
+      elOrigIdx,
+      animFrameState,
       padTopReserved,
       symScale,
     } = useMemo(() => {
+      const computedAnimState = AnimationController.computeFrameState(solution, currentStep);
       if (!solution) {
         const defaultFrame = { x: -115, y: -115, w: 230, h: 230 };
         return {
@@ -285,10 +290,15 @@ export const Projection2DViewer = React.memo(
           placedTexts: new Map<Projection2DElement, [number, number]>(),
           stepAnimMap: new Map<number, number>(),
           stepAnimTotal: 0,
+          elOrigIdx: new Map<Projection2DElement, number>(),
+          animFrameState: computedAnimState,
           padTopReserved: 18,
           symScale: 1,
         };
       }
+
+        const origIdxMap = new Map<Projection2DElement, number>();
+        solution.projections_2d.forEach((el, idx) => origIdxMap.set(el, idx));
 
         const allInView = solution.projections_2d.filter((el) => {
           if (activeView === "combined") {
@@ -650,6 +660,7 @@ export const Projection2DViewer = React.memo(
 
           annotations.push({
             idx,
+            origIdx: origIdxMap.get(el) ?? -1,
             view: el.view,
             pos,
             origPos: [orig[0], orig[1]],
@@ -664,6 +675,7 @@ export const Projection2DViewer = React.memo(
         });
 
         // Build explicit + fallback outside leader callouts (collision-free against all geometry and labels)
+        const frameStateForCallouts = AnimationController.computeFrameState(solution, currentStep);
         const rawCallouts: Projection2DElement[] = allInView.filter((el) => el.kind === "callout");
         if (
           showXY &&
@@ -684,7 +696,12 @@ export const Projection2DViewer = React.memo(
         }
 
         rawCallouts.forEach((el, cIdx) => {
-          if (el.step > currentStep) return;
+          const cOrigIdx = origIdxMap.get(el);
+          if (cOrigIdx !== undefined) {
+            if (!frameStateForCallouts.visibleElementIndices.has(cOrigIdx)) return;
+          } else if (el.step > currentStep) {
+            return;
+          }
           const d = el.data as Record<string, unknown>;
           const target = mapPt((d.target as number[]) || [0, 0], el.view);
           const text = String(d.text || "");
@@ -1026,7 +1043,9 @@ export const Projection2DViewer = React.memo(
         const outerPad = Math.max(4, Math.min(frame.w, frame.h) * 0.025);
 
         const visibleNonPoints = allInView.filter((el) => {
-          if (el.kind === "point" || el.kind === "callout" || el.step > currentStep) return false;
+          if (el.kind === "point" || el.kind === "callout") return false;
+          const oIdx = origIdxMap.get(el) ?? -1;
+          if (!frameStateForCallouts.visibleElementIndices.has(oIdx)) return false;
           if (el.kind === "line") {
             const dEl = el.data as Record<string, unknown>;
             const st = (dEl.style as string) || "solid";
@@ -1043,8 +1062,9 @@ export const Projection2DViewer = React.memo(
         const animOrder = new Map<number, number>();
         let animCount = 0;
         visibleNonPoints.forEach((el, i) => {
+          const oIdx = origIdxMap.get(el) ?? -1;
           if (
-            el.step === currentStep &&
+            frameStateForCallouts.activeElementIndices.has(oIdx) &&
             (el.kind === "line" || el.kind === "polygon" || el.kind === "hatch_polygon")
           ) {
             animOrder.set(i, animCount++);
@@ -1063,7 +1083,7 @@ export const Projection2DViewer = React.memo(
           sideOffsetX: computedSideOffsetX,
           nonPointElements: visibleNonPoints,
           placedAnnotations: annotations.filter((a) => {
-            if (a.step > currentStep) return false;
+            if (!frameStateForCallouts.visibleElementIndices.has(a.origIdx)) return false;
             if (!showAuxiliary && (a.color === "#059669" || a.color === "#34d399")) return false;
             return true;
           }),
@@ -1071,6 +1091,8 @@ export const Projection2DViewer = React.memo(
           placedTexts,
           stepAnimMap: animOrder,
           stepAnimTotal: animCount,
+          elOrigIdx: origIdxMap,
+          animFrameState: computedAnimState,
           padTopReserved: padTop,
           symScale: symS,
         };
@@ -1144,13 +1166,14 @@ export const Projection2DViewer = React.memo(
       draggingRef.current.active = false;
     };
 
-    const totalSteps = solution.steps?.length || 1;
+    const totalSteps = animFrameState.totalFrames;
     const stepAnimating = isPlaying || currentStep < totalSteps;
-    const stepWindowMs = 2400 / Math.max(0.25, playbackSpeed);
+    const stepWindowMs = PlaybackController.getIntervalMs(playbackSpeed, animFrameState.hasAtomicTimeline);
 
     const renderNonPointElement = (el: Projection2DElement, idx: number) => {
       const d = el.data as Record<string, unknown>;
-      const isCurrent = stepAnimating && el.step === currentStep;
+      const oIdx = elOrigIdx.get(el) ?? -1;
+      const isCurrent = stepAnimating && animFrameState.activeElementIndices.has(oIdx);
       const slotIdx = stepAnimMap.get(idx) ?? 0;
       const slotCount = Math.max(1, stepAnimTotal);
       const delayMs =
@@ -1279,7 +1302,7 @@ export const Projection2DViewer = React.memo(
       if (el.kind === "text") {
         const pos = placedTexts.get(el) ?? toSvg(d.pos as number[], el.view);
         const text = (d.text as string) || "";
-        const fillColor = resolveWhite2DColor(d.color as string | undefined, undefined, el.view, inkMode);
+        const fillColor = "#0F172A";
         const baseFont =
           typeof d.fontSize === "number"
             ? Math.max(2.75, Math.min(3.75, d.fontSize * 0.41))
@@ -1391,8 +1414,8 @@ export const Projection2DViewer = React.memo(
             <text
               x={dimTextX}
               y={dimTextY}
-              fill={inkMode === "bw" ? "#0F172A" : customColor ? dimColor : "#92400E"}
-              stroke={inkMode === "bw" ? "#0F172A" : customColor ? dimColor : "#92400E"}
+              fill="#0F172A"
+              stroke="#0F172A"
               strokeWidth={Number((0.14 * symScale).toFixed(3))}
               strokeLinejoin="round"
               paintOrder="stroke"
@@ -1637,8 +1660,8 @@ export const Projection2DViewer = React.memo(
                   <text
                     x={sheetFrame.x + 5.5 * symScale}
                     y={sheetFrame.y + 7.5 * symScale}
-                    fill={inkMode === "bw" ? "#0F172A" : "#BE185D"}
-                    stroke={inkMode === "bw" ? "#0F172A" : "#BE185D"}
+                    fill="#0F172A"
+                    stroke="#0F172A"
                     strokeWidth={Number((0.12 * symScale).toFixed(3))}
                     paintOrder="stroke"
                     fontSize={Number((3.45 * symScale).toFixed(2))}
@@ -1654,8 +1677,8 @@ export const Projection2DViewer = React.memo(
                   <text
                     x={sheetFrame.x + 5.5 * symScale}
                     y={sheetFrame.y + sheetFrame.h - 6.5 * symScale}
-                    fill={inkMode === "bw" ? "#0F172A" : "#047857"}
-                    stroke={inkMode === "bw" ? "#0F172A" : "#047857"}
+                    fill="#0F172A"
+                    stroke="#0F172A"
                     strokeWidth={Number((0.12 * symScale).toFixed(3))}
                     paintOrder="stroke"
                     fontSize={Number((3.45 * symScale).toFixed(2))}
@@ -1736,8 +1759,8 @@ export const Projection2DViewer = React.memo(
                       <text
                         x={sideOffsetX - 21}
                         y={sheetFrame.y + 17}
-                        fill="#1D4ED8"
-                        stroke="#1D4ED8"
+                        fill="#0F172A"
+                        stroke="#0F172A"
                         strokeWidth={0.12}
                         paintOrder="stroke"
                         fontSize={3.45}
@@ -1749,8 +1772,8 @@ export const Projection2DViewer = React.memo(
                       <text
                         x={sideOffsetX - 21}
                         y={sheetFrame.y + sheetFrame.h - 12}
-                        fill="#1D4ED8"
-                        stroke="#1D4ED8"
+                        fill="#0F172A"
+                        stroke="#0F172A"
                         strokeWidth={0.12}
                         paintOrder="stroke"
                         fontSize={3.45}
@@ -1762,8 +1785,8 @@ export const Projection2DViewer = React.memo(
                       <text
                         x={sideOffsetX - 11}
                         y={sheetFrame.y + 17}
-                        fill="#1D4ED8"
-                        stroke="#1D4ED8"
+                        fill="#0F172A"
+                        stroke="#0F172A"
                         strokeWidth={0.12}
                         paintOrder="stroke"
                         fontSize={3.45}
@@ -1831,8 +1854,8 @@ export const Projection2DViewer = React.memo(
                         : 0)
                     }
                     y={ann.labelPos[1]}
-                    fill={isHighlighted ? "#2563EB" : ann.color}
-                    stroke={isHighlighted ? "#2563EB" : ann.color}
+                    fill="#0F172A"
+                    stroke="#0F172A"
                     strokeWidth={Number((0.15 * symScale).toFixed(3))}
                     strokeLinejoin="round"
                     paintOrder="stroke"
@@ -1874,8 +1897,8 @@ export const Projection2DViewer = React.memo(
                       (c.textAnchor === "start" ? 1.2 * symScale : c.textAnchor === "end" ? -1.2 * symScale : 0)
                     }
                     y={c.labelPos[1]}
-                    fill={c.color}
-                    stroke={c.color}
+                    fill="#0F172A"
+                    stroke="#0F172A"
                     strokeWidth={Number((0.12 * symScale).toFixed(3))}
                     strokeLinejoin="round"
                     paintOrder="stroke"

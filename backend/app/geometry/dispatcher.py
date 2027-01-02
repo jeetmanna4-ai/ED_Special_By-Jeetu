@@ -8,6 +8,7 @@ non-duplicated Actual Length, Drawing Length, Scale (RF), and angle measurements
 from typing import Any, Dict, List
 
 from .schemas import CalculationResult, GeometrySolution
+from .timeline import compile_atomic_timeline
 from .validator import validate_geometry_solution
 from .intro_constructions import solve_intro_construction
 from .scales import solve_scale_construction
@@ -71,6 +72,7 @@ def _enrich_measurements(
         expl_sc["verification_report"] = val_report
         expl_sc.setdefault("assumptions", "None (constructed from supplied or derived RF and capacity).")
         sol.explanation = expl_sc
+        sol.timeline = compile_atomic_timeline(sol)
         return sol
 
     scale_str = f"{scale_num:g}:{scale_den:g}"
@@ -155,6 +157,7 @@ def _enrich_measurements(
         f"Passed {val_report['checks_passed']} independent mathematical/geometrical checks ({laws_txt}).",
     )
     sol.explanation = expl
+    sol.timeline = compile_atomic_timeline(sol)
     return sol
 
 

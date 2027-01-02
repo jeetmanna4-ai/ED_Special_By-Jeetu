@@ -729,8 +729,10 @@ def test_mandatory_tangent_normal_specific_points_conics_and_audit():
     s1 = client.post("/api/solve", json={"topic": "curves", "parameters": p1}).json()
     assert s1["validated"] is True
     assert s1["explanation"]["verification_report"]["audit_checklist"]["tangent_normal_verified"] is True
-    texts1 = {el["data"]["text"].strip().upper() for el in s1["projections_2d"] if el["kind"] == "text"}
-    assert {"TANGENT", "NORMAL"}.issubset(texts1)
+    texts1 = {el["data"]["text"].strip() for el in s1["projections_2d"] if el["kind"] == "text"}
+    pts1_lbls = {el["data"]["label"].strip() for el in s1["projections_2d"] if el["kind"] == "point"}
+    assert {"T (T\u2081\u2013T\u2082)", "N (N\u2081\u2013N\u2082)"}.issubset(texts1)
+    assert {"T\u2081", "T\u2082", "N\u2081", "N\u2082"}.issubset(pts1_lbls)
     by_lbl1, tan1, norm1 = _curve_segments_and_normal(
         solve_engineering_curve(curve_type="cycloid", radius=25.0, show_tangent_normal=True, tangent_point_index=4)
     )
@@ -756,15 +758,15 @@ def test_mandatory_tangent_normal_specific_points_conics_and_audit():
     pts2 = {el["data"]["label"]: el["data"]["pos"] for el in s2["projections_2d"] if el["kind"] == "point"}
     assert math.isclose(math.hypot(pts2["M"][0], pts2["M"][1]), 100.0, abs_tol=0.1)
     assert math.isclose(math.hypot(pts2["N"][0], pts2["N"][1]), 20.0, abs_tol=0.1)
-    texts2 = {el["data"]["text"].strip().upper() for el in s2["projections_2d"] if el["kind"] == "text"}
-    assert {"TANGENT", "NORMAL"}.issubset(texts2)
+    texts2 = {el["data"]["text"].strip() for el in s2["projections_2d"] if el["kind"] == "text"}
+    assert {"T (T\u2081\u2013T\u2082)", "N (N\u2081\u2013N\u2082)"}.issubset(texts2)
 
     # 3. Spirals & Involute of polygon gate Tangent & Normal strictly on show_tangent_normal
     s_sp_no = solve_engineering_curve(curve_type="archimedean_spiral", radius=25.0, show_tangent_normal=False)
     assert len(s_sp_no.steps) == 3
     s_sp_yes = solve_engineering_curve(curve_type="archimedean_spiral", radius=25.0, show_tangent_normal=True)
     assert len(s_sp_yes.steps) == 4
-    assert any(el.kind == "text" and el.data.get("text") == "TANGENT" for el in s_sp_yes.projections_2d)
+    assert any(el.kind == "text" and el.data.get("text") == "T (T\u2081\u2013T\u2082)" for el in s_sp_yes.projections_2d)
 
     # 4. Conics mandatory Tangent & Normal detection & exact focal/directrix/subtangent geometry
     conic_prompts = [
@@ -781,8 +783,8 @@ def test_mandatory_tangent_normal_specific_points_conics_and_audit():
         cs = client.post("/api/solve", json={"topic": "conics", "parameters": cp}).json()
         assert cs["validated"] is True
         assert cs["explanation"]["verification_report"]["audit_checklist"]["tangent_normal_verified"] is True
-        ctexts = {el["data"]["text"].strip().upper() for el in cs["projections_2d"] if el["kind"] == "text"}
-        assert {"TANGENT", "NORMAL"}.issubset(ctexts)
+        ctexts = {el["data"]["text"].strip() for el in cs["projections_2d"] if el["kind"] == "text"}
+        assert {"T (T\u2081\u2013T\u2082)", "N (N\u2081\u2013N\u2082)"}.issubset(ctexts)
 
 
 

@@ -519,16 +519,19 @@ def solve_conic_section(
             title = "Parabola (Tangent Method)"
             bounds = max(145.0, base_width * 1.15, height * 2.35)
         else:
-            rect = [[-hw, y_base], [hw, y_base], [hw, y_vert], [-hw, y_vert]]
+            # Step 1: Individual horizontal base AB, endpoints A/B, midpoint O, axis OV, vertex V, and boundaries
             projections_2d.extend([
-                Projection2DElement(kind="polygon", view="front", data={"points": rect, "color": "#475569", "fill": "none"}, step=1),
+                Projection2DElement(kind="line", view="front", data={"start": [-hw, y_base], "end": [hw, y_base], "style": "solid", "color": "#475569"}, step=1),
+                Projection2DElement(kind="point", view="front", data={"pos": [-hw, y_base], "label": "A", "color": "#0F172A"}, step=1),
+                Projection2DElement(kind="point", view="front", data={"pos": [hw, y_base], "label": "B", "color": "#0F172A"}, step=1),
+                Projection2DElement(kind="point", view="front", data={"pos": [0.0, y_base], "label": "O", "color": "#0F172A"}, step=1),
                 Projection2DElement(kind="line", view="front", data={"start": [0.0, y_base], "end": [0.0, y_vert], "style": "dash_dot", "color": "#94a3b8"}, step=1),
-                Projection2DElement(kind="point", view="front", data={"pos": [-hw, y_base], "label": "A", "color": "#94a3b8"}, step=1),
-                Projection2DElement(kind="point", view="front", data={"pos": [hw, y_base], "label": "B", "color": "#94a3b8"}, step=1),
-                Projection2DElement(kind="point", view="front", data={"pos": [0.0, y_base], "label": "O", "color": "#fbbf24"}, step=1),
-                Projection2DElement(kind="point", view="front", data={"pos": [0.0, y_vert], "label": "V", "color": "#fbbf24"}, step=2),
-                Projection2DElement(kind="point", view="front", data={"pos": [-hw, y_vert], "label": "D", "color": "#94a3b8"}, step=1),
-                Projection2DElement(kind="point", view="front", data={"pos": [hw, y_vert], "label": "C", "color": "#94a3b8"}, step=1),
+                Projection2DElement(kind="point", view="front", data={"pos": [0.0, y_vert], "label": "V", "color": "#0F172A"}, step=1),
+                Projection2DElement(kind="line", view="front", data={"start": [-hw, y_base], "end": [-hw, y_vert], "style": "construction", "color": "#475569"}, step=1),
+                Projection2DElement(kind="line", view="front", data={"start": [hw, y_base], "end": [hw, y_vert], "style": "construction", "color": "#475569"}, step=1),
+                Projection2DElement(kind="line", view="front", data={"start": [-hw, y_vert], "end": [hw, y_vert], "style": "construction", "color": "#475569"}, step=1),
+                Projection2DElement(kind="point", view="front", data={"pos": [-hw, y_vert], "label": "D", "color": "#0F172A"}, step=1),
+                Projection2DElement(kind="point", view="front", data={"pos": [hw, y_vert], "label": "C", "color": "#0F172A"}, step=1),
                 Projection2DElement(kind="dimension", view="front", data={"start": [-hw, y_base], "end": [hw, y_base], "label": f"{base_width:.0f}", "offset": -12}, step=1),
             ])
             if method == "focus_directrix":
@@ -622,7 +625,7 @@ def solve_conic_section(
                 title = f"Parabola (Focus-Directrix, DF = {d_fd:g} mm)"
                 bounds = max(135.0, span_x * 1.15, max_y_fd * 1.5)
             else:
-                # Rectangle / Ordinate method: divisions on base and side
+                # Rectangle / Ordinate method: explicit numbered divisions on base (1..3) and side (1'..3')
                 divs = 4
                 for sx in (-1.0, 1.0):
                     for k in range(1, divs):
@@ -631,6 +634,9 @@ def solve_conic_section(
                         y_side = y_base + height * t
                         px_curve = round(x_base, 3)
                         py_curve = round(height * (1.0 - t * t) - height / 2.0, 3)
+                        if sx < 0:
+                            projections_2d.append(Projection2DElement(kind="point", view="front", data={"pos": [round(x_base, 3), y_base], "label": str(k), "color": "#0F172A"}, step=2))
+                            projections_2d.append(Projection2DElement(kind="point", view="front", data={"pos": [round(-hw, 3), round(y_side, 3)], "label": f"{k}'", "color": "#0F172A"}, step=2))
                         projections_2d.append(Projection2DElement(kind="line", view="front", data={"start": [x_base, y_base], "end": [x_base, y_vert], "style": "projector", "color": "#64748b"}, step=2))
                         if method != "ordinate_method":
                             projections_2d.append(Projection2DElement(kind="line", view="front", data={"start": [0.0, y_vert], "end": [sx * hw, y_side], "style": "construction", "color": "#64748b"}, step=3))

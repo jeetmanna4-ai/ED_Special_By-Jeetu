@@ -9,10 +9,13 @@ from __future__ import annotations
 import math
 import re
 from collections import Counter
+import logging
 from typing import Any, Dict, List, Optional
 
 from .extractor import KNOWLEDGE_REPOSITORY, UnifiedKnowledgeRepository
 from .professor_course import match_question_to_course
+
+_RETRIEVER_LOGGER = logging.getLogger("knowledge.retriever")
 from .schemas import KnowledgeChunk, KnowledgeTopicEntry
 
 _SYNONYMS: Dict[str, List[str]] = {
@@ -166,8 +169,8 @@ class EngineeringKnowledgeRetriever:
                 )
             if course_match.get("study_honesty_notice"):
                 course_parts.append(f"[Study Verification Disclosure] {course_match['study_honesty_notice']}")
-        except Exception:
-            pass
+        except Exception as exc:
+            _RETRIEVER_LOGGER.debug("Course match skipped during RAG formatting: %s", exc)
         course_block = "\n\n".join(course_parts)
         pdf_budget = max(400, max_chars - (len(course_block) + 2 if course_block else 0))
         pdf_block = "\n\n".join(pdf_parts)[:pdf_budget]
@@ -187,8 +190,8 @@ class EngineeringKnowledgeRetriever:
             course_match = match_question_to_course(topic, topic, top_videos=2)
             for v in course_match.get("matched_videos", [])[:2]:
                 cites.append(f"Tikle's Academy #{v['index']}: {v['title']} [{v['implementation_status']}] ({v['url']})")
-        except Exception:
-            pass
+        except Exception as exc:
+            _RETRIEVER_LOGGER.debug("Course citation lookup skipped: %s", exc)
         return cites
 
 

@@ -122,6 +122,95 @@ class CalculationResult(BaseModel):
     formula: Optional[str] = None
 
 
+class ConstructionPoint(BaseModel):
+    id: str
+    label: str
+    position_2d: Point2D
+    view: str = "front"
+    step_index: int = 1
+
+
+class ConstructionLine(BaseModel):
+    id: str
+    start_2d: Point2D
+    end_2d: Point2D
+    style: str = "solid"
+    view: str = "front"
+    length_mm: float = 0.0
+    angle_deg: float = 0.0
+    step_index: int = 1
+
+
+class ConstructionLabel(BaseModel):
+    text: str
+    position_2d: Point2D
+    view: str = "front"
+    color: str = "#0F172A"
+    step_index: int = 1
+
+
+class ConstructionDimension(BaseModel):
+    label: str
+    start_2d: Point2D
+    end_2d: Point2D
+    view: str = "front"
+    step_index: int = 1
+
+
+class AtomicConstructionStep(BaseModel):
+    frame: int
+    macro_step: int
+    operation_type: Literal[
+        "draw_line",
+        "draw_circle",
+        "mark_point",
+        "label_division",
+        "draw_projection",
+        "mark_intersection",
+        "draw_arc",
+        "draw_curve_segment",
+        "draw_tangent",
+        "draw_normal",
+        "draw_polygon",
+        "show_solid",
+        "draw_dimension",
+        "apply_hatching",
+        "complete_drawing",
+    ]
+    title: str
+    description: str
+    action_label: str
+    current_point: Optional[str] = None
+    current_line: Optional[str] = None
+    length_mm: Optional[str] = None
+    angle_deg: Optional[str] = None
+    formula: Optional[str] = None
+    target_element_indices: List[int] = Field(default_factory=list)
+    target_point_ids: List[str] = Field(default_factory=list)
+    target_line_ids: List[str] = Field(default_factory=list)
+    target_polygon_ids: List[str] = Field(default_factory=list)
+    target_solid_ids: List[str] = Field(default_factory=list)
+    target_dimension_ids: List[str] = Field(default_factory=list)
+    target_angle_ids: List[str] = Field(default_factory=list)
+    target_label_ids: List[str] = Field(default_factory=list)
+
+
+class ConstructionDefinition(BaseModel):
+    topic: str
+    method: str = ""
+    title: str
+    total_frames: int
+    macro_steps: int
+    default_speed: float = 0.5
+    point_labels: List[str] = Field(default_factory=list)
+    parameters: Dict[str, Any] = Field(default_factory=dict)
+
+
+class ConstructionTimeline(BaseModel):
+    definition: ConstructionDefinition
+    events: List[AtomicConstructionStep] = Field(default_factory=list)
+
+
 class GeometrySolution(BaseModel):
     topic: Literal[
         "intro",
@@ -154,6 +243,7 @@ class GeometrySolution(BaseModel):
     projections_2d: List[Projection2DElement] = Field(default_factory=list)
     steps: List[ConstructionStep] = Field(default_factory=list)
     calculations: List[CalculationResult] = Field(default_factory=list)
+    timeline: Optional[ConstructionTimeline] = None
     explanation: Dict[str, Any] = Field(default_factory=dict)
     validated: bool = True
     warnings: List[str] = Field(default_factory=list)

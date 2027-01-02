@@ -43,6 +43,12 @@ import {
   ApiRequestError,
 } from "@/lib/api";
 import {
+  DEFAULT_PLAYBACK_SPEED,
+  PlaybackController,
+  getActiveTimelineEvent,
+  getTotalFrames,
+} from "@/lib/constructionTimeline";
+import {
   getMemoryEntry,
   getActiveMemorySession,
   upsertMemoryEntry,
@@ -375,9 +381,9 @@ export function StudioWorkspace({
     "combined" | "front" | "top" | "side" | "true_shape" | "development"
   >("combined");
 
-  const [currentStep, setCurrentStep] = useState<number>(99);
+  const [currentStep, setCurrentStep] = useState<number>(1);
   const [playing, setPlaying] = useState(false);
-  const [speed, setSpeed] = useState<number>(0.5);
+  const [speed, setSpeed] = useState<number>(DEFAULT_PLAYBACK_SPEED);
   const [stepByStep, setStepByStep] = useState<boolean>(false);
   const [paramHistory, setParamHistory] = useState<Record<string, unknown>[]>([]);
   const [paramFuture, setParamFuture] = useState<Record<string, unknown>[]>([]);
@@ -407,7 +413,12 @@ export function StudioWorkspace({
       p: Record<string, unknown>,
       existingReqId?: number,
       qText?: string,
-      opts?: { preserveView2D?: StudioView2D; restoreStep?: number; signal?: AbortSignal }
+      opts?: {
+        preserveView2D?: StudioView2D;
+        restoreStep?: number;
+        preserveSpeed?: boolean;
+        signal?: AbortSignal;
+      }
     ) => {
       const isTopLevel = existingReqId === undefined;
       const reqId = existingReqId ?? ++requestSeqRef.current;
@@ -442,10 +453,15 @@ export function StudioWorkspace({
         if (reqId !== requestSeqRef.current || sig?.aborted) return;
         setSolution(sol);
         setQuestionId(`q_${reqId}_${Date.now()}`);
+        const totalFrames = getTotalFrames(sol);
         if (typeof opts?.restoreStep === "number" && opts.restoreStep >= 1) {
-          setCurrentStep(Math.min(sol.steps.length, opts.restoreStep));
+          setCurrentStep(Math.min(totalFrames, opts.restoreStep));
         } else {
-          setCurrentStep(sol.steps.length);
+          // Never display completed construction prematurely before steps animate
+          setCurrentStep(1);
+        }
+        if (!opts?.preserveSpeed && typeof opts?.restoreStep !== "number") {
+          setSpeed(DEFAULT_PLAYBACK_SPEED);
         }
         setPlaying(false);
         if (opts?.preserveView2D) {
@@ -600,8 +616,9 @@ export function StudioWorkspace({
 
   useEffect(() => {
     if (!playing || !solution) return;
-    const maxStep = solution.steps.length;
-    const intervalMs = Math.round(2400 / Math.max(0.25, speed));
+    const maxStep = getTotalFrames(solution);
+    const hasAtomic = Boolean(solution.timeline?.events?.length);
+    const intervalMs = PlaybackController.getIntervalMs(speed, hasAtomic);
     if (currentStep >= maxStep) {
       const endTimer = setTimeout(() => {
         setPlaying(false);
@@ -746,6 +763,7 @@ export function StudioWorkspace({
     setChatLoading(false);
     setPlaying(false);
     setCurrentStep(1);
+    setSpeed(DEFAULT_PLAYBACK_SPEED);
     setShowWhyStep(false);
     setSaveMsg(null);
     setOriginalQuestion("");
@@ -896,47 +914,32 @@ export function StudioWorkspace({
     }
   };
 
-  const maxSteps = solution?.steps.length || 1;
-  const activeStepObj = solution?.steps.find((s) => s.step === currentStep);
+  const maxSteps = getTotalFrames(solution);
+  const activeEvent = useMemo(
+    () => getActiveTimelineEvent(solution, currentStep),
+    [solution, currentStep]
+  );
+  const activeStepObj =
+    solution?.steps.find((s) => s.step === (activeEvent?.macro_step ?? currentStep)) ??
+    solution?.steps?.[0];
   const activeStepTelemetry = useMemo(() => {
-    if (!solution || !activeStepObj) return null;
-    let lengthMm: string | null | undefined = activeStepObj.length_mm;
-    let angleDeg: string | null | undefined = activeStepObj.angle_deg;
-    let actionLabel: string | null | undefined = activeStepObj.action_label;
-    if (!lengthMm) {
-      let bestLen = 0;
-      let bestAngle: string | undefined;
-      for (const el of solution.projections_2d) {
-        if (el.step !== activeStepObj.step) continue;
-        if (el.kind === "line") {
-          const d = el.data as Record<string, unknown>;
-          const s = (d.start as number[]) || [0, 0];
-          const e = (d.end as number[]) || [0, 0];
-          const segLen = Math.hypot((e[0] ?? 0) - (s[0] ?? 0), (e[1] ?? 0) - (s[1] ?? 0));
-          if (segLen > bestLen) {
-            bestLen = segLen;
-            const rawDeg =
-              (Math.atan2(Math.abs((e[1] ?? 0) - (s[1] ?? 0)), Math.abs((e[0] ?? 0) - (s[0] ?? 0))) *
-                180) /
-              Math.PI;
-            if (rawDeg > 0.2 && rawDeg < 89.8) bestAngle = `${rawDeg.toFixed(2)}°`;
-          }
-        }
-      }
-      if (bestLen > 0.5) lengthMm = `${bestLen.toFixed(2)} mm`;
-      if (!angleDeg && bestAngle) angleDeg = bestAngle;
-    }
-    if (!actionLabel) actionLabel = activeStepObj.title;
+    if (!solution || (!activeEvent && !activeStepObj)) return null;
+    const lengthMm =
+      activeEvent?.length_mm ?? activeStepObj?.length_mm ?? null;
+    const angleDeg =
+      activeEvent?.angle_deg ?? activeStepObj?.angle_deg ?? null;
+    const actionLabel =
+      activeEvent?.action_label ?? activeStepObj?.action_label ?? activeStepObj?.title ?? "Step";
     return {
       actionLabel,
-      lengthMm,
-      angleDeg,
-      fromPoint: activeStepObj.from_point,
-      toPoint: activeStepObj.to_point,
-      purpose: activeStepObj.why_required || activeStepObj.description,
-      formula: activeStepObj.formula,
+      lengthMm: lengthMm && !String(lengthMm).includes("mm") ? `${lengthMm} mm` : lengthMm,
+      angleDeg: angleDeg && !String(angleDeg).includes("°") ? `${angleDeg}°` : angleDeg,
+      fromPoint: activeEvent?.current_point ?? activeStepObj?.from_point,
+      toPoint: activeEvent?.current_line ?? activeStepObj?.to_point,
+      purpose: activeEvent?.description ?? activeStepObj?.why_required ?? activeStepObj?.description,
+      formula: activeEvent?.formula ?? activeStepObj?.formula,
     };
-  }, [solution, activeStepObj]);
+  }, [solution, activeEvent, activeStepObj]);
 
   const needsExpandedGraph = useMemo(() => {
     if (!solution) return false;
@@ -1050,7 +1053,7 @@ export function StudioWorkspace({
             onClick={() => {
               if (solution) {
                 setPlaying(false);
-                setCurrentStep(solution.steps.length);
+                setCurrentStep(1);
               }
               setVisibility({
                 hp: true,
@@ -2349,12 +2352,24 @@ export function StudioWorkspace({
                   className="w-full accent-[#2563EB]"
                 />
                 <span className="text-[11px] font-mono text-[#475569] whitespace-nowrap">
-                  Step {Math.min(currentStep, maxSteps)} / {maxSteps}
+                  Step {Math.min(currentStep, maxSteps)} / {maxSteps} ({PlaybackController.getProgressPercent(currentStep, maxSteps)}%)
                 </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPlaying(false);
+                    setCurrentStep(maxSteps);
+                  }}
+                  disabled={currentStep >= maxSteps}
+                  className="min-h-[26px] px-2 py-0.5 rounded bg-white hover:bg-[#EFF6FF] disabled:opacity-45 border border-[#E2E8F0] text-[#334155] text-[10px] font-mono shrink-0"
+                  title="Jump to Final Completed Drawing"
+                >
+                  Final
+                </button>
               </div>
             </div>
 
-            {activeStepObj && (
+            {(activeEvent || activeStepObj) && (
               <div
                 aria-live="polite"
                 className="flex flex-col gap-1.5 p-2 rounded-md bg-white border border-[#CBD5E1] text-xs text-[#0F172A] shadow-2xs"
@@ -2362,12 +2377,14 @@ export function StudioWorkspace({
                 <div className="flex items-start sm:items-center justify-between gap-2">
                   <div className="min-w-0 flex-1 leading-snug">
                     <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-[#ECFEFF] border border-[#A5F3FC] text-[#0E7490] font-mono font-semibold text-[11px] mr-2">
-                      Step {activeStepObj.step}/{maxSteps}
+                      STEP {Math.min(currentStep, maxSteps)} OF {maxSteps}
                     </span>
                     <span className="font-semibold text-[#0F172A] mr-2">
-                      {activeStepObj.title}
+                      {activeEvent?.title ?? activeStepObj?.title}
                     </span>
-                    <span className="text-[#475569]">{activeStepObj.description}</span>
+                    <span className="text-[#475569]">
+                      {activeEvent?.description ?? activeStepObj?.description}
+                    </span>
                   </div>
                   <button
                     type="button"
@@ -2393,19 +2410,19 @@ export function StudioWorkspace({
                         <strong>Angle:</strong> {activeStepTelemetry.angleDeg}
                       </span>
                     )}
-                    {activeStepTelemetry.fromPoint && activeStepTelemetry.toPoint && (
+                    {activeStepTelemetry.fromPoint && (
                       <span className="text-[#059669]">
-                        <strong>Points:</strong> {activeStepTelemetry.fromPoint} → {activeStepTelemetry.toPoint}
+                        <strong>Point:</strong> {activeStepTelemetry.fromPoint}
+                      </span>
+                    )}
+                    {activeStepTelemetry.toPoint && (
+                      <span className="text-[#1D4ED8]">
+                        <strong>Line:</strong> {activeStepTelemetry.toPoint}
                       </span>
                     )}
                     {activeStepTelemetry.formula && (
                       <span className="text-[#2563EB]">
                         <strong>Formula:</strong> {activeStepTelemetry.formula}
-                      </span>
-                    )}
-                    {activeStepTelemetry.purpose && (
-                      <span className="text-[#475569] basis-full sm:basis-auto">
-                        <strong className="text-[#0F172A]">Purpose:</strong> {activeStepTelemetry.purpose}
                       </span>
                     )}
                   </div>
@@ -2608,40 +2625,88 @@ export function StudioWorkspace({
               </div>
             )}
 
-            {/* Construction Steps List */}
+            {/* Atomic Construction Timeline (Never spoils future explanations before execution) */}
             {solution && (
               <div className="p-3.5 space-y-1.5">
-                <div className="text-[11px] font-mono uppercase tracking-wider text-[#475569] mb-1">
-                  Construction Procedure
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <div className="text-[11px] font-mono uppercase tracking-wider text-[#475569]">
+                    Construction Timeline ({Math.min(currentStep, maxSteps)} / {maxSteps})
+                  </div>
+                  {solution.timeline?.definition && (
+                    <span className="text-[10px] font-mono text-[#64748B]">
+                      {solution.timeline.definition.macro_steps} stages
+                    </span>
+                  )}
                 </div>
-                {solution.steps.map((st) => (
-                  <button
-                    key={st.step}
-                    type="button"
-                    onClick={() => {
-                      setPlaying(false);
-                      setCurrentStep(st.step);
-                    }}
-                    className={`w-full text-left p-2.5 rounded-md border text-xs transition-colors ${
-                      currentStep === st.step
-                        ? "bg-[#EFF6FF] border-[#93C5FD] text-[#0F172A] shadow-2xs"
-                        : currentStep > st.step
-                        ? "bg-white border-[#E2E8F0] text-[#334155] hover:border-[#CBD5E1]"
-                        : "bg-transparent border-[#E2E8F0]/70 text-[#64748B]"
-                    }`}
-                  >
-                    <div
-                      className={`font-mono font-semibold ${
-                        currentStep === st.step ? "text-[#1D4ED8]" : "text-[#0F172A]"
+                {(solution.timeline?.events && solution.timeline.events.length > 0
+                  ? solution.timeline.events
+                  : solution.steps.map((s) => ({
+                      frame: s.step,
+                      macro_step: s.step,
+                      operation_type: "step",
+                      title: s.title,
+                      description: s.description,
+                      action_label: s.action_label || s.title,
+                      current_point: s.from_point || null,
+                      current_line: s.to_point || null,
+                      length_mm: s.length_mm || null,
+                      angle_deg: s.angle_deg || null,
+                      formula: s.formula || null,
+                    }))
+                ).map((ev) => {
+                  const isActive = currentStep === ev.frame;
+                  const isCompleted = currentStep > ev.frame;
+                  const isFuture = ev.frame > currentStep;
+                  return (
+                    <button
+                      key={ev.frame}
+                      type="button"
+                      onClick={() => {
+                        setPlaying(false);
+                        setCurrentStep(ev.frame);
+                      }}
+                      className={`w-full text-left p-2.5 rounded-md border text-xs transition-colors ${
+                        isActive
+                          ? "bg-[#EFF6FF] border-[#93C5FD] text-[#0F172A] shadow-2xs"
+                          : isCompleted
+                          ? "bg-white border-[#E2E8F0] text-[#334155] hover:border-[#CBD5E1]"
+                          : "bg-[#F8FAFC] border-[#E2E8F0]/70 text-[#94A3B8] hover:border-[#CBD5E1]"
                       }`}
                     >
-                      Step {st.step}: {st.title}
-                    </div>
-                    <div className="text-[11px] text-[#475569] mt-0.5 leading-relaxed">
-                      {st.description}
-                    </div>
-                  </button>
-                ))}
+                      <div className="flex items-center justify-between gap-2">
+                        <div
+                          className={`font-mono font-semibold text-[11px] ${
+                            isActive ? "text-[#1D4ED8]" : isCompleted ? "text-[#0F172A]" : "text-[#64748B]"
+                          }`}
+                        >
+                          Step {ev.frame}: {isFuture ? ev.action_label : ev.title}
+                        </div>
+                        <span className="font-mono text-[9.5px] text-[#64748B] shrink-0">
+                          Stage {ev.macro_step}
+                        </span>
+                      </div>
+                      {isFuture ? (
+                        <div className="text-[10.5px] text-[#94A3B8] mt-0.5 italic">
+                          Upcoming operation (explanation unlocks at Step {ev.frame})
+                        </div>
+                      ) : (
+                        <>
+                          <div className="text-[11px] text-[#475569] mt-0.5 leading-relaxed">
+                            {ev.description}
+                          </div>
+                          {isActive && (ev.current_point || ev.current_line || ev.length_mm || ev.formula) && (
+                            <div className="mt-1 flex flex-wrap gap-2 text-[10px] font-mono text-[#1E293B]">
+                              {ev.current_point && <span>Pt: {ev.current_point}</span>}
+                              {ev.current_line && <span>Line: {ev.current_line}</span>}
+                              {ev.length_mm && <span>L: {ev.length_mm} mm</span>}
+                              {ev.formula && <span>[{ev.formula}]</span>}
+                            </div>
+                          )}
+                        </>
+                      )}
+                    </button>
+                  );
+                })}
               </div>
             )}
           </div>

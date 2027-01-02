@@ -175,7 +175,7 @@ def emit_tangent_and_normal(
                 Projection2DElement(
                     kind="line",
                     view="front",
-                    data={"start": r_start, "end": r_end, "style": "projector", "color": "#9333ea"},
+                    data={"start": r_start, "end": r_end, "style": "projector", "color": "#9333ea", "tn_role": "aux"},
                     step=step,
                 )
             )
@@ -199,7 +199,7 @@ def emit_tangent_and_normal(
             Projection2DElement(
                 kind="point",
                 view="front",
-                data={"pos": [round(float(pt_contact[0]), 3), round(float(pt_contact[1]), 3)], "label": contact_label, "color": "#a78bfa"},
+                data={"pos": [round(float(pt_contact[0]), 3), round(float(pt_contact[1]), 3)], "label": contact_label, "color": "#a78bfa", "tn_role": "contact"},
                 step=step,
             )
         )
@@ -221,7 +221,7 @@ def emit_tangent_and_normal(
             Projection2DElement(
                 kind="point",
                 view="front",
-                data={"pos": [round(mx, 3), round(my, 3)], "label": normal_label, "color": "#f59e0b"},
+                data={"pos": [round(mx, 3), round(my, 3)], "label": normal_label, "color": "#f59e0b", "tn_role": "contact"},
                 step=step,
             )
         )
@@ -238,38 +238,40 @@ def emit_tangent_and_normal(
         )
 
     t_lbl_pos = [
-        round(mx + utx * (tan_len * 0.78) + unx * (sq * 1.45), 3),
-        round(my + uty * (tan_len * 0.78) + uny * (sq * 1.45), 3),
+        round(mx + utx * (tan_len * 0.62) + unx * (sq * 1.4), 3),
+        round(my + uty * (tan_len * 0.62) + uny * (sq * 1.4), 3),
     ]
     n_lbl_pos = [
-        round(n_end[0] - utx * (sq * 1.65) + unx * (sq * 0.9), 3),
-        round(n_end[1] - uty * (sq * 1.65) + uny * (sq * 0.9), 3),
+        round(n_end[0] - utx * (sq * 1.5) + unx * (sq * 0.8), 3),
+        round(n_end[1] - uty * (sq * 1.5) + uny * (sq * 0.8), 3),
     ]
 
     projections_2d.extend([
-        Projection2DElement(kind="line", view="front", data={"start": n_start, "end": n_end, "style": "dash_dot", "color": "#7c3aed"}, step=step),
-        Projection2DElement(kind="line", view="front", data={"start": t_start, "end": t_end, "style": "solid", "color": "#d97706"}, step=step),
-        Projection2DElement(kind="line", view="front", data={"start": sq1, "end": sq2, "style": "construction", "color": "#0F172A"}, step=step),
-        Projection2DElement(kind="line", view="front", data={"start": sq2, "end": sq3, "style": "construction", "color": "#0F172A"}, step=step),
-        Projection2DElement(kind="point", view="front", data={"pos": t_end, "label": "T", "color": "#d97706"}, step=step),
-        Projection2DElement(kind="point", view="front", data={"pos": t_start, "label": "T'", "color": "#d97706"}, step=step),
+        Projection2DElement(kind="line", view="front", data={"start": t_start, "end": t_end, "style": "solid", "color": "#d97706", "tn_role": "tangent"}, step=step),
+        Projection2DElement(kind="point", view="front", data={"pos": t_start, "label": "T\u2081", "color": "#0F172A", "tn_role": "tangent"}, step=step),
+        Projection2DElement(kind="point", view="front", data={"pos": t_end, "label": "T\u2082", "color": "#0F172A", "tn_role": "tangent"}, step=step),
         Projection2DElement(
             kind="text",
             view="front",
-            data={"pos": t_lbl_pos, "text": "TANGENT", "color": "#d97706", "fontSize": 5.6, "textAnchor": "middle", "localShiftMax": 7.0},
+            data={"pos": t_lbl_pos, "text": "T (T\u2081\u2013T\u2082)", "color": "#0F172A", "fontSize": 5.2, "textAnchor": "middle", "localShiftMax": 5.0, "tn_role": "tangent"},
             step=step,
         ),
+        Projection2DElement(kind="line", view="front", data={"start": n_start, "end": n_end, "style": "dash_dot", "color": "#7c3aed", "tn_role": "normal"}, step=step),
+        Projection2DElement(kind="line", view="front", data={"start": sq1, "end": sq2, "style": "construction", "color": "#0F172A", "tn_role": "normal"}, step=step),
+        Projection2DElement(kind="line", view="front", data={"start": sq2, "end": sq3, "style": "construction", "color": "#0F172A", "tn_role": "normal"}, step=step),
+        Projection2DElement(kind="point", view="front", data={"pos": n_start, "label": "N\u2081", "color": "#0F172A", "tn_role": "normal"}, step=step),
+        Projection2DElement(kind="point", view="front", data={"pos": n_end, "label": "N\u2082", "color": "#0F172A", "tn_role": "normal"}, step=step),
         Projection2DElement(
             kind="text",
             view="front",
-            data={"pos": n_lbl_pos, "text": "NORMAL", "color": "#7c3aed", "fontSize": 5.6, "textAnchor": "middle", "localShiftMax": 7.0},
+            data={"pos": n_lbl_pos, "text": "N (N\u2081\u2013N\u2082)", "color": "#0F172A", "fontSize": 5.2, "textAnchor": "middle", "localShiftMax": 5.0, "tn_role": "normal"},
             step=step,
         ),
     ])
 
     lines_3d.extend([
-        GeometryLine(id=f"{id_prefix}_normal", start=[n_start[0], 0.0, n_start[1]], end=[n_end[0], 0.0, n_end[1]], color="#7c3aed", line_type="dash_dot", thickness=1.4, label="NORMAL", step=step),
-        GeometryLine(id=f"{id_prefix}_tangent", start=[t_start[0], 0.0, t_start[1]], end=[t_end[0], 0.0, t_end[1]], color="#d97706", line_type="solid", thickness=1.6, label="TANGENT", step=step),
+        GeometryLine(id=f"{id_prefix}_normal", start=[n_start[0], 0.0, n_start[1]], end=[n_end[0], 0.0, n_end[1]], color="#7c3aed", line_type="dash_dot", thickness=1.4, label="N (N\u2081\u2013N\u2082)", step=step),
+        GeometryLine(id=f"{id_prefix}_tangent", start=[t_start[0], 0.0, t_start[1]], end=[t_end[0], 0.0, t_end[1]], color="#d97706", line_type="solid", thickness=1.6, label="T (T\u2081\u2013T\u2082)", step=step),
         GeometryLine(id=f"tn_sq1_{id_prefix}", start=[sq1[0], 0.0, sq1[1]], end=[sq2[0], 0.0, sq2[1]], color="#0F172A", line_type="construction", thickness=0.9, step=step),
         GeometryLine(id=f"tn_sq2_{id_prefix}", start=[sq2[0], 0.0, sq2[1]], end=[sq3[0], 0.0, sq3[1]], color="#0F172A", line_type="construction", thickness=0.9, step=step),
     ])

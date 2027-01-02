@@ -127,6 +127,44 @@ export interface CalculationResult {
   formula?: string | null;
 }
 
+export interface AtomicConstructionStep {
+  frame: number;
+  macro_step: number;
+  operation_type: string;
+  title: string;
+  description: string;
+  action_label: string;
+  current_point?: string | null;
+  current_line?: string | null;
+  length_mm?: string | null;
+  angle_deg?: string | null;
+  formula?: string | null;
+  target_element_indices: number[];
+  target_point_ids: string[];
+  target_line_ids: string[];
+  target_polygon_ids: string[];
+  target_solid_ids: string[];
+  target_dimension_ids: string[];
+  target_angle_ids: string[];
+  target_label_ids: string[];
+}
+
+export interface ConstructionDefinition {
+  topic: string;
+  method: string;
+  title: string;
+  total_frames: number;
+  macro_steps: number;
+  default_speed: number;
+  point_labels: string[];
+  parameters: Record<string, unknown>;
+}
+
+export interface ConstructionTimeline {
+  definition: ConstructionDefinition;
+  events: AtomicConstructionStep[];
+}
+
 export interface GeometrySolution {
   topic: EDTopic;
   title: string;
@@ -144,6 +182,7 @@ export interface GeometrySolution {
   projections_2d: Projection2DElement[];
   steps: ConstructionStep[];
   calculations: CalculationResult[];
+  timeline?: ConstructionTimeline | null;
   explanation: {
     interpretation?: string;
     given?: string;

@@ -108,9 +108,9 @@ def validate_geometry_solution(
                     tan_line = d
             elif el.kind == "text":
                 t_up = str(d.get("text", "")).strip().upper()
-                if t_up == "TANGENT":
+                if t_up == "TANGENT" or t_up.startswith("T (T"):
                     has_tangent_lbl = True
-                elif t_up == "NORMAL":
+                elif t_up == "NORMAL" or t_up.startswith("N (N"):
                     has_normal_lbl = True
 
         if seen_curve_pts and len(seen_curve_pts) != len(set(seen_curve_pts)):
@@ -268,8 +268,22 @@ def validate_geometry_solution(
         # Verify Conic Tangent & Normal orthogonality & labels whenever generated/requested
         conic_tan = next((el.data for el in sol.projections_2d if el.kind == "line" and el.data.get("style") == "solid" and str(el.data.get("color", "")).lower() in ("#d97706", "#fbbf24", "#f59e0b")), None)
         conic_norm = next((el.data for el in sol.projections_2d if el.kind == "line" and el.data.get("style") == "dash_dot" and str(el.data.get("color", "")).lower() in ("#7c3aed", "#a78bfa")), None)
-        conic_has_tlbl = any(el.kind == "text" and str(el.data.get("text", "")).strip().upper() == "TANGENT" for el in sol.projections_2d)
-        conic_has_nlbl = any(el.kind == "text" and str(el.data.get("text", "")).strip().upper() == "NORMAL" for el in sol.projections_2d)
+        conic_has_tlbl = any(
+            el.kind == "text"
+            and (
+                str(el.data.get("text", "")).strip().upper() == "TANGENT"
+                or str(el.data.get("text", "")).strip().startswith("T (T")
+            )
+            for el in sol.projections_2d
+        )
+        conic_has_nlbl = any(
+            el.kind == "text"
+            and (
+                str(el.data.get("text", "")).strip().upper() == "NORMAL"
+                or str(el.data.get("text", "")).strip().startswith("N (N")
+            )
+            for el in sol.projections_2d
+        )
         if conic_tan and conic_norm:
             cts, cte = conic_tan["start"], conic_tan["end"]
             cns, cne = conic_norm["start"], conic_norm["end"]
@@ -386,8 +400,22 @@ def validate_geometry_solution(
     if tn_requested and topic in ("curves", "conics"):
         has_t_line = any(el.kind == "line" and el.data.get("style") == "solid" and str(el.data.get("color", "")).lower() in ("#d97706", "#fbbf24", "#f59e0b") for el in sol.projections_2d)
         has_n_line = any(el.kind == "line" and el.data.get("style") == "dash_dot" and str(el.data.get("color", "")).lower() in ("#7c3aed", "#a78bfa") for el in sol.projections_2d)
-        has_tlbl = any(el.kind == "text" and str(el.data.get("text", "")).strip().upper() == "TANGENT" for el in sol.projections_2d)
-        has_nlbl = any(el.kind == "text" and str(el.data.get("text", "")).strip().upper() == "NORMAL" for el in sol.projections_2d)
+        has_tlbl = any(
+            el.kind == "text"
+            and (
+                str(el.data.get("text", "")).strip().upper() == "TANGENT"
+                or str(el.data.get("text", "")).strip().startswith("T (T")
+            )
+            for el in sol.projections_2d
+        )
+        has_nlbl = any(
+            el.kind == "text"
+            and (
+                str(el.data.get("text", "")).strip().upper() == "NORMAL"
+                or str(el.data.get("text", "")).strip().startswith("N (N")
+            )
+            for el in sol.projections_2d
+        )
         tn_lines_ok = has_t_line and has_n_line and has_tlbl and has_nlbl
 
     audit_checklist = {

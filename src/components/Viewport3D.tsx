@@ -20,6 +20,7 @@ import * as THREE from "three";
 import type { OrbitControls as OrbitControlsImpl } from "three-stdlib";
 import { RotateCcw, MousePointer } from "lucide-react";
 import { CanvasErrorBoundary, SpriteLabel3D } from "./Canvas3DSafe";
+import { AnimationController } from "@/lib/constructionTimeline";
 import {
   GeometrySolution,
   Point3D,
@@ -920,6 +921,11 @@ export const Viewport3D = React.memo(
       return null;
     }, [solution]);
 
+    const animState3D = useMemo(
+      () => AnimationController.computeFrameState(solution, currentStep),
+      [solution, currentStep]
+    );
+
     const labelScale = Math.max(2.4, Math.min(3.6, bounds * 0.026));
     const isPlanarVpTopic = Boolean(
       solution && ["curves", "conics", "scales", "intro"].includes(solution.topic)
@@ -1120,7 +1126,7 @@ export const Viewport3D = React.memo(
                       />
                     )}
                     {solution.solids
-                      .filter((s) => s.step <= currentStep)
+                      .filter((s) => animState3D.visibleSolidIds.has(s.id))
                       .map((s) => (
                         <SolidMesh
                           key={s.id}
@@ -1132,7 +1138,7 @@ export const Viewport3D = React.memo(
 
                     {solution.polygons
                       .filter((p) => {
-                        if (p.step > currentStep) return false;
+                        if (!animState3D.visiblePolygonIds.has(p.id)) return false;
                         if (rollingAnimMeta && p.id === "rolling_wheel_disk") return false;
                         return true;
                       })
@@ -1146,7 +1152,7 @@ export const Viewport3D = React.memo(
 
                     {solution.lines
                       .filter((l) => {
-                        if (l.step > currentStep) return false;
+                        if (!animState3D.visibleLineIds.has(l.id)) return false;
                         if (l.line_type === "projector" && !visibility.projectors) return false;
                         return true;
                       })
@@ -1160,9 +1166,9 @@ export const Viewport3D = React.memo(
                           l.line_type === "projector" || l.line_type === "construction"
                             ? 1.05
                             : Math.max(1.5, l.thickness * 0.85);
-                        const total3DSteps = solution.steps?.length || 1;
                         const animateThisLine =
-                          (isPlaying || currentStep < total3DSteps) && l.step === currentStep;
+                          (isPlaying || currentStep < animState3D.totalFrames) &&
+                          animState3D.activeLineIds.has(l.id);
                         return (
                           <AnimatedStepLine3D
                             key={l.id}
@@ -1179,7 +1185,7 @@ export const Viewport3D = React.memo(
                       })}
 
                     {solution.points
-                      .filter((pt) => pt.step <= currentStep)
+                      .filter((pt) => animState3D.visiblePointIds.has(pt.id))
                       .map((pt) => {
                         const pos = edToThree(pt.position);
                         const isPtHovered = hoveredPointId === pt.id;
@@ -1215,7 +1221,7 @@ export const Viewport3D = React.memo(
                               <Label3D
                                 position={[2.4, 2.8, 0]}
                                 text={pt.label}
-                                color={ptColor}
+                                color="#0F172A"
                                 fontSize={labelScale}
                               />
                             )}
@@ -1225,7 +1231,7 @@ export const Viewport3D = React.memo(
 
                     {visibility.dimensions &&
                       solution.dimensions
-                        .filter((d) => d.step <= currentStep)
+                        .filter((d) => animState3D.visibleDimensionIds.has(d.id))
                         .map((d) => {
                           const p1 = edToThree(d.start);
                           const p2 = edToThree(d.end);
@@ -1264,20 +1270,20 @@ export const Viewport3D = React.memo(
                                 gapSize={2}
                               />
                               <Line points={[sOff, eOff]} color="#B45309" lineWidth={1.4} />
-                              <Label3D position={mid} text={d.label} color="#B45309" fontSize={labelScale * 0.95} />
+                              <Label3D position={mid} text={d.label} color="#0F172A" fontSize={labelScale * 0.95} />
                             </group>
                           );
                         })}
 
                     {visibility.labels &&
                       solution.labels
-                        .filter((lbl) => lbl.step <= currentStep)
+                        .filter((lbl) => animState3D.visibleLabelIds.has(lbl.id))
                         .map((lbl) => (
                           <Label3D
                             key={lbl.id}
                             position={edToThree(lbl.position)}
                             text={lbl.text}
-                            color={lbl.color}
+                            color="#0F172A"
                             fontSize={labelScale * 0.9}
                           />
                         ))}
