@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import math
 from typing import Any, Dict, List
+from .core import cycloid_frame_basis, dot2, norm2, point_to_line_distance, unit2
 from .schemas import GeometrySolution
 
 
@@ -140,14 +141,15 @@ def validate_geometry_solution(
                         dk = math.hypot(by_lbl[pk_key][0] - by_lbl[ck_key][0], by_lbl[pk_key][1] - by_lbl[ck_key][1])
                         _record_err(dk - d0, 0.2, f"Compass invariance ||{pk_key} - {ck_key}|| failed")
 
-                # Verify initial tracing point position matches question specification (rotated by -surface_angle_deg when inclined)
+                # Verify initial tracing point & mandatory inclined-line local coordinates (Part 4)
                 surf_ang_deg = float(raw_params.get("surface_angle_deg") or 0.0)
-                ca_inv = math.cos(math.radians(-surf_ang_deg))
-                sa_inv = math.sin(math.radians(-surf_ang_deg))
-                dx0 = by_lbl["P0"][0] - by_lbl["C0"][0]
-                dy0 = by_lbl["P0"][1] - by_lbl["C0"][1]
-                loc_dx0 = dx0 * ca_inv - dy0 * sa_inv
-                loc_dy0 = dx0 * sa_inv + dy0 * ca_inv
+                e_vec, n_vec = cycloid_frame_basis(surf_ang_deg)
+                turns_v = float(raw_params.get("turns") or 1.0)
+                dir_sign_v = -1.0 if str(raw_params.get("rolling_direction", "")).lower() == "counterclockwise" else 1.0
+                # Derive base contact anchor B0 = C0 - r * n_vec directly in world coordinates
+                b0_pos = (by_lbl["C0"][0] - r * n_vec[0], by_lbl["C0"][1] - r * n_vec[1])
+                loc_dx0 = dot2((by_lbl["P0"][0] - by_lbl["C0"][0], by_lbl["P0"][1] - by_lbl["C0"][1]), e_vec)
+                loc_dy0 = dot2((by_lbl["P0"][0] - by_lbl["C0"][0], by_lbl["P0"][1] - by_lbl["C0"][1]), n_vec)
                 init_pos = str(raw_params.get("initial_position", "contact")).lower()
                 if init_pos == "top":
                     _record_err(loc_dy0 - d0, 0.15, "Top initial position y(P0) mismatch")
@@ -157,14 +159,54 @@ def validate_geometry_solution(
                     _record_err(loc_dx0 - d0, 0.15, "Right initial position x(P0) mismatch")
                 else:
                     _record_err(loc_dy0 + d0, 0.15, "Contact/Bottom initial position y(P0) mismatch")
+                    if ctype == "cycloid":
+                        h_p0 = dot2((by_lbl["P0"][0] - b0_pos[0], by_lbl["P0"][1] - b0_pos[1]), n_vec)
+                        _record_err(h_p0, 0.15, "Contact start cycloid P0 is not on directing line (height != 0)")
 
-                turns_v = float(raw_params.get("turns") or 1.0)
+                exp_circ = 2.0 * math.pi * r * turns_v
                 if abs(turns_v - round(turns_v)) < 1e-4 and f"P{max_k}" in by_lbl:
-                    dxn = by_lbl[f"P{max_k}"][0] - by_lbl[f"C{max_k}"][0] if f"C{max_k}" in by_lbl else 0.0
-                    dyn = by_lbl[f"P{max_k}"][1] - by_lbl[f"C{max_k}"][1] if f"C{max_k}" in by_lbl else 0.0
-                    loc_dyn = dxn * sa_inv + dyn * ca_inv
-                    _record_err(loc_dyn - loc_dy0, 0.2, "Integer-turn cycloid start/end surface height mismatch")
-                laws_verified.append(f"Cycloid compass invariance ||Pk - Ck|| = {d0:.2f} mm & initial position ({init_pos}) verified")
+                    dxn = dot2((by_lbl[f"P{max_k}"][0] - by_lbl[f"C{max_k}"][0], by_lbl[f"P{max_k}"][1] - by_lbl[f"C{max_k}"][1]), e_vec) * dir_sign_v if f"C{max_k}" in by_lbl else 0.0
+                    dyn = dot2((by_lbl[f"P{max_k}"][0] - by_lbl[f"C{max_k}"][0], by_lbl[f"P{max_k}"][1] - by_lbl[f"C{max_k}"][1]), n_vec) if f"C{max_k}" in by_lbl else 0.0
+                    _record_err(dyn - loc_dy0, 0.2, "Integer-turn cycloid start/end surface height mismatch")
+                    travel_end = abs(dot2((by_lbl[f"P{max_k}"][0] - by_lbl["P0"][0], by_lbl[f"P{max_k}"][1] - by_lbl["P0"][1]), e_vec))
+                    _record_err(travel_end - exp_circ, 0.3, "Total displacement along directing line differs from circumference")
+
+                if ctype == "cycloid" and init_pos in ("contact", "bottom") and abs(turns_v - 1.0) < 1e-4 and (max_k % 2 == 0):
+                    peak_k = max_k // 2
+                    if f"P{peak_k}" in by_lbl:
+                        heights_k = [
+                            dot2((by_lbl[f"P{kk}"][0] - b0_pos[0], by_lbl[f"P{kk}"][1] - b0_pos[1]), n_vec)
+                            for kk in range(max_k + 1)
+                            if f"P{kk}" in by_lbl
+                        ]
+                        h_mid = dot2((by_lbl[f"P{peak_k}"][0] - b0_pos[0], by_lbl[f"P{peak_k}"][1] - b0_pos[1]), n_vec)
+                        _record_err(h_mid - 2.0 * r, 0.25, f"Highest point P{peak_k} height above directing line != 2r ({2.0 * r:.1f} mm)")
+                        if heights_k and h_mid < max(heights_k) - 0.1:
+                            errors.append(f"P{peak_k} is not the maximum-height point on the cycloid")
+
+                # Verify directing line inclination when surface_angle_deg != 0
+                if abs(surf_ang_deg) > 1e-3:
+                    base_line_el = next(
+                        (
+                            el.data for el in sol.projections_2d
+                            if el.kind == "line"
+                            and el.data.get("style") == "solid"
+                            and str(el.data.get("color", "")).lower() == "#0f172a"
+                            and math.hypot(
+                                float(el.data["end"][0]) - float(el.data["start"][0]),
+                                float(el.data["end"][1]) - float(el.data["start"][1]),
+                            ) > 2.0 * math.pi * r * 0.5
+                        ),
+                        None,
+                    )
+                    if base_line_el:
+                        bs, be_pt = base_line_el["start"], base_line_el["end"]
+                        b_len = math.hypot(float(be_pt[0]) - float(bs[0]), float(be_pt[1]) - float(bs[1]))
+                        b_ang = math.degrees(math.atan2(float(be_pt[1]) - float(bs[1]), float(be_pt[0]) - float(bs[0])))
+                        _record_err(b_len - exp_circ, 0.35, "Inclined directing line length != rolling circumference")
+                        _record_err(b_ang - surf_ang_deg, 0.25, f"Directing line angle != {surf_ang_deg}°")
+
+                laws_verified.append(f"Cycloid compass invariance ||Pk - Ck|| = {d0:.2f} mm, directing-line inclination {surf_ang_deg:g}° & initial position ({init_pos}) verified")
 
             raw_th = raw_params.get("tangent_height_mm")
             if raw_th is not None and "M" in by_lbl and abs(float(raw_params.get("surface_angle_deg") or 0.0)) < 1e-3:
@@ -249,7 +291,20 @@ def validate_geometry_solution(
             raw_pt_idx = raw_params.get("tangent_point_index")
             if raw_pt_idx is not None and f"P{int(raw_pt_idx)}" in by_lbl:
                 px_req, py_req = by_lbl[f"P{int(raw_pt_idx)}"]
-                _record_err(math.hypot(mx_mid - px_req, my_mid - py_req), 0.25, f"Tangent/Normal misses requested point P{int(raw_pt_idx)}")
+                _record_err(point_to_line_distance((px_req, py_req), ts, te), 0.25, f"Tangent misses requested point P{int(raw_pt_idx)}")
+                _record_err(point_to_line_distance((px_req, py_req), ns, ne), 0.25, f"Normal misses requested point P{int(raw_pt_idx)}")
+            elif str(raw_params.get("tangent_at") or "").lower() == "highest" and ctype == "cycloid":
+                n_div_c = int(raw_params.get("divisions") or 12)
+                if str(raw_params.get("initial_position", "contact")).lower() in ("contact", "bottom") and n_div_c % 2 == 0 and f"P{n_div_c // 2}" in by_lbl:
+                    p_peak = by_lbl[f"P{n_div_c // 2}"]
+                    _record_err(point_to_line_distance((p_peak[0], p_peak[1]), ts, te), 0.25, f"Tangent does not pass through highest point P{n_div_c // 2}")
+                    _record_err(point_to_line_distance((p_peak[0], p_peak[1]), ns, ne), 0.25, f"Normal does not pass through highest point P{n_div_c // 2}")
+                    e_chk, n_chk = cycloid_frame_basis(float(raw_params.get("surface_angle_deg") or 0.0))
+                    u_tan = unit2((tvx, tvy))
+                    u_norm = unit2((nvx, nvy))
+                    _record_err(dot2(u_tan, n_chk), 1e-3, "Tangent at highest point is not parallel to directing line")
+                    _record_err(dot2(u_norm, e_chk), 1e-3, "Normal at highest point is not perpendicular to directing line")
+                    laws_verified.append(f"Highest-point P{n_div_c // 2} Tangent || directing line & Normal ⟂ directing line verified")
         elif raw_params.get("show_tangent_normal") is True:
             errors.append("Tangent and Normal requested on curve, but Tangent/Normal lines were not generated")
         if raw_params.get("show_tangent_normal") is True and (not has_tangent_lbl or not has_normal_lbl):
@@ -514,6 +569,7 @@ def audit_and_autocorrect_solution(
     topic: str,
     raw_params: Dict[str, Any],
     scale_factor: float = 1.0,
+    raise_on_error: bool = True,
 ) -> tuple[GeometrySolution, Dict[str, Any]]:
     """
     Implements Section 10 Automatic Correction Loop:
@@ -523,7 +579,55 @@ def audit_and_autocorrect_solution(
     detected_errors: List[str] = []
     auto_corrections: List[Dict[str, str]] = []
 
-    report = validate_geometry_solution(sol, topic, raw_params, scale_factor=scale_factor)
+    try:
+        report = validate_geometry_solution(sol, topic, raw_params, scale_factor=scale_factor)
+    except ValueError as err_val:
+        if raise_on_error:
+            raise
+        sol.validated = False
+        err_msg = str(err_val)
+        report = {
+            "status": "error",
+            "checks_passed": 0,
+            "checks_total": 1,
+            "max_error_mm": 999.0,
+            "laws_verified": [],
+            "audit_checklist": {
+                "correct_module_selected": True,
+                "dimensions_and_coordinates_valid": False,
+                "point_labels_adjacent_no_arrows": True,
+                "point_labels_unique": False,
+                "black_label_standard": True,
+                "tangent_normal_verified": "tangent" not in err_msg.lower() and "normal" not in err_msg.lower(),
+                "written_steps_match_drawing": True,
+                "orthographic_views_aligned": "misalign" not in err_msg.lower(),
+            },
+            "duplicate_point_labels": [],
+            "max_extent_mm": sol.bounds_mm,
+            "error_checking_report": {
+                "loop_stages": ["CHECK", "DETECT_ERROR", "IDENTIFY_CAUSE"],
+                "iterations": 1,
+                "detected_errors": [err_msg],
+                "auto_corrections": [],
+                "remaining_errors": [err_msg],
+                "section1_pillars_verified": [],
+                "final_status": "error",
+            },
+            "final_verification_report": {
+                "status": "ERROR",
+                "construction_name": sol.title,
+                "given_dimensions": [],
+                "calculated_dimensions": [],
+                "construction_divisions": 0,
+                "starting_position": None,
+                "ending_position": None,
+                "important_point_coordinates": [],
+                "tangent_normal_verification": err_msg,
+                "projection_convention": "Third-Angle Projection" if sol.projection_convention == "third_angle" else "First-Angle Projection",
+                "error_detection_report": {"remaining_errors": [err_msg]},
+            },
+        }
+        return sol, report
 
     # Detect & auto-correct sheet bounds clipping (including dimension offsets)
     max_ext = float(report.get("max_extent_mm") or 0.0)
@@ -650,7 +754,14 @@ def audit_and_autocorrect_solution(
         or (not all(bool(v) for v in (report.get("audit_checklist") or {}).values()))
     )
     prov_map = raw_params.get("parameter_provenance") if isinstance(raw_params, dict) else None
-    has_assumed = bool(prov_map and any(isinstance(v, dict) and v.get("is_assumed") for v in prov_map.values()))
+    non_critical_defaults = {"divisions", "rolling_direction", "point_offset", "initial_position", "show_tangent_normal", "sides", "pitch"}
+    has_assumed = bool(
+        prov_map
+        and any(
+            isinstance(v, dict) and v.get("is_assumed") and k not in non_critical_defaults
+            for k, v in prov_map.items()
+        )
+    )
     has_warn = bool(sol.warnings) or has_assumed
     sec11_status = "ERROR" if has_err else ("WARNING" if has_warn else "VERIFIED")
 

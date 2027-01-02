@@ -253,6 +253,7 @@ def dispatch_geometry_solver(topic: str, parameters: Dict[str, Any]) -> Geometry
             tangent_point_index=int(_safe_float(raw_pt_idx, 0)) if raw_pt_idx is not None else None,
             tangent_distance_mm=_safe_float(raw_td, 0.0) * sf if raw_td is not None else None,
             surface_angle_deg=_safe_float(p.get("surface_angle_deg"), 0.0),
+            tangent_at=str(p["tangent_at"]) if p.get("tangent_at") in ("highest", "lowest") else None,  # type: ignore[arg-type]
         )
     elif t == "points":
         sol = solve_point_projection(

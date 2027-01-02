@@ -217,3 +217,87 @@ def test_universal_section8_section11_and_new_az_solvers():
         assert vr["duplicate_point_labels"] == [], f"Duplicates in {tp} {prm}: {vr['duplicate_point_labels']}"
         assert vr["final_verification_report"]["status"] == "VERIFIED"
 
+
+def test_part4_inclined_cycloid_mandatory_and_corruption_detection():
+    import math
+    import pytest
+    from app.ai.parser import parse_ed_text_with_explicit
+    from app.geometry.core import cycloid_frame_basis, dot2, point_to_line_distance, unit2
+    from app.geometry.validator import audit_and_autocorrect_solution, validate_geometry_solution
+
+    q_part4 = (
+        "A circle of 50 mm diameter rolls without slipping up an inclined straight line making an angle of 30° with the horizontal. "
+        "Draw the locus of a point on the circumference for one complete revolution, starting from the lowest point of contact, "
+        "and draw a tangent and normal at the highest point reached by the tracing point."
+    )
+    parsed, explicit = parse_ed_text_with_explicit(q_part4)
+    assert parsed.topic == "curves"
+    assert parsed.parameters["curve_type"] == "cycloid"
+    assert parsed.parameters["radius"] == 25.0
+    assert parsed.parameters["surface_angle_deg"] == 30.0
+    assert parsed.parameters["initial_position"] == "contact"
+    assert parsed.parameters["tangent_at"] == "highest"
+    assert parsed.parameters["divisions"] == 12
+    assert parsed.parameters["turns"] == 1.0
+
+    sol = dispatch_geometry_solver(parsed.topic, parsed.parameters)
+    fvr = sol.explanation["verification_report"]["final_verification_report"]
+    assert fvr["status"] == "VERIFIED"
+    assert sol.explanation["animation_3d"]["surface_angle_deg"] == 30.0
+
+    e_vec, n_vec = cycloid_frame_basis(30.0)
+    pts = {el.data["label"]: el.data["pos"] for el in sol.projections_2d if el.kind == "point"}
+    p0, p6, p12 = pts["P0"], pts["P6"], pts["P12"]
+
+    # P0 on directing line (h=0), P6 at maximum height 50 mm (2r), P12 returns to directing line at 2*pi*25
+    h_all = [dot2((pts[f"P{k}"][0] - p0[0], pts[f"P{k}"][1] - p0[1]), n_vec) for k in range(13)]
+    assert math.isclose(h_all[0], 0.0, abs_tol=0.05)
+    assert math.isclose(h_all[6], 50.0, abs_tol=0.05)
+    assert h_all[6] >= max(h_all) - 1e-4
+    assert math.isclose(h_all[12], 0.0, abs_tol=0.05)
+    s_p12 = dot2((p12[0] - p0[0], p12[1] - p0[1]), e_vec)
+    assert math.isclose(s_p12, 50.0 * math.pi, abs_tol=0.1)
+
+    tan_l = next(el.data for el in sol.projections_2d if el.kind == "line" and el.data.get("tn_role") == "tangent")
+    norm_l = next(el.data for el in sol.projections_2d if el.kind == "line" and el.data.get("tn_role") == "normal")
+    assert point_to_line_distance(p6, tan_l["start"], tan_l["end"]) < 0.02
+    assert point_to_line_distance(p6, norm_l["start"], norm_l["end"]) < 0.02
+    u_tan = unit2((tan_l["end"][0] - tan_l["start"][0], tan_l["end"][1] - tan_l["start"][1]))
+    u_norm = unit2((norm_l["end"][0] - norm_l["start"][0], norm_l["end"][1] - norm_l["start"][1]))
+    assert abs(dot2(u_tan, u_norm)) < 1e-3
+    assert abs(dot2(u_tan, n_vec)) < 1e-3
+    assert abs(dot2(u_norm, e_vec)) < 1e-3
+
+    # Distinct initial_position & rolling_direction variants regenerate genuinely different verified curves
+    variants = []
+    for ipos in ("contact", "top", "left", "right"):
+        for rdir in ("clockwise", "counterclockwise"):
+            s_var = dispatch_geometry_solver(
+                "curves",
+                {"curve_type": "cycloid", "radius": 25.0, "initial_position": ipos, "rolling_direction": rdir, "surface_angle_deg": 30.0},
+            )
+            assert s_var.explanation["verification_report"]["final_verification_report"]["status"] == "VERIFIED"
+            p0_v = next(el.data["pos"] for el in s_var.projections_2d if el.kind == "point" and el.data.get("label") == "P0")
+            p6_v = next(el.data["pos"] for el in s_var.projections_2d if el.kind == "point" and el.data.get("label") == "P6")
+            variants.append((tuple(p0_v), tuple(p6_v)))
+    assert len({v[0] for v in variants}) == 8
+    assert len({v[1] for v in variants}) == 8
+
+    # Deliberately corrupted geometry MUST be rejected (raise_on_error=True -> ValueError; False -> ERROR status)
+    bad_p0 = sol.model_copy(deep=True)
+    for el in bad_p0.projections_2d:
+        if el.kind == "point" and el.data.get("label") == "P0":
+            el.data["pos"] = [p0[0] - 25.0 * math.sin(math.radians(30)), p0[1] + 25.0 * math.cos(math.radians(30))]
+    with pytest.raises(ValueError):
+        validate_geometry_solution(bad_p0, "curves", parsed.parameters)
+    bad_sol, bad_rep = audit_and_autocorrect_solution(bad_p0, "curves", parsed.parameters, raise_on_error=False)
+    assert bad_sol.validated is False
+    assert bad_rep["final_verification_report"]["status"] == "ERROR"
+
+    bad_tn = sol.model_copy(deep=True)
+    for el in bad_tn.projections_2d:
+        if el.kind == "line" and el.data.get("tn_role") == "tangent":
+            el.data["end"] = [el.data["end"][0], el.data["end"][1] + 15.0]
+    with pytest.raises(ValueError):
+        validate_geometry_solution(bad_tn, "curves", parsed.parameters)
+

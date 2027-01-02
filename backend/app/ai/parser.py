@@ -866,6 +866,23 @@ def _extract_tangent_normal_spec(
     return True, tan_h_mm, tan_pt_idx, tan_dist_mm
 
 
+def _extract_tangent_extremum(low: str) -> Optional[str]:
+    """Detect whether Tangent & Normal is explicitly requested at the highest or lowest curve point."""
+    if not re.search(r"\b(?:tangent|tangents|normal|normals)\b", low):
+        return None
+    if re.search(
+        r"\b(?:tangent|tangents|normal|normals)\b[^.\n]{0,85}?\b(?:at|on)\s+(?:the\s+)?(?:highest|maximum\s+height|max(?:imum)?\s+point|peak|topmost|summit)\b",
+        low,
+    ):
+        return "highest"
+    if re.search(
+        r"\b(?:tangent|tangents|normal|normals)\b[^.\n]{0,85}?\b(?:at|on)\s+(?:the\s+)?(?:lowest|minimum\s+height|min(?:imum)?\s+point|bottommost)\b",
+        low,
+    ):
+        return "lowest"
+    return None
+
+
 def build_detected_construction_name(topic: Optional[str], params: Dict[str, Any]) -> Optional[str]:
     """Build a concise human-readable construction subtype label from resolved topic and parameters."""
     if not topic:
@@ -2175,6 +2192,7 @@ def _parse_ed_text_impl(text: str) -> tuple[Any, ...]:
                 explicit.add("divisions")
 
             wants_tn, tan_h_mm, tan_pt_idx, tan_dist_mm = _extract_tangent_normal_spec(low, is_conic_tangent_method=False)
+            tan_extremum = _extract_tangent_extremum(low) if wants_tn else None
             if wants_tn:
                 explicit.add("show_tangent_normal")
 
@@ -2203,6 +2221,7 @@ def _parse_ed_text_impl(text: str) -> tuple[Any, ...]:
             has_cw_dir = (
                 "clockwise" in low
                 or bool(re.search(r"\b(?:roll|rolls|rolling|move|moves|moving|travel|travels)\b[^.\n]{0,24}\b(?:to\s+the\s+)?right\b", low))
+                or bool(re.search(r"\b(?:roll|rolls|rolling)\b[^.\n]{0,30}\bup\s+(?:an?\s+)?inclined\b", low))
             )
             if has_ccw_dir and not has_cw_dir:
                 roll_dir = "counterclockwise"
@@ -2212,10 +2231,13 @@ def _parse_ed_text_impl(text: str) -> tuple[Any, ...]:
                 explicit.add("rolling_direction")
             else:
                 roll_dir = default_dir
+                derived_reasons["rolling_direction"] = (f"Standard {default_dir} forward rolling convention.", False)
 
-            # Extract initial position of generating/tracing point P (Type 1 contact/bottom, Type 2 top, Type 3 left, Type 4 right)
+            # Strip tangent/normal clauses before extracting INITIAL position so 'tangent at highest point' never overrides starting position!
+            low_for_init = re.sub(r"\b(?:draw|construct|find|plot)?[^.;]{0,32}\b(?:tangent|normal)s?\b[^.;]*", " ", low)
+
             has_right_pos = any(
-                k in low
+                k in low_for_init
                 for k in (
                     "rightmost",
                     "right end",
@@ -2231,9 +2253,9 @@ def _parse_ed_text_impl(text: str) -> tuple[Any, ...]:
                     "type 4",
                     "type iv",
                 )
-            ) or bool(re.search(r"\bpoint\s*(?:p\s*)?(?:is\s*)?(?:assumed\s*(?:to\s*be\s*)?)?(?:at|on|to)\s*(?:the\s*)?right\b", low))
+            ) or bool(re.search(r"\bpoint\s*(?:p\s*)?(?:is\s*)?(?:assumed\s*(?:to\s*be\s*)?)?(?:at|on|to)\s*(?:the\s*)?right\b", low_for_init))
             has_left_pos = any(
-                k in low
+                k in low_for_init
                 for k in (
                     "leftmost",
                     "left end",
@@ -2249,9 +2271,9 @@ def _parse_ed_text_impl(text: str) -> tuple[Any, ...]:
                     "type 3",
                     "type iii",
                 )
-            ) or bool(re.search(r"\bpoint\s*(?:p\s*)?(?:is\s*)?(?:assumed\s*(?:to\s*be\s*)?)?(?:at|on|to)\s*(?:the\s*)?left\b", low))
+            ) or bool(re.search(r"\bpoint\s*(?:p\s*)?(?:is\s*)?(?:assumed\s*(?:to\s*be\s*)?)?(?:at|on|to)\s*(?:the\s*)?left\b", low_for_init))
             has_top_pos = any(
-                k in low
+                k in low_for_init
                 for k in (
                     "initially at the top",
                     "initially at top",
@@ -2268,11 +2290,14 @@ def _parse_ed_text_impl(text: str) -> tuple[Any, ...]:
                     "type 2",
                     "type ii",
                 )
-            ) or bool(re.search(r"\bpoint\s*(?:p\s*)?(?:is\s*)?(?:assumed\s*(?:to\s*be\s*)?)?(?:at|on)\s*(?:the\s*)?top\b", low))
+            ) or bool(re.search(r"\bpoint\s*(?:p\s*)?(?:is\s*)?(?:assumed\s*(?:to\s*be\s*)?)?(?:at|on)\s*(?:the\s*)?top\b", low_for_init))
             has_contact_pos = any(
-                k in low
+                k in low_for_init
                 for k in (
                     "point of contact",
+                    "lowest point of contact",
+                    "lowest point",
+                    "lowest position",
                     "contact point",
                     "in contact with",
                     "at the bottom",
@@ -2302,9 +2327,11 @@ def _parse_ed_text_impl(text: str) -> tuple[Any, ...]:
             elif has_contact_pos:
                 init_pos = "contact"
                 explicit.add("initial_position")
-            elif "horizontal diameter" in low or "horizontal position" in low:
+            elif "horizontal diameter" in low_for_init or "horizontal position" in low_for_init:
                 init_pos = "left"
                 explicit.add("initial_position")
+            else:
+                derived_reasons["initial_position"] = ("Standard bottom contact start convention.", False)
 
             resolved_r = rad if rad is not None else 25.0
             resolved_dir_r = (
@@ -2316,17 +2343,22 @@ def _parse_ed_text_impl(text: str) -> tuple[Any, ...]:
                 turns_v, closure_reason = compute_curve_closure_revolutions(resolved_dir_r, resolved_r)
                 derived_reasons["turns"] = (closure_reason, True)
 
+            if not div_m:
+                derived_reasons["divisions"] = (f"Standard {divisions_v}-division BIS engineering convention.", False)
+
             curve_params: Dict[str, Any] = {
                 "curve_type": c_type,
                 "radius": resolved_r,
-                "pitch": pitch if pitch is not None else 60.0,
                 "turns": turns_v,
-                "sides": sides_v,
                 "divisions": divisions_v,
                 "show_tangent_normal": wants_tn,
                 "rolling_direction": roll_dir,
                 "initial_position": init_pos,
             }
+            if c_type in ("helix", "conical_helix"):
+                curve_params["pitch"] = pitch if pitch is not None else 60.0
+            if c_type == "involute_polygon":
+                curve_params["sides"] = sides_v
             if resolved_dir_r is not None:
                 curve_params["directing_radius"] = resolved_dir_r
                 if dir_r is not None:
@@ -2337,10 +2369,13 @@ def _parse_ed_text_impl(text: str) -> tuple[Any, ...]:
                 explicit.add("point_offset")
             elif "prolate" in c_type:
                 curve_params["point_offset"] = round(curve_params["radius"] * 1.4, 2)
+                derived_reasons["point_offset"] = ("Prolate offset default d = 1.4 * r.", False)
             elif "curtate" in c_type:
                 curve_params["point_offset"] = round(curve_params["radius"] * 0.6, 2)
+                derived_reasons["point_offset"] = ("Curtate offset default d = 0.6 * r.", False)
             else:
                 curve_params["point_offset"] = curve_params["radius"]
+                derived_reasons["point_offset"] = ("Tracing point lies on circumference (d = r).", False)
 
             if tan_h_mm is not None:
                 curve_params["tangent_height_mm"] = tan_h_mm
@@ -2351,12 +2386,21 @@ def _parse_ed_text_impl(text: str) -> tuple[Any, ...]:
             if tan_dist_mm is not None:
                 curve_params["tangent_distance_mm"] = tan_dist_mm
                 explicit.add("tangent_distance_mm")
+            if tan_extremum is not None and tan_h_mm is None and tan_pt_idx is None and tan_dist_mm is None:
+                curve_params["tangent_at"] = tan_extremum
+                explicit.add("tangent_at")
             surf_ang_m = re.search(
-                r"(?:line|plane|surface|table|ramp|path)\s*(?:is\s+)?(?:inclined\s*(?:at|to\s+horizontal\s+at)?|at\s+an?\s+angle\s*(?:of)?)\s*(-?\d+(?:\.\d+)?)\s*deg",
+                r"(?:line|plane|surface|table|ramp|path|track)\s*(?:is\s+)?(?:(?:inclined|sloping)\s*(?:at|to\s+(?:the\s+)?horizontal\s+at)?|making\s+(?:an?\s+)?angle\s*(?:of)?|at\s+(?:an?\s+)?angle\s*(?:of)?)\s*(-?\d+(?:\.\d+)?)\s*(?:°|deg)",
+                low,
+            ) or re.search(
+                r"(\d+(?:\.\d+)?)\s*(?:°|deg)\s*(?:inclined\s+(?:straight\s+)?(?:line|plane|surface)|with\s+(?:the\s+)?horizontal)",
                 low,
             )
             if surf_ang_m and c_type in ("cycloid", "prolate_cycloid", "curtate_cycloid"):
-                curve_params["surface_angle_deg"] = float(surf_ang_m.group(1))
+                ang_val = float(surf_ang_m.group(1))
+                if "down" in low and ang_val > 0 and "up" not in low:
+                    ang_val = -ang_val
+                curve_params["surface_angle_deg"] = ang_val
                 explicit.add("surface_angle_deg")
 
             explicit.add("curve_type")

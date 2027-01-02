@@ -440,6 +440,9 @@ type RollingAnimMeta =
       turns: number;
       dir_sign: number;
       phi0: number;
+      surface_angle_deg?: number;
+      piv_x?: number;
+      piv_y?: number;
     }
   | {
       kind: "epi_hypo";
@@ -495,11 +498,28 @@ const RollingCurveWheel3D = React.memo(function RollingCurveWheel3D({
 
     if (anim.kind === "cycloid") {
       const t = 2 * Math.PI * anim.turns * u;
-      cx = anim.x_shift + anim.dir_sign * anim.radius * t;
-      cy = 0;
-      spokeAng = anim.phi0 - anim.dir_sign * t;
-      nx = cx;
-      ny = -anim.radius;
+      const cxRaw = anim.x_shift + anim.dir_sign * anim.radius * t;
+      const cyRaw = 0;
+      const nxRaw = cxRaw;
+      const nyRaw = -anim.radius;
+      const angRad = THREE.MathUtils.degToRad(anim.surface_angle_deg || 0);
+      if (Math.abs(angRad) > 1e-4) {
+        const px = anim.piv_x ?? anim.x_shift;
+        const py = anim.piv_y ?? -anim.radius;
+        const ca = Math.cos(angRad);
+        const sa = Math.sin(angRad);
+        cx = px + (cxRaw - px) * ca - (cyRaw - py) * sa;
+        cy = py + (cxRaw - px) * sa + (cyRaw - py) * ca;
+        nx = px + (nxRaw - px) * ca - (nyRaw - py) * sa;
+        ny = py + (nxRaw - px) * sa + (nyRaw - py) * ca;
+        spokeAng = anim.phi0 - anim.dir_sign * t + angRad;
+      } else {
+        cx = cxRaw;
+        cy = cyRaw;
+        nx = nxRaw;
+        ny = nyRaw;
+        spokeAng = anim.phi0 - anim.dir_sign * t;
+      }
     } else {
       const phi = anim.theta_rad * u;
       const angC = anim.rot_angle - anim.dir_sign * phi;

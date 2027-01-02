@@ -275,3 +275,196 @@ def emit_tangent_and_normal(
         GeometryLine(id=f"tn_sq1_{id_prefix}", start=[sq1[0], 0.0, sq1[1]], end=[sq2[0], 0.0, sq2[1]], color="#0F172A", line_type="construction", thickness=0.9, step=step),
         GeometryLine(id=f"tn_sq2_{id_prefix}", start=[sq2[0], 0.0, sq2[1]], end=[sq3[0], 0.0, sq3[1]], color="#0F172A", line_type="construction", thickness=0.9, step=step),
     ])
+
+
+# ==============================================================================
+# PART 2: CENTRALIZED 2D COMPUTATIONAL GEOMETRY ENGINE (RADIAN-NATIVE)
+# ==============================================================================
+
+GEOM_EPS = 1e-6
+
+_UNIT_TO_MM: dict[str, float] = {
+    "mm": 1.0,
+    "cm": 10.0,
+    "dm": 100.0,
+    "m": 1000.0,
+    "km": 1_000_000.0,
+    "in": 25.4,
+    "ft": 304.8,
+}
+
+
+def unit_conversion_mm(value: float, unit: str = "mm") -> float:
+    """Convert any supported length unit into the canonical internal millimetre unit."""
+    return float(value) * _UNIT_TO_MM.get((unit or "mm").strip().lower(), 1.0)
+
+
+def vec2(x: float, y: float) -> Tuple[float, float]:
+    return (float(x), float(y))
+
+
+def dot2(a: Tuple[float, float], b: Tuple[float, float]) -> float:
+    return float(a[0]) * float(b[0]) + float(a[1]) * float(b[1])
+
+
+def norm2(v: Tuple[float, float]) -> float:
+    return math.hypot(float(v[0]), float(v[1]))
+
+
+def unit2(v: Tuple[float, float]) -> Tuple[float, float]:
+    m = norm2(v)
+    if m < GEOM_EPS:
+        return (1.0, 0.0)
+    return (float(v[0]) / m, float(v[1]) / m)
+
+
+def perp2(v: Tuple[float, float]) -> Tuple[float, float]:
+    """Return 90-degree counterclockwise perpendicular vector (-vy, vx)."""
+    return (-float(v[1]), float(v[0]))
+
+
+def rot2_rad(angle_rad: float) -> Tuple[Tuple[float, float], Tuple[float, float]]:
+    c = math.cos(angle_rad)
+    s = math.sin(angle_rad)
+    return ((c, -s), (s, c))
+
+
+def rotate_point_2d(
+    pt: Tuple[float, float],
+    angle_rad: float,
+    pivot: Tuple[float, float] = (0.0, 0.0),
+) -> Tuple[float, float]:
+    dx = float(pt[0]) - float(pivot[0])
+    dy = float(pt[1]) - float(pivot[1])
+    c = math.cos(angle_rad)
+    s = math.sin(angle_rad)
+    return (float(pivot[0]) + dx * c - dy * s, float(pivot[1]) + dx * s + dy * c)
+
+
+def translate_point_2d(pt: Tuple[float, float], delta: Tuple[float, float]) -> Tuple[float, float]:
+    return (float(pt[0]) + float(delta[0]), float(pt[1]) + float(delta[1]))
+
+
+def cartesian_to_polar(x: float, y: float) -> Tuple[float, float]:
+    """Return (radius, angle_rad)."""
+    return (math.hypot(float(x), float(y)), math.atan2(float(y), float(x)))
+
+
+def polar_to_cartesian(r: float, angle_rad: float) -> Tuple[float, float]:
+    return (float(r) * math.cos(angle_rad), float(r) * math.sin(angle_rad))
+
+
+def point_to_line_distance(
+    pt: Tuple[float, float],
+    line_start: Tuple[float, float],
+    line_end: Tuple[float, float],
+) -> float:
+    ax, ay = float(line_start[0]), float(line_start[1])
+    bx, by = float(line_end[0]), float(line_end[1])
+    px, py = float(pt[0]), float(pt[1])
+    vx, vy = bx - ax, by - ay
+    seg_len = math.hypot(vx, vy)
+    if seg_len < GEOM_EPS:
+        return math.hypot(px - ax, py - ay)
+    return abs(vx * (ay - py) - (ax - px) * vy) / seg_len
+
+
+def line_circle_intersection(
+    p1: Tuple[float, float],
+    p2: Tuple[float, float],
+    center: Tuple[float, float],
+    radius: float,
+) -> List[Tuple[float, float]]:
+    """Compute exact intersection points between line p1-p2 and circle (center, radius)."""
+    x1, y1 = float(p1[0]) - float(center[0]), float(p1[1]) - float(center[1])
+    x2, y2 = float(p2[0]) - float(center[0]), float(p2[1]) - float(center[1])
+    dx, dy = x2 - x1, y2 - y1
+    a = dx * dx + dy * dy
+    if a < GEOM_EPS:
+        return []
+    b = 2.0 * (x1 * dx + y1 * dy)
+    c = x1 * x1 + y1 * y1 - float(radius) ** 2
+    disc = b * b - 4.0 * a * c
+    if disc < -GEOM_EPS:
+        return []
+    disc = max(0.0, disc)
+    sqrt_d = math.sqrt(disc)
+    ts = [(-b - sqrt_d) / (2.0 * a)]
+    if sqrt_d > GEOM_EPS:
+        ts.append((-b + sqrt_d) / (2.0 * a))
+    return [(float(p1[0]) + t * dx, float(p1[1]) + t * dy) for t in ts]
+
+
+def cycloid_frame_basis(surface_angle_deg: float = 0.0) -> Tuple[Tuple[float, float], Tuple[float, float]]:
+    """Return orthonormal directing-line unit tangent e and upward perpendicular normal n."""
+    ang_rad = math.radians(float(surface_angle_deg or 0.0))
+    e_vec = (math.cos(ang_rad), math.sin(ang_rad))
+    n_vec = (-math.sin(ang_rad), math.cos(ang_rad))
+    return e_vec, n_vec
+
+
+def eval_cycloid_local(
+    r: float,
+    d_pt: float,
+    theta_rad: float,
+    init_pos: str = "contact",
+    dir_sign: float = 1.0,
+) -> Tuple[Tuple[float, float], Tuple[float, float], Tuple[float, float]]:
+    """
+    Evaluate exact rolling-circle center C(theta), tracing point P(theta), and contact B(theta)
+    in local base coordinates (s along directing line from initial contact C0, h perpendicular above directing line).
+    For bottom contact (phi0=-pi/2) rolling right (dir_sign=+1) with d_pt=r:
+      P(theta) = r*(theta - sin(theta)) * e + r*(1 - cos(theta)) * n.
+    """
+    phi0_map = {
+        "contact": -math.pi / 2.0,
+        "bottom": -math.pi / 2.0,
+        "top": math.pi / 2.0,
+        "left": math.pi,
+        "right": 0.0,
+    }
+    phi0 = phi0_map.get((init_pos or "contact").lower(), -math.pi / 2.0)
+    phi_t = phi0 - dir_sign * theta_rad
+    s_center = dir_sign * r * theta_rad
+    h_center = r
+    s_pt = s_center + d_pt * math.cos(phi_t)
+    h_pt = h_center + d_pt * math.sin(phi_t)
+    return (s_center, h_center), (s_pt, h_pt), (s_center, 0.0)
+
+
+def cycloid_derivative_local(
+    r: float,
+    d_pt: float,
+    theta_rad: float,
+    init_pos: str = "contact",
+    dir_sign: float = 1.0,
+) -> Tuple[Tuple[float, float], Tuple[float, float]]:
+    """
+    Compute exact analytical derivative dP/d(theta) = (ds/dtheta, dh/dtheta)
+    and instantaneous outward normal vector perpendicular to dP/d(theta)
+    in local directing-line coordinates (e, n).
+    """
+    phi0_map = {
+        "contact": -math.pi / 2.0,
+        "bottom": -math.pi / 2.0,
+        "top": math.pi / 2.0,
+        "left": math.pi,
+        "right": 0.0,
+    }
+    phi0 = phi0_map.get((init_pos or "contact").lower(), -math.pi / 2.0)
+    phi_t = phi0 - dir_sign * theta_rad
+    ds = dir_sign * (r + d_pt * math.sin(phi_t))
+    dh = -dir_sign * d_pt * math.cos(phi_t)
+    if math.hypot(ds, dh) < GEOM_EPS:
+        # Instantaneous cusp where dP/dtheta == 0 (e.g. theta = 0 when starting at contact point)
+        # Limiting tangent is along n=(0, 1) and normal is along e=(dir_sign, 0)
+        return (0.0, 1.0), (dir_sign, 0.0)
+    tangent_vec = (ds, dh)
+    # Choose normal orientation pointing away from instantaneous contact center B = (dir_sign * r * theta, 0)
+    _, p_loc, b_loc = eval_cycloid_local(r, d_pt, theta_rad, init_pos, dir_sign)
+    # Perpendicular candidates to (ds, dh): (-dh, ds) or (dh, -ds)
+    n1 = (-dh, ds)
+    v_contact = (p_loc[0] - b_loc[0], p_loc[1] - b_loc[1])
+    if dot2(n1, v_contact) < 0.0:
+        n1 = (-n1[0], -n1[1])
+    return tangent_vec, n1

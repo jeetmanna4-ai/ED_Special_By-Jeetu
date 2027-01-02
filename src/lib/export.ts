@@ -129,27 +129,26 @@ export async function exportSolutionPdf(
 
   y += 74;
 
-  // Given Engineering Parameters (without derived calculations)
+  // Given & Verified Engineering Data
+  const fvr = solution.explanation?.verification_report?.final_verification_report;
   doc.setFont("helvetica", "bold");
   doc.setFontSize(11);
-  doc.text("3. Given Engineering Data", 14, y);
+  doc.text(`3. Engineering Data & Verification (${fvr?.status || (solution.validated ? "VERIFIED" : "ERROR")})`, 14, y);
   y += 6;
   doc.setFont("helvetica", "normal");
   doc.setFontSize(9);
-  const givenRows = solution.calculations.filter((c) => !c.formula);
   if (solution.explanation?.given) {
     const gLines = doc.splitTextToSize(`• Given: ${solution.explanation.given}`, pageW - 30);
     doc.text(gLines, 16, y);
     y += gLines.length * 4.2 + 1.5;
-  } else {
-    for (const calc of givenRows) {
-      if (y > 270) {
-        doc.addPage();
-        y = 20;
-      }
-      doc.text(`• ${calc.label}: ${calc.value} ${calc.unit}`, 16, y);
-      y += 5;
+  }
+  for (const calc of solution.calculations.slice(0, 8)) {
+    if (y > 270) {
+      doc.addPage();
+      y = 20;
     }
+    doc.text(`• ${calc.label}: ${calc.value} ${calc.unit}`, 16, y);
+    y += 4.6;
   }
 
   y += 4;
@@ -196,6 +195,19 @@ export function exportSolutionDxf(solution: GeometrySolution) {
       const s = d.start as number[];
       const e = d.end as number[];
       addLine(s[0], s[1], e[0], e[1], layer);
+    } else if (el.kind === "circle") {
+      const c = d.center as number[];
+      const rad = Number(d.radius || 0);
+      if (c && rad > 0) {
+        lines.push(
+          "0", "CIRCLE",
+          "8", layer,
+          "10", Number(c[0]).toFixed(4),
+          "20", Number(c[1]).toFixed(4),
+          "30", "0.0",
+          "40", rad.toFixed(4)
+        );
+      }
     } else if (el.kind === "polygon" || el.kind === "hatch_polygon") {
       const pts = d.points as number[][];
       for (let i = 0; i < pts.length; i++) {

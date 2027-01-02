@@ -16,7 +16,12 @@ Supports:
 
 import math
 from typing import Literal, List, Optional, Tuple
-from .core import emit_tangent_and_normal
+from .core import (
+    cycloid_derivative_local,
+    cycloid_frame_basis,
+    emit_tangent_and_normal,
+    eval_cycloid_local,
+)
 from .schemas import (
     GeometrySolution,
     GeometryPoint,
@@ -148,6 +153,7 @@ def solve_engineering_curve(
     tangent_point_index: Optional[int] = None,
     tangent_distance_mm: Optional[float] = None,
     surface_angle_deg: float = 0.0,
+    tangent_at: Optional[Literal["highest", "lowest"]] = None,
 ) -> GeometrySolution:
     instruments = ["Drawing Board & T-Square", "Compass", "Dividers", "French Curve", "Scale (mm)", "2H & HB Pencils"]
     points: List[GeometryPoint] = []
@@ -198,9 +204,9 @@ def solve_engineering_curve(
         x_shift = -circ / 2.0 if dir_sign > 0 else circ / 2.0
         for i in range(segs + 1):
             t = 2.0 * math.pi * turns_val * (i / segs)
-            phi_t = phi0 - dir_sign * t
-            x = x_shift + dir_sign * (r * t) + d_pt * math.cos(phi_t)
-            y = d_pt * math.sin(phi_t)
+            c_loc, p_loc, _ = eval_cycloid_local(r, d_pt, t, init_pos, dir_sign)
+            x = x_shift + p_loc[0]
+            y = -r + p_loc[1]
             pts_2d.append([round(x, 3), round(y, 3)])
             pts_3d.append([round(x, 3), 0.0, round(y, 3)])
 
@@ -401,10 +407,11 @@ def solve_engineering_curve(
         height_resolved_mm: Optional[float] = None
         tan_pt_lbl: str = "M"
         if show_tangent_normal:
-            # Step 4: Exact Instantaneous Contact Normal & Perpendicular Tangent
+            # Step 4: Exact Analytical Derivative & Contact Normal -> Perpendicular Tangent
             t_max = 2.0 * math.pi * turns_val
             t_m = t_max * 0.62
             show_pt_m = True
+            matched_k: Optional[int] = None
             if tangent_point_index is not None:
                 idx_req = int(tangent_point_index)
                 if not (0 <= idx_req <= n_div):
@@ -412,6 +419,37 @@ def solve_engineering_curve(
                 t_m = t_max * (idx_req / n_div)
                 tan_pt_lbl = f"P{idx_req}"
                 show_pt_m = False
+                matched_k = idx_req
+            elif tangent_at in ("highest", "lowest"):
+                # Solve height extremum mathematically along rolling angle theta in (0, t_max]
+                want_high = tangent_at == "highest"
+                cand_ts: List[Tuple[float, Optional[int]]] = [
+                    (t_max * (k_i / n_div), k_i) for k_i in range(n_div + 1)
+                ]
+                if init_pos in ("contact", "bottom") and want_high:
+                    cand_ts.append((math.pi, n_div // 2 if (n_div % 2 == 0 and abs(turns_val - 1.0) < 1e-4) else None))
+                elif init_pos == "top" and not want_high:
+                    cand_ts.append((math.pi, n_div // 2 if (n_div % 2 == 0 and abs(turns_val - 1.0) < 1e-4) else None))
+                # Exclude exact cusp endpoints if an interior smooth extremum reaches the same/better extremum
+                interior = [item for item in cand_ts if 0.08 <= item[0] <= t_max - 0.08]
+                pool = interior if interior else cand_ts
+                best_t, best_k = (max if want_high else min)(
+                    pool,
+                    key=lambda item: eval_cycloid_local(r, d_pt, item[0], init_pos, dir_sign)[1][1],
+                )
+                # Prefer exact integer station index when identical within 1e-4 mm
+                h_best = eval_cycloid_local(r, d_pt, best_t, init_pos, dir_sign)[1][1]
+                for k_i in range(n_div + 1):
+                    t_k = t_max * (k_i / n_div)
+                    h_k = eval_cycloid_local(r, d_pt, t_k, init_pos, dir_sign)[1][1]
+                    if abs(h_k - h_best) < 1e-4 and (0.05 <= t_k <= t_max - 0.05 or best_k is None):
+                        best_t, best_k = t_k, k_i
+                        break
+                t_m = best_t
+                if best_k is not None:
+                    tan_pt_lbl = f"P{best_k}"
+                    show_pt_m = False
+                    matched_k = best_k
             elif tangent_height_mm is not None:
                 h_req = float(tangent_height_mm)
                 if h_req < r - d_pt - 1e-4 or h_req > r + d_pt + 1e-4:
@@ -431,24 +469,24 @@ def solve_engineering_curve(
                     t_m = min(t_cands, key=lambda tc: abs(tc - t_max * 0.62))
                     height_resolved_mm = h_req
 
-            phi_m = phi0 - dir_sign * t_m
-            cx_m = x_shift + dir_sign * (r * t_m)
-            mx = cx_m + d_pt * math.cos(phi_m)
-            my = d_pt * math.sin(phi_m)
-            ix = cx_m
+            c_m_loc, p_m_loc, b_m_loc = eval_cycloid_local(r, d_pt, t_m, init_pos, dir_sign)
+            _, norm_vec_loc = cycloid_derivative_local(r, d_pt, t_m, init_pos, dir_sign)
+            cx_m = x_shift + c_m_loc[0]
+            mx = x_shift + p_m_loc[0]
+            my = -r + p_m_loc[1]
+            ix = x_shift + b_m_loc[0]
             iy = -r
             if math.hypot(mx - ix, my - iy) < 1e-4:
-                # Limiting cusp normal at contact: tangent is vertical, normal is horizontal
-                norm_vec = (dir_sign, 0.0)
+                norm_vec = norm_vec_loc
                 contact_pt_arg: Optional[Tuple[float, float]] = None
             else:
-                norm_vec = (mx - ix, my - iy)
+                norm_vec = norm_vec_loc
                 contact_pt_arg = (ix, iy)
-            if show_pt_m:
+            if show_pt_m or matched_k is not None:
                 # Drop construction vertical from rolling center Cm to contact N on base line
                 projections_2d.extend([
-                    Projection2DElement(kind="line", view="front", data={"start": [round(ix, 3), 0.0], "end": [round(ix, 3), round(iy, 3)], "style": "projector", "color": "#2563EB"}, step=4),
-                    Projection2DElement(kind="point", view="front", data={"pos": [round(ix, 3), 0.0], "label": "Cm", "color": "#EA580C", "suppressLeader": True}, step=4),
+                    Projection2DElement(kind="line", view="front", data={"start": [round(cx_m, 3), 0.0], "end": [round(ix, 3), round(iy, 3)], "style": "projector", "color": "#2563EB"}, step=4),
+                    Projection2DElement(kind="point", view="front", data={"pos": [round(cx_m, 3), 0.0], "label": "Cm", "color": "#EA580C", "suppressLeader": True}, step=4),
                 ])
             if height_resolved_mm is not None:
                 hx_dim = round(mx + dir_sign * 8.5 * u_scale, 3)
@@ -500,6 +538,9 @@ def solve_engineering_curve(
             "turns": round(turns_val, 3),
             "dir_sign": dir_sign,
             "phi0": round(phi0, 6),
+            "surface_angle_deg": round(surf_ang, 3),
+            "piv_x": round(x_shift, 3),
+            "piv_y": round(-r, 3),
         }
         title = f"{sub_label.split(' (')[0]} (r={r:g} mm, d={d_pt:g} mm, Start: {init_pos.title()})"
         steps = [
@@ -541,23 +582,23 @@ def solve_engineering_curve(
             ),
         ]
         if show_tangent_normal:
-            if tangent_point_index is not None:
+            if tangent_point_index is not None or tangent_at in ("highest", "lowest"):
                 calculations.append(
-                    CalculationResult(label="Tangent & Normal Target", value=f"Point P{tangent_point_index}", unit="")
+                    CalculationResult(label="Tangent & Normal Target", value=f"Point {tan_pt_lbl}", unit="")
                 )
                 steps.append(
                     ConstructionStep(
                         step=4,
-                        title=f"Construct Normal & Tangent at Point P{tangent_point_index}",
+                        title=f"Construct Normal & Tangent at Point {tan_pt_lbl}",
                         description=(
-                            f"From base circle point below center C{tangent_point_index} locate instantaneous contact N; "
-                            f"join N-P{tangent_point_index} for Normal and draw perpendicular T-T' for Tangent at P{tangent_point_index}."
+                            f"Drop perpendicular from rolling center Cm to instantaneous contact N on the directing line; "
+                            f"join N-{tan_pt_lbl} for Normal and erect perpendicular T-T' (90°) for Tangent at {tan_pt_lbl}."
                         ),
-                        formula=f"N-P{tangent_point_index} ⟂ T-T' (90°)",
-                        why_required=f"Constructs the exact tangent and normal specifically at requested point P{tangent_point_index}.",
+                        formula=f"dP/dθ ⟂ Normal; N-{tan_pt_lbl} ⟂ T-T' (90°)",
+                        why_required=f"Constructs the exact mathematical tangent and normal at {tan_pt_lbl}.",
                         angle_deg="90° (NORMAL ⟂ TANGENT)",
                         from_point="N",
-                        to_point=f"P{tangent_point_index}",
+                        to_point=tan_pt_lbl,
                     )
                 )
             elif height_resolved_mm is not None:

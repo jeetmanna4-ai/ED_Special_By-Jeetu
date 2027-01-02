@@ -394,6 +394,7 @@ export function StudioWorkspace({
   const requestSeqRef = useRef<number>(0);
   const activeAbortRef = useRef<AbortController | null>(null);
   const chatAbortRef = useRef<AbortController | null>(null);
+  const paramSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const memoryEntryIdRef = useRef<string>("");
   const savedToLibraryRef = useRef<boolean>(false);
   const memoryReadyRef = useRef<boolean>(false);
@@ -403,6 +404,7 @@ export function StudioWorkspace({
 
   useEffect(() => {
     return () => {
+      if (paramSyncTimerRef.current) clearTimeout(paramSyncTimerRef.current);
       activeAbortRef.current?.abort("unmount");
       chatAbortRef.current?.abort("unmount");
     };
@@ -636,6 +638,10 @@ export function StudioWorkspace({
   }, [playing, currentStep, speed, stepByStep, solution]);
 
   const handleTopicChange = (newTopic: EDTopic) => {
+    if (paramSyncTimerRef.current) {
+      clearTimeout(paramSyncTimerRef.current);
+      paramSyncTimerRef.current = null;
+    }
     const nextParams = { ...TOPIC_DEFAULTS[newTopic] };
     savedToLibraryRef.current = false;
     questionEditedRef.current = false;
@@ -747,6 +753,10 @@ export function StudioWorkspace({
 
   const handleResetAll = () => {
     // 1. Immediately abort any pending network requests & invalidate in-flight promises (Part 11)
+    if (paramSyncTimerRef.current) {
+      clearTimeout(paramSyncTimerRef.current);
+      paramSyncTimerRef.current = null;
+    }
     activeAbortRef.current?.abort("reset");
     activeAbortRef.current = null;
     chatAbortRef.current?.abort("reset");
@@ -885,25 +895,93 @@ export function StudioWorkspace({
     questionEditedRef.current = false;
     setParamHistory((h) => [...h.slice(-19), params]);
     setParamFuture([]);
-    setParams((prev) => ({ ...prev, [key]: val }));
+
+    const next: Record<string, unknown> = { ...params, [key]: val };
+    delete next.parameter_provenance;
+
+    // Synchronize dependent parameters atomically (Part 10)
+    if (topic === "points") {
+      if (key === "hp_pos" && val === "on") next.hp_dist = 0;
+      if (key === "vp_pos" && val === "on") next.vp_dist = 0;
+    } else if (topic === "lines") {
+      if (key === "vt_pos" && val === "on") next.vt_dist = 0;
+    } else if (topic === "curves") {
+      const cType = String(next.curve_type ?? "cycloid");
+      const rVal = Math.max(2, Number(next.radius ?? 25) || 25);
+      if (key === "curve_type" || key === "radius") {
+        if (cType.includes("prolate")) {
+          next.point_offset = Number((rVal * 1.4).toFixed(2));
+        } else if (cType.includes("curtate")) {
+          next.point_offset = Number((rVal * 0.6).toFixed(2));
+        } else {
+          next.point_offset = rVal;
+        }
+        if (key === "radius") {
+          delete next.tangent_height_mm;
+          delete next.tangent_distance_mm;
+        }
+        if (!cType.includes("cycloid")) {
+          delete next.surface_angle_deg;
+        }
+      }
+      if (key === "initial_position" || key === "rolling_direction" || key === "surface_angle_deg") {
+        delete next.tangent_height_mm;
+        delete next.tangent_at;
+      }
+      if (key === "divisions" && next.tangent_point_index !== undefined) {
+        const divN = Math.max(6, Number(val) || 12);
+        if (Number(next.tangent_point_index) > divN) {
+          delete next.tangent_point_index;
+        }
+      }
+    }
+
+    setParams(next);
+    setPlaying(false);
+
+    if (paramSyncTimerRef.current) {
+      clearTimeout(paramSyncTimerRef.current);
+    }
+    const delayMs = typeof val === "string" || typeof val === "boolean" ? 60 : 220;
+    paramSyncTimerRef.current = setTimeout(() => {
+      paramSyncTimerRef.current = null;
+      void runSolve(topic, next, undefined, originalQuestion, {
+        preserveView2D: view2D,
+        preserveSpeed: true,
+      });
+    }, delayMs);
   };
 
   const handleUndoParams = () => {
     if (paramHistory.length === 0) return;
+    if (paramSyncTimerRef.current) {
+      clearTimeout(paramSyncTimerRef.current);
+      paramSyncTimerRef.current = null;
+    }
     const previous = paramHistory[paramHistory.length - 1];
     setParamHistory((h) => h.slice(0, -1));
     setParamFuture((f) => [params, ...f.slice(0, 19)]);
     setParams(previous);
-    void runSolve(topic, previous, undefined, originalQuestion);
+    void runSolve(topic, previous, undefined, originalQuestion, {
+      preserveView2D: view2D,
+      preserveSpeed: true,
+    });
   };
 
   const handleRedoParams = () => {
     if (paramFuture.length === 0) return;
+    if (paramSyncTimerRef.current) {
+      clearTimeout(paramSyncTimerRef.current);
+      paramSyncTimerRef.current = null;
+    }
     const next = paramFuture[0];
     setParamFuture((f) => f.slice(1));
     setParamHistory((h) => [...h.slice(-19), params]);
     setParams(next);
-    void runSolve(topic, next, undefined, originalQuestion);
+    void runSolve(topic, next, undefined, originalQuestion, {
+      preserveView2D: view2D,
+      preserveSpeed: true,
+    });
   };
 
   const handleBack = () => {
@@ -1626,6 +1704,19 @@ export function StudioWorkspace({
                         }}
                         onChange={(v) => updateParam("initial_position", v)}
                       />
+                      <ParamNumber
+                        label="Incline α (°)"
+                        value={Number(params.surface_angle_deg ?? 0)}
+                        onChange={(v) => updateParam("surface_angle_deg", Math.max(-60, Math.min(60, v)))}
+                      />
+                      <div className="min-w-0">
+                        <label className="text-[10px] font-mono text-[#475569] block mb-1 truncate">
+                          Dia / Pitch (mm)
+                        </label>
+                        <div className="w-full rounded-md bg-[#F8FAFC] border border-[#E2E8F0] px-2 py-2 sm:py-1.5 text-[11px] font-mono text-[#0F172A] truncate">
+                          Ø{(Number(params.radius ?? 25) * 2).toFixed(0)} · L={(2 * Math.PI * Number(params.radius ?? 25) * Number(params.turns ?? 1)).toFixed(1)}
+                        </div>
+                      </div>
                     </>
                   )}
                   {(String(params.curve_type ?? "") === "helix" || String(params.curve_type ?? "") === "conical_helix") && (
