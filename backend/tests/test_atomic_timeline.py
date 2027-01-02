@@ -244,6 +244,9 @@ def test_part4_inclined_cycloid_mandatory_and_corruption_detection():
     fvr = sol.explanation["verification_report"]["final_verification_report"]
     assert fvr["status"] == "VERIFIED"
     assert sol.explanation["animation_3d"]["surface_angle_deg"] == 30.0
+    assert any(s.id == "inclined_track_solid" for s in sol.solids)
+    assert any(c.label == "Rotation per Division" and "30.0" in c.value for c in sol.calculations)
+    assert any(c.label == "Total Centre Displacement" and "157.0796" in c.value for c in sol.calculations)
 
     e_vec, n_vec = cycloid_frame_basis(30.0)
     pts = {el.data["label"]: el.data["pos"] for el in sol.projections_2d if el.kind == "point"}

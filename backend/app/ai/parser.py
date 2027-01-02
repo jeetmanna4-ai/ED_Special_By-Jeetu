@@ -2221,7 +2221,7 @@ def _parse_ed_text_impl(text: str) -> tuple[Any, ...]:
             has_cw_dir = (
                 "clockwise" in low
                 or bool(re.search(r"\b(?:roll|rolls|rolling|move|moves|moving|travel|travels)\b[^.\n]{0,24}\b(?:to\s+the\s+)?right\b", low))
-                or bool(re.search(r"\b(?:roll|rolls|rolling)\b[^.\n]{0,30}\bup\s+(?:an?\s+)?inclined\b", low))
+                or bool(re.search(r"\b(?:roll|rolls|rolling)\b[^.\n]{0,30}\bup(?:wards)?\b[^.\n]{0,20}\binclined\b", low))
             )
             if has_ccw_dir and not has_cw_dir:
                 roll_dir = "counterclockwise"

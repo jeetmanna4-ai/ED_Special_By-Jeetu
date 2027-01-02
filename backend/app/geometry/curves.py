@@ -27,6 +27,7 @@ from .schemas import (
     GeometryPoint,
     GeometryLine,
     GeometryPolygon,
+    GeometrySolid,
     Projection2DElement,
     ConstructionStep,
     CalculationResult,
@@ -159,6 +160,7 @@ def solve_engineering_curve(
     points: List[GeometryPoint] = []
     lines: List[GeometryLine] = []
     polygons: List[GeometryPolygon] = []
+    solids: List[GeometrySolid] = []
     projections_2d: List[Projection2DElement] = []
     steps: List[ConstructionStep] = []
     calculations: List[CalculationResult] = []
@@ -229,14 +231,65 @@ def solve_engineering_curve(
 
         base_x0, base_x1 = min(x_shift, x_shift + dir_sign * circ), max(x_shift, x_shift + dir_sign * circ)
         end_x_center = x_shift + dir_sign * circ
+        track_pad = max(12.0, r * 0.6)
+        tx0, tx1 = base_x0 - track_pad, base_x1 + track_pad
+        th_half = max(3.5, min(6.5, r * 0.22))
+        trk_h = max(3.0, min(5.5, r * 0.16))
+        trk_verts = [
+            [round(tx0, 3), -th_half, round(-r, 3)],
+            [round(tx1, 3), -th_half, round(-r, 3)],
+            [round(tx1, 3), th_half, round(-r, 3)],
+            [round(tx0, 3), th_half, round(-r, 3)],
+            [round(tx0, 3), -th_half, round(-r - trk_h, 3)],
+            [round(tx1, 3), -th_half, round(-r - trk_h, 3)],
+            [round(tx1, 3), th_half, round(-r - trk_h, 3)],
+            [round(tx0, 3), th_half, round(-r - trk_h, 3)],
+        ]
+        trk_faces = [
+            [0, 1, 2, 3], [4, 7, 6, 5],
+            [0, 4, 5, 1], [1, 5, 6, 2],
+            [2, 6, 7, 3], [3, 7, 4, 0],
+        ]
+        trk_edges = [
+            [0, 1], [1, 2], [2, 3], [3, 0],
+            [4, 5], [5, 6], [6, 7], [7, 4],
+            [0, 4], [1, 5], [2, 6], [3, 7],
+        ]
+        solids.append(
+            GeometrySolid(
+                id="inclined_track_solid",
+                solid_type="rolling_track",
+                vertices=trk_verts,
+                faces=trk_faces,
+                edges=trk_edges,
+                color="#475569",
+                opacity=0.68,
+                step=1,
+            )
+        )
         lines.extend([
             GeometryLine(id="c3d_base", start=[base_x0, 0.0, -r], end=[base_x1, 0.0, -r], color="#0F172A", thickness=1.8, step=1),
             GeometryLine(id="c3d_center_axis", start=[base_x0, 0.0, 0.0], end=[base_x1, 0.0, 0.0], color="#64748B", line_type="dash_dot", thickness=1.2, step=1),
         ])
+        mid_k_3d = n_div // 2 if n_div % 2 == 0 else None
+        p_mid_loc = eval_cycloid_local(r, d_pt, 2.0 * math.pi * turns_val * (mid_k_3d / n_div), init_pos, dir_sign)[1] if mid_k_3d else None
+        p_end_c_loc, p_end_loc, _ = eval_cycloid_local(r, d_pt, 2.0 * math.pi * turns_val, init_pos, dir_sign)
         points.extend([
             GeometryPoint(id="C0", label="C0", position=[round(x_shift, 3), 0.0, 0.0], color="#EA580C", step=1),
             GeometryPoint(id="P0", label="P0", position=[round(x_shift + d_pt * math.cos(phi0), 3), 0.0, round(d_pt * math.sin(phi0), 3)], color="#059669", step=1),
+            GeometryPoint(id=f"C{n_div}", label=f"C{n_div}", position=[round(x_shift + p_end_c_loc[0], 3), 0.0, 0.0], color="#EA580C", step=2),
+            GeometryPoint(id=f"P{n_div}", label=f"P{n_div}", position=[round(x_shift + p_end_loc[0], 3), 0.0, round(-r + p_end_loc[1], 3)], color="#059669", step=3),
         ])
+        if mid_k_3d and p_mid_loc is not None:
+            points.append(
+                GeometryPoint(
+                    id=f"P{mid_k_3d}",
+                    label=f"P{mid_k_3d}",
+                    position=[round(x_shift + p_mid_loc[0], 3), 0.0, round(-r + p_mid_loc[1], 3)],
+                    color="#059669",
+                    step=2,
+                )
+            )
 
         p0x = round(x_shift + d_pt * math.cos(phi0), 3)
         p0y = round(d_pt * math.sin(phi0), 3)
@@ -521,7 +574,9 @@ def solve_engineering_curve(
             CalculationResult(label="Tracing Point Offset (d = CP)", value=f"{d_pt:.2f}", unit="mm"),
             CalculationResult(label="Initial Tracing Position", value=pos_desc, unit=""),
             CalculationResult(label="Circle Divisions", value=f"{n_div}", unit="parts"),
+            CalculationResult(label="Rotation per Division", value=f"{360.0 / n_div:.1f}", unit="°", formula="360° / N"),
             CalculationResult(label="Base Tangent Length", value=f"{circ:.2f}", unit="mm", formula=f"{turns_val:g} × πD"),
+            CalculationResult(label="Total Centre Displacement", value=f"{circ:.4f}", unit="mm", formula="θ × r"),
             CalculationResult(label="Base Division Distance (L/N)", value=f"{circ / n_div:.2f}", unit="mm", formula=f"L / {n_div}"),
             CalculationResult(label="Peak Height Above Base Line", value=f"{r + d_pt:.2f}", unit="mm", formula="r + d"),
             CalculationResult(label="Parametric Law", value=f"φ(t) = {math.degrees(phi0):g}° ∓ t", unit="", formula="x = r·t + d·cos φ, y_c = d·sin φ"),
@@ -1400,7 +1455,9 @@ def solve_engineering_curve(
             ln3.end = _rot3(ln3.end)
         for poly3 in polygons:
             poly3.vertices = [_rot3(v) for v in poly3.vertices]
-        ref_len = max(45.0, 2.0 * math.pi * r * 0.45)
+        for sld in solids:
+            sld.vertices = [_rot3(v) for v in sld.vertices]
+        ref_len = max(48.0, 2.0 * math.pi * r * 0.45)
         projections_2d.insert(
             0,
             Projection2DElement(
@@ -1410,12 +1467,25 @@ def solve_engineering_curve(
                 step=1,
             ),
         )
+        _emit_arc_lines(projections_2d, piv_x, piv_y, max(18.0, r * 0.85), 0.0, ang_r, step=1, style="construction", color="#7c3aed", segs=10)
         projections_2d.insert(
             1,
             Projection2DElement(
                 kind="text",
                 view="front",
                 data={"pos": [round(piv_x + ref_len * 0.55, 2), round(piv_y - 6.0, 2)], "text": f"α = {surf_ang:g}°", "color": "#0F172A", "fontSize": 5.8, "fixedPosition": True},
+                step=1,
+            ),
+        )
+        lines.insert(
+            0,
+            GeometryLine(
+                id="c3d_horiz_ref",
+                start=[round(piv_x - 10.0, 2), 0.0, round(piv_y, 2)],
+                end=[round(piv_x + ref_len, 2), 0.0, round(piv_y, 2)],
+                color="#64748B",
+                line_type="dash_dot",
+                thickness=1.2,
                 step=1,
             ),
         )
@@ -1432,6 +1502,7 @@ def solve_engineering_curve(
         points=points,
         lines=lines,
         polygons=polygons,
+        solids=solids,
         projections_2d=projections_2d,
         steps=steps,
         calculations=calculations,

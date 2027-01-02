@@ -460,144 +460,266 @@ type RollingAnimMeta =
 const RollingCurveWheel3D = React.memo(function RollingCurveWheel3D({
   anim,
   currentStep,
+  totalFrames,
   isPlaying,
   playbackSpeed,
   rollingEnabled,
+  telemetryRef,
 }: {
   anim: RollingAnimMeta;
   currentStep: number;
+  totalFrames: number;
   isPlaying: boolean;
   playbackSpeed: number;
   rollingEnabled: boolean;
+  telemetryRef: React.RefObject<HTMLDivElement | null>;
 }) {
   const wheelGroupRef = useRef<THREE.Group | null>(null);
-  const spokeGroupRef = useRef<THREE.Group | null>(null);
+  const wheelSpinGroupRef = useRef<THREE.Group | null>(null);
   const contactPinRef = useRef<THREE.Mesh | null>(null);
-  const phaseRef = useRef<number>(currentStep <= 1 ? 0 : 0.35);
+  const phaseRef = useRef<number>(currentStep <= 1 ? 0 : Math.min(1, (currentStep - 1) / Math.max(1, totalFrames - 1)));
+    const prevStepRef = useRef<number>(currentStep);
+    const prevPlayingRef = useRef<boolean>(isPlaying);
+    const prevRollBtnRef = useRef<boolean>(rollingEnabled);
 
   const r = anim.kind === "cycloid" ? anim.radius : anim.r;
   const dPt = anim.kind === "cycloid" ? anim.point_offset : anim.d_pt;
-  const wheelDepth = Math.max(1.6, Math.min(4.2, r * 0.1));
+  const wheelDepth = Math.max(3.6, Math.min(8.0, r * 0.24));
+
+  const spokeAngles = useMemo(() => {
+    const arr: number[] = [];
+    for (let k = 0; k < 12; k++) {
+      arr.push((2 * Math.PI * k) / 12);
+    }
+    return arr;
+  }, []);
+
+  const evalPosition = useCallback(
+    (uRaw: number) => {
+      const u = Math.max(0, Math.min(1, uRaw));
+      let cx = 0;
+      let cy = 0;
+      let spokeAng = 0;
+      let nx = 0;
+      let ny = -r;
+      let pxW = 0;
+      let pyW = 0;
+
+      if (anim.kind === "cycloid") {
+        const t = 2 * Math.PI * anim.turns * u;
+        const cxRaw = anim.x_shift + anim.dir_sign * anim.radius * t;
+        const cyRaw = 0;
+        const nxRaw = cxRaw;
+        const nyRaw = -anim.radius;
+        const spRaw = anim.phi0 - anim.dir_sign * t;
+        const pxRaw = cxRaw + anim.point_offset * Math.cos(spRaw);
+        const pyRaw = anim.point_offset * Math.sin(spRaw);
+        const angRad = THREE.MathUtils.degToRad(anim.surface_angle_deg || 0);
+        if (Math.abs(angRad) > 1e-4) {
+          const pivX = anim.piv_x ?? anim.x_shift;
+          const pivY = anim.piv_y ?? -anim.radius;
+          const ca = Math.cos(angRad);
+          const sa = Math.sin(angRad);
+          cx = pivX + (cxRaw - pivX) * ca - (cyRaw - pivY) * sa;
+          cy = pivY + (cxRaw - pivX) * sa + (cyRaw - pivY) * ca;
+          nx = pivX + (nxRaw - pivX) * ca - (nyRaw - pivY) * sa;
+          ny = pivY + (nxRaw - pivX) * sa + (nyRaw - pivY) * ca;
+          pxW = pivX + (pxRaw - pivX) * ca - (pyRaw - pivY) * sa;
+          pyW = pivY + (pxRaw - pivX) * sa + (pyRaw - pivY) * ca;
+          spokeAng = spRaw + angRad;
+        } else {
+          cx = cxRaw;
+          cy = cyRaw;
+          nx = nxRaw;
+          ny = nyRaw;
+          pxW = pxRaw;
+          pyW = pyRaw;
+          spokeAng = spRaw;
+        }
+      } else {
+        const phi = anim.theta_rad * u;
+        const angC = anim.rot_angle - anim.dir_sign * phi;
+        const rCenter = anim.is_epi ? anim.R + anim.r : Math.abs(anim.R - anim.r);
+        cx = rCenter * Math.cos(angC);
+        cy = rCenter * Math.sin(angC);
+        const x0 = anim.is_epi
+          ? (anim.R + anim.r) * Math.cos(phi) -
+            anim.d_pt * Math.cos(((anim.R + anim.r) / anim.r) * phi + anim.phase_rad)
+          : (anim.R - anim.r) * Math.cos(phi) +
+            anim.d_pt * Math.cos(((anim.R - anim.r) / anim.r) * phi - anim.phase_rad);
+        const y0 = anim.is_epi
+          ? (anim.R + anim.r) * Math.sin(phi) -
+            anim.d_pt * Math.sin(((anim.R + anim.r) / anim.r) * phi + anim.phase_rad)
+          : (anim.R - anim.r) * Math.sin(phi) -
+            anim.d_pt * Math.sin(((anim.R - anim.r) / anim.r) * phi - anim.phase_rad);
+        const ly = anim.dir_sign > 0 ? -y0 : y0;
+        const cosR = Math.cos(anim.rot_angle);
+        const sinR = Math.sin(anim.rot_angle);
+        pxW = x0 * cosR - ly * sinR;
+        pyW = x0 * sinR + ly * cosR;
+        spokeAng = Math.atan2(pyW - cy, pxW - cx);
+        nx = anim.R * Math.cos(angC);
+        ny = anim.R * Math.sin(angC);
+      }
+      return { cx, cy, spokeAng, nx, ny, pxW, pyW };
+    },
+    [anim, r]
+  );
+
+  // Real-time progressive trajectory Line object (no per-frame React state updates)
+  const trajLineObj = useMemo(() => {
+    const geom = new THREE.BufferGeometry();
+    const maxPts = 160;
+    const arr = new Float32Array(maxPts * 3);
+    for (let i = 0; i < maxPts; i++) {
+      const { pxW, pyW } = evalPosition(i / (maxPts - 1));
+      arr[i * 3] = pxW;
+      arr[i * 3 + 1] = pyW;
+      arr[i * 3 + 2] = 0.6;
+    }
+    geom.setAttribute("position", new THREE.BufferAttribute(arr, 3));
+    geom.setDrawRange(0, 2);
+    const mat = new THREE.LineBasicMaterial({ color: "#059669", linewidth: 2 });
+    return new THREE.Line(geom, mat);
+  }, [evalPosition]);
+
+  useEffect(() => {
+    return () => {
+      trajLineObj.geometry.dispose();
+      (trajLineObj.material as THREE.Material).dispose();
+    };
+  }, [trajLineObj]);
+
+  const initPosPose = useMemo(() => evalPosition(0), [evalPosition]);
+  const finalPosPose = useMemo(() => evalPosition(1), [evalPosition]);
 
   useFrame((_, delta) => {
     const dt = Math.min(delta, 0.05);
-    if (currentStep <= 1) {
+    const justStartedPlay = !prevPlayingRef.current && isPlaying;
+    const justStartedRoll = !prevRollBtnRef.current && rollingEnabled;
+    const justPausedPlay = prevPlayingRef.current && !isPlaying;
+    prevPlayingRef.current = isPlaying;
+    prevRollBtnRef.current = rollingEnabled;
+
+    if ((justStartedPlay || justStartedRoll) && phaseRef.current >= 0.998) {
       phaseRef.current = 0;
-    } else if (isPlaying) {
-      phaseRef.current = (phaseRef.current + dt * 0.28 * Math.max(0.25, playbackSpeed)) % 1;
-    } else if (rollingEnabled) {
-      phaseRef.current = (phaseRef.current + dt * 0.18 * Math.max(0.25, playbackSpeed)) % 1;
     }
+
+    if (currentStep <= 1 && !rollingEnabled && !isPlaying) {
+      phaseRef.current = 0;
+    } else if (prevStepRef.current !== currentStep && !isPlaying) {
+      phaseRef.current = Math.max(0, Math.min(1, (currentStep - 1) / Math.max(1, totalFrames - 1)));
+    } else if (isPlaying) {
+      phaseRef.current = Math.min(1, phaseRef.current + dt * 0.16 * Math.max(0.25, playbackSpeed));
+    } else if (rollingEnabled && !justPausedPlay) {
+      phaseRef.current = Math.min(1, phaseRef.current + dt * 0.16 * Math.max(0.25, playbackSpeed));
+    }
+    prevStepRef.current = currentStep;
 
     const u = Math.max(0, Math.min(1, phaseRef.current));
-    let cx = 0;
-    let cy = 0;
-    let spokeAng = 0;
-    let nx = 0;
-    let ny = -r;
-
-    if (anim.kind === "cycloid") {
-      const t = 2 * Math.PI * anim.turns * u;
-      const cxRaw = anim.x_shift + anim.dir_sign * anim.radius * t;
-      const cyRaw = 0;
-      const nxRaw = cxRaw;
-      const nyRaw = -anim.radius;
-      const angRad = THREE.MathUtils.degToRad(anim.surface_angle_deg || 0);
-      if (Math.abs(angRad) > 1e-4) {
-        const px = anim.piv_x ?? anim.x_shift;
-        const py = anim.piv_y ?? -anim.radius;
-        const ca = Math.cos(angRad);
-        const sa = Math.sin(angRad);
-        cx = px + (cxRaw - px) * ca - (cyRaw - py) * sa;
-        cy = py + (cxRaw - px) * sa + (cyRaw - py) * ca;
-        nx = px + (nxRaw - px) * ca - (nyRaw - py) * sa;
-        ny = py + (nxRaw - px) * sa + (nyRaw - py) * ca;
-        spokeAng = anim.phi0 - anim.dir_sign * t + angRad;
-      } else {
-        cx = cxRaw;
-        cy = cyRaw;
-        nx = nxRaw;
-        ny = nyRaw;
-        spokeAng = anim.phi0 - anim.dir_sign * t;
-      }
-    } else {
-      const phi = anim.theta_rad * u;
-      const angC = anim.rot_angle - anim.dir_sign * phi;
-      const rCenter = anim.is_epi ? anim.R + anim.r : Math.abs(anim.R - anim.r);
-      cx = rCenter * Math.cos(angC);
-      cy = rCenter * Math.sin(angC);
-      const x0 = anim.is_epi
-        ? (anim.R + anim.r) * Math.cos(phi) -
-          anim.d_pt * Math.cos(((anim.R + anim.r) / anim.r) * phi + anim.phase_rad)
-        : (anim.R - anim.r) * Math.cos(phi) +
-          anim.d_pt * Math.cos(((anim.R - anim.r) / anim.r) * phi - anim.phase_rad);
-      const y0 = anim.is_epi
-        ? (anim.R + anim.r) * Math.sin(phi) -
-          anim.d_pt * Math.sin(((anim.R + anim.r) / anim.r) * phi + anim.phase_rad)
-        : (anim.R - anim.r) * Math.sin(phi) -
-          anim.d_pt * Math.sin(((anim.R - anim.r) / anim.r) * phi - anim.phase_rad);
-      const ly = anim.dir_sign > 0 ? -y0 : y0;
-      const cosR = Math.cos(anim.rot_angle);
-      const sinR = Math.sin(anim.rot_angle);
-      const wx = x0 * cosR - ly * sinR;
-      const wy = x0 * sinR + ly * cosR;
-      spokeAng = Math.atan2(wy - cy, wx - cx);
-      nx = anim.R * Math.cos(angC);
-      ny = anim.R * Math.sin(angC);
-    }
+    const { cx, cy, spokeAng, nx, ny, pxW, pyW } = evalPosition(u);
 
     if (wheelGroupRef.current) {
       wheelGroupRef.current.position.set(cx, cy, 0);
     }
-    if (spokeGroupRef.current) {
-      spokeGroupRef.current.rotation.z = spokeAng;
+    if (wheelSpinGroupRef.current) {
+      wheelSpinGroupRef.current.rotation.z = spokeAng;
     }
     if (contactPinRef.current) {
-      contactPinRef.current.position.set(nx, ny, wheelDepth * 0.55);
+      contactPinRef.current.position.set(nx, ny, wheelDepth * 0.52);
+    }
+
+    const drawCount = Math.max(2, Math.min(160, Math.round(u * 159) + 1));
+    trajLineObj.geometry.setDrawRange(0, drawCount);
+
+    if (telemetryRef.current) {
+      if (anim.kind === "cycloid") {
+        const revDeg = 360 * anim.turns * u;
+        const distNow = anim.circ * u;
+        const trackH = Math.hypot(pxW - nx, pyW - ny);
+        const incTxt = Math.abs(anim.surface_angle_deg || 0) > 1e-2 ? `Track ${anim.surface_angle_deg?.toFixed(0)}° | ` : "";
+        telemetryRef.current.textContent =
+          `${incTxt}θ=${revDeg.toFixed(1)}° | s=${distNow.toFixed(2)}/${anim.circ.toFixed(2)} mm | C⟂=${r.toFixed(1)} mm | h_P=${trackH.toFixed(1)} mm`;
+      } else {
+        const revDeg = 360 * anim.turns * u;
+        telemetryRef.current.textContent =
+          `θ_roll=${revDeg.toFixed(1)}° | r=${anim.r.toFixed(1)} mm | R=${anim.R.toFixed(1)} mm`;
+      }
     }
   });
 
   return (
     <group>
+      {/* Initial Position Ring (C0) & Final Position Ring (C_end) */}
+      <mesh position={[initPosPose.cx, initPosPose.cy, 0]}>
+        <torusGeometry args={[r, Math.max(0.32, wheelDepth * 0.08), 8, 40]} />
+        <meshStandardMaterial color="#94A3B8" transparent opacity={0.45} />
+      </mesh>
+      <mesh position={[finalPosPose.cx, finalPosPose.cy, 0]}>
+        <torusGeometry args={[r, Math.max(0.32, wheelDepth * 0.08), 8, 40]} />
+        <meshStandardMaterial color="#CBD5E1" transparent opacity={0.45} />
+      </mesh>
+
+      {/* Real-time Cycloidal Trajectory */}
+      <primitive object={trajLineObj} />
+
+      {/* Rotating Genuine 3D Solid Circular Disc */}
       <group ref={wheelGroupRef}>
-        <mesh rotation={[Math.PI / 2, 0, 0]} castShadow renderOrder={2}>
-          <cylinderGeometry args={[r, r, wheelDepth, 40]} />
-          <meshStandardMaterial
-            color="#0EA5E9"
-            transparent
-            opacity={0.28}
-            roughness={0.35}
-            metalness={0.1}
-            depthWrite={false}
-          />
-        </mesh>
-        <mesh>
-          <torusGeometry args={[r, Math.max(0.45, wheelDepth * 0.24), 10, 48]} />
-          <meshStandardMaterial color="#DC2626" roughness={0.4} />
-        </mesh>
-        {Math.abs(dPt - r) > 0.3 && (
-          <mesh>
-            <torusGeometry args={[dPt, Math.max(0.32, wheelDepth * 0.16), 8, 40]} />
-            <meshStandardMaterial color="#2563EB" roughness={0.45} />
+        <group ref={wheelSpinGroupRef}>
+          <mesh rotation={[Math.PI / 2, 0, 0]} castShadow renderOrder={2}>
+            <cylinderGeometry args={[r, r, wheelDepth, 48]} />
+            <meshStandardMaterial
+              color="#0EA5E9"
+              transparent
+              opacity={0.42}
+              roughness={0.35}
+              metalness={0.18}
+              depthWrite={false}
+            />
           </mesh>
-        )}
-        <mesh>
-          <sphereGeometry args={[Math.max(1.3, wheelDepth * 0.55), 16, 16]} />
-          <meshStandardMaterial color="#EA580C" roughness={0.3} />
-        </mesh>
-        <group ref={spokeGroupRef}>
-          <mesh position={[dPt * 0.5, 0, wheelDepth * 0.58]}>
-            <boxGeometry args={[dPt, Math.max(0.75, wheelDepth * 0.35), Math.max(0.45, wheelDepth * 0.25)]} />
-            <meshStandardMaterial color="#D97706" roughness={0.35} />
+          {/* Central rotational axle shaft perpendicular to disc plane */}
+          <mesh rotation={[Math.PI / 2, 0, 0]}>
+            <cylinderGeometry args={[Math.max(1.2, r * 0.06), Math.max(1.2, r * 0.06), wheelDepth * 2.1, 16]} />
+            <meshStandardMaterial color="#334155" roughness={0.4} metalness={0.5} />
           </mesh>
-          <mesh position={[dPt, 0, wheelDepth * 0.62]}>
-            <sphereGeometry args={[Math.max(1.6, wheelDepth * 0.68), 18, 18]} />
-            <meshStandardMaterial color="#059669" roughness={0.25} />
+          {/* 12 radial spoke markings fixed rigidly to the rotating 3D disc */}
+          {spokeAngles.map((ang, k) => (
+            <group key={`sp_${k}`} rotation={[0, 0, ang]}>
+              <mesh position={[r * 0.5, 0, wheelDepth * 0.52]}>
+                <boxGeometry
+                  args={[
+                    r,
+                    k === 0 ? Math.max(0.85, wheelDepth * 0.24) : Math.max(0.32, wheelDepth * 0.09),
+                    Math.max(0.28, wheelDepth * 0.08),
+                  ]}
+                />
+                <meshStandardMaterial color={k === 0 ? "#D97706" : "#64748B"} roughness={0.38} />
+              </mesh>
+            </group>
+          ))}
+          <mesh position={[0, 0, wheelDepth * 0.45]}>
+            <torusGeometry args={[r, Math.max(0.5, wheelDepth * 0.14), 12, 48]} />
+            <meshStandardMaterial color="#DC2626" roughness={0.4} />
+          </mesh>
+          {Math.abs(dPt - r) > 0.3 && (
+            <mesh>
+              <torusGeometry args={[dPt, Math.max(0.35, wheelDepth * 0.1), 8, 40]} />
+              <meshStandardMaterial color="#2563EB" roughness={0.45} />
+            </mesh>
+          )}
+          <mesh position={[0, 0, wheelDepth * 0.56]}>
+            <sphereGeometry args={[Math.max(1.4, wheelDepth * 0.34), 16, 16]} />
+            <meshStandardMaterial color="#EA580C" roughness={0.3} />
+          </mesh>
+          {/* Tracing Point P attached to disc circumference */}
+          <mesh position={[dPt, 0, wheelDepth * 0.58]}>
+            <sphereGeometry args={[Math.max(1.8, wheelDepth * 0.42), 20, 20]} />
+            <meshStandardMaterial color="#059669" roughness={0.22} />
           </mesh>
         </group>
       </group>
       <mesh ref={contactPinRef}>
-        <sphereGeometry args={[Math.max(1.0, wheelDepth * 0.42), 14, 14]} />
+        <sphereGeometry args={[Math.max(1.1, wheelDepth * 0.28), 14, 14]} />
         <meshStandardMaterial color="#7C3AED" roughness={0.3} />
       </mesh>
     </group>
@@ -814,9 +936,10 @@ export const Viewport3D = React.memo(
     const rigRef = useRef<THREE.Group | null>(null);
     const pointerNorm = useRef({ x: 0, y: 0, active: false });
     const isDraggingRef = useRef(false);
+    const rollingTelemetryRef = useRef<HTMLDivElement | null>(null);
 
     const [cursorTiltEnabled, setCursorTiltEnabled] = useState(true);
-    const [rollingEnabled, setRollingEnabled] = useState(true);
+    const [rollingEnabled, setRollingEnabled] = useState(false);
     const [hoverInfo, setHoverInfo] = useState<string | null>(null);
     const [hoveredPointId, setHoveredPointId] = useState<string | null>(null);
     const [fitRequest, setFitRequest] = useState<{ preset: PresetAngle; seq: number }>({
@@ -1140,9 +1263,11 @@ export const Viewport3D = React.memo(
                       <RollingCurveWheel3D
                         anim={rollingAnimMeta}
                         currentStep={currentStep}
+                        totalFrames={animState3D.totalFrames}
                         isPlaying={isPlaying}
                         playbackSpeed={playbackSpeed}
                         rollingEnabled={rollingEnabled}
+                        telemetryRef={rollingTelemetryRef}
                       />
                     )}
                     {solution.solids
@@ -1383,12 +1508,22 @@ export const Viewport3D = React.memo(
                   ? "bg-[#EFF6FF] border-[#93C5FD] text-[#1D4ED8]"
                   : "border-transparent text-[#475569] hover:text-[#0F172A]"
               }`}
-              title="Toggle 3D Rolling Wheel Motion"
+              title="Play or Pause No-Slip 3D Rolling Motion (1 Revolution)"
             >
-              {rollingEnabled ? "Rolling" : "Roll"}
+              {rollingEnabled ? "Pause 3D" : "Roll 3D"}
             </button>
           )}
         </div>
+
+        {/* Live 3D Rolling Telemetry HUD (θ, s, Centre Height, Tracing Point Height) */}
+        {rollingAnimMeta && (
+          <div
+            ref={rollingTelemetryRef}
+            className="hidden sm:block absolute bottom-2 right-2 px-2 py-1 rounded-md bg-white/95 border border-[#E2E8F0] text-[9.5px] font-mono text-[#0F172A] shadow-sm pointer-events-none"
+          >
+            Initializing 3D no-slip kinematics...
+          </div>
+        )}
       </div>
     );
   })
