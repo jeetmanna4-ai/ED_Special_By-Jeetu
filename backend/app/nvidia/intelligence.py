@@ -564,6 +564,13 @@ def _normalize_and_validate_result(res: InterpretationResult, source_text: str) 
                 p["target_reading"] = det_tr
         p["max_unit"] = str(p.get("max_unit") or det_p.get("max_unit") or "m")
         if (
+            source_text.strip()
+            and det is not None
+            and det.topic == "scales"
+            and det_p.get("max_length_value") is not None
+        ):
+            p["max_length_value"] = _coerce_float(det_p.get("max_length_value"), p["max_length_value"])
+        elif (
             p["target_reading"] > 0
             and "max_length_value" not in det_explicit
             and p["max_length_value"] <= p["target_reading"]

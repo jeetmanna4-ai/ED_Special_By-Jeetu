@@ -43,6 +43,7 @@ import {
   ApiRequestError,
 } from "@/lib/api";
 import {
+  AnimationController,
   DEFAULT_PLAYBACK_SPEED,
   PlaybackController,
   getActiveTimelineEvent,
@@ -915,6 +916,25 @@ export function StudioWorkspace({
   };
 
   const maxSteps = getTotalFrames(solution);
+  const animStateStudio = useMemo(
+    () => AnimationController.computeFrameState(solution, currentStep),
+    [solution, currentStep]
+  );
+  const visiblePointRows = useMemo(() => {
+    if (!solution) return [] as { label: string; view: string; coords: number[] }[];
+    const rows: { label: string; view: string; coords: number[] }[] = [];
+    solution.projections_2d.forEach((el, idx) => {
+      if (el.kind === "point" && animStateStudio.visibleElementIndices.has(idx)) {
+        const d = el.data as Record<string, unknown>;
+        const lbl = String(d.label || "").trim();
+        const pos = d.pos as number[];
+        if (lbl && Array.isArray(pos) && pos.length >= 2) {
+          rows.push({ label: lbl, view: el.view, coords: [pos[0], pos[1]] });
+        }
+      }
+    });
+    return rows;
+  }, [solution, animStateStudio]);
   const activeEvent = useMemo(
     () => getActiveTimelineEvent(solution, currentStep),
     [solution, currentStep]
@@ -2562,10 +2582,15 @@ export function StudioWorkspace({
                 )}
 
                 {solution.explanation?.verification_report && (
-                  <div className="px-2.5 py-1.5 rounded bg-[#ECFDF5] border border-[#A7F3D0] text-[10px] font-mono text-[#065F46]">
+                  <div className="px-2.5 py-2 rounded bg-[#ECFDF5] border border-[#A7F3D0] text-[10px] font-mono text-[#065F46] space-y-1">
                     <div className="font-semibold">
                       Construction Audit: {solution.explanation.verification_report.checks_passed}/{solution.explanation.verification_report.checks_total} verified (max err {solution.explanation.verification_report.max_error_mm} mm)
                     </div>
+                    {solution.explanation.verification_report.error_checking_report && (
+                      <div className="text-[9.5px] text-[#047857] leading-snug">
+                        Loop: {solution.explanation.verification_report.error_checking_report.iterations} pass(es) | Auto-fixes: {solution.explanation.verification_report.error_checking_report.auto_corrections.length} | Remaining errors: {solution.explanation.verification_report.error_checking_report.remaining_errors.length}
+                      </div>
+                    )}
                   </div>
                 )}
 
@@ -2622,6 +2647,27 @@ export function StudioWorkspace({
                     ))}
                   </div>
                 </div>
+
+                {visiblePointRows.length > 0 && (
+                  <div>
+                    <div className="text-[10px] font-mono uppercase tracking-wider text-[#475569] mb-1">
+                      Plotted Construction Points ({visiblePointRows.length})
+                    </div>
+                    <div className="max-h-28 overflow-y-auto grid grid-cols-2 gap-1 pr-0.5">
+                      {visiblePointRows.slice(0, 36).map((pt, idx) => (
+                        <div
+                          key={`${pt.label}_${pt.view}_${idx}`}
+                          className="flex items-center justify-between gap-1 px-2 py-0.5 rounded bg-white border border-[#E2E8F0] text-[10px] font-mono text-[#0F172A]"
+                        >
+                          <span className="font-semibold">{pt.label}</span>
+                          <span className="text-[#475569] truncate">
+                            ({pt.coords[0].toFixed(1)}, {pt.coords[1].toFixed(1)})
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
             )}
 

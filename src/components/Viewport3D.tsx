@@ -1047,7 +1047,7 @@ export const Viewport3D = React.memo(
                       <Label3D
                         position={[planeSize * 0.44, hpPlaneY + 2.5, planeSize * 0.44]}
                         text="HP"
-                        color="#047857"
+                        color="#0F172A"
                         fontSize={labelScale * 1.15}
                       />
                     )}
@@ -1077,7 +1077,7 @@ export const Viewport3D = React.memo(
                       <Label3D
                         position={[planeSize * 0.44, planeSize * 0.44, 1.5]}
                         text="VP"
-                        color="#BE185D"
+                        color="#0F172A"
                         fontSize={labelScale * 1.15}
                       />
                     )}

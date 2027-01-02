@@ -95,3 +95,51 @@ def test_parabola_and_cycloid_individual_point_and_tangent_normal_order():
     # Idempotent compilation produces identical frame count
     recompiled = compile_atomic_timeline(cyc)
     assert recompiled.definition.total_frames == tl_c.definition.total_frames
+
+
+def test_az_zero_duplicate_labels_inclined_cycloid_and_autocorrect():
+    import math
+    from app.ai.parser import parse_ed_text_deterministic
+    from app.geometry.validator import audit_and_autocorrect_solution
+
+    # 1. Inclined rolling circle (Prompt Section 2C)
+    q_inc = "A circle of 50 mm diameter rolls along a straight line inclined at 30 deg without slipping."
+    parsed = parse_ed_text_deterministic(q_inc)
+    assert parsed.topic == "curves"
+    assert parsed.parameters["surface_angle_deg"] == 30.0
+    sol_inc = dispatch_geometry_solver("curves", parsed.parameters)
+    assert sol_inc.validated is True
+    pts_inc = {el.data["label"]: el.data["pos"] for el in sol_inc.projections_2d if el.kind == "point"}
+    for k in range(13):
+        assert math.isclose(
+            math.hypot(pts_inc[f"P{k}"][0] - pts_inc[f"C{k}"][0], pts_inc[f"P{k}"][1] - pts_inc[f"C{k}"][1]),
+            25.0,
+            abs_tol=0.1,
+        )
+    err_rep = sol_inc.explanation["verification_report"]["error_checking_report"]
+    assert err_rep["final_status"] == "verified"
+    assert err_rep["remaining_errors"] == []
+
+    # 2. Zero duplicate labels across tricky solids/development/isometric/intersection/mechanism variants
+    check_cases = [
+        ("solids", {"solid_type": "cone", "base_size": 50, "height": 60, "axis_hp_deg": 45, "axis_vp_deg": 30}),
+        ("solids", {"solid_type": "cone", "base_size": 50, "height": 60, "resting_on": "generator"}),
+        ("development", {"solid_type": "cone", "base_size": 50, "height": 60, "cut_angle_deg": 30, "cut_height_z": 40}),
+        ("isometric_orthographic", {"block_type": "l_bracket", "isometric_mode": "isometric_view"}),
+        ("intersections", {"intersection_type": "cylinder_cylinder", "main_size": 50, "branch_size": 32}),
+        ("mechanisms_gears", {"mode": "hexagonal_nut", "bolt_diameter": 24}),
+    ]
+    for topic, params in check_cases:
+        sol = dispatch_geometry_solver(topic, params)
+        vr = sol.explanation["verification_report"]
+        assert vr["audit_checklist"]["point_labels_unique"] is True, f"Duplicates in {topic}: {vr['duplicate_point_labels']}"
+        assert vr["error_checking_report"]["remaining_errors"] == []
+        assert any(el.kind == "point" for el in sol.projections_2d), f"Missing point labels in {topic}"
+
+    # 3. Auto-correction loop recalculates cramped bounds automatically
+    sol_tight = dispatch_geometry_solver("conics", {"conic_type": "parabola", "method": "rectangle", "base_width": 100, "height": 60})
+    sol_tight.bounds_mm = 30.0
+    corrected, rep = audit_and_autocorrect_solution(sol_tight, "conics", {"conic_type": "parabola", "method": "rectangle", "base_width": 100, "height": 60})
+    assert corrected.bounds_mm > 90.0
+    assert rep["error_checking_report"]["iterations"] == 2
+    assert len(rep["error_checking_report"]["auto_corrections"]) >= 1

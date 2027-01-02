@@ -120,6 +120,7 @@ _PARAM_UNITS: Dict[str, Optional[str]] = {
     "eye_height": "mm",
     "station_dist": "mm",
     "object_angle_deg": "deg",
+    "surface_angle_deg": "deg",
     "bolt_diameter": "mm",
     "thread_pitch": "mm",
     "plate_thickness": "mm",

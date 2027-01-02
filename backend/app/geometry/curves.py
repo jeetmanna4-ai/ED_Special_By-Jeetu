@@ -147,6 +147,7 @@ def solve_engineering_curve(
     tangent_height_mm: Optional[float] = None,
     tangent_point_index: Optional[int] = None,
     tangent_distance_mm: Optional[float] = None,
+    surface_angle_deg: float = 0.0,
 ) -> GeometrySolution:
     instruments = ["Drawing Board & T-Square", "Compass", "Dividers", "French Curve", "Scale (mm)", "2H & HB Pencils"]
     points: List[GeometryPoint] = []
@@ -487,6 +488,9 @@ def solve_engineering_curve(
             CalculationResult(label="Peak Height Above Base Line", value=f"{r + d_pt:.2f}", unit="mm", formula="r + d"),
             CalculationResult(label="Parametric Law", value=f"φ(t) = {math.degrees(phi0):g}° ∓ t", unit="", formula="x = r·t + d·cos φ, y_c = d·sin φ"),
         ]
+        surf_ang = max(-60.0, min(60.0, float(surface_angle_deg or 0.0)))
+        if abs(surf_ang) > 1e-3:
+            calculations.append(CalculationResult(label="Surface Inclination Angle", value=f"{surf_ang:.1f}", unit="°"))
         anim_3d_meta = {
             "kind": "cycloid",
             "radius": round(r, 3),
@@ -1324,6 +1328,57 @@ def solve_engineering_curve(
     for i in range(len(pts_2d) - 1):
         projections_2d.append(Projection2DElement(kind="line", view="front", data={"start": pts_2d[i], "end": pts_2d[i + 1], "style": "solid", "color": "#38bdf8"}, step=3))
         lines.append(GeometryLine(id=f"crv_{i}", start=pts_3d[i], end=pts_3d[i + 1], color="#38bdf8", thickness=2.5, step=3))
+
+    # Apply exact rigid-body surface inclination transform for inclined-plane rolling cycloids
+    surf_ang = max(-60.0, min(60.0, float(surface_angle_deg or 0.0)))
+    if curve_type in ("cycloid", "prolate_cycloid", "curtate_cycloid") and abs(surf_ang) > 1e-3:
+        ang_r = math.radians(surf_ang)
+        ca_s, sa_s = math.cos(ang_r), math.sin(ang_r)
+        piv_x = -(2.0 * math.pi * r * turns_val) / 2.0 if dir_sign > 0 else (2.0 * math.pi * r * turns_val) / 2.0
+        piv_y = -r
+
+        def _rot2(pt: List[float]) -> List[float]:
+            dx, dy = float(pt[0]) - piv_x, float(pt[1]) - piv_y
+            return [round(piv_x + dx * ca_s - dy * sa_s, 3), round(piv_y + dx * sa_s + dy * ca_s, 3)]
+
+        def _rot3(pt: List[float]) -> List[float]:
+            rx, rz = _rot2([pt[0], pt[2]])
+            return [rx, float(pt[1]), rz]
+
+        for el in projections_2d:
+            d_el = el.data
+            for k in ("pos", "start", "end"):
+                if isinstance(d_el.get(k), list) and len(d_el[k]) >= 2:
+                    d_el[k] = _rot2(d_el[k])
+            if isinstance(d_el.get("points"), list):
+                d_el["points"] = [_rot2(p) for p in d_el["points"]]
+        for pt3 in points:
+            pt3.position = _rot3(pt3.position)
+        for ln3 in lines:
+            ln3.start = _rot3(ln3.start)
+            ln3.end = _rot3(ln3.end)
+        for poly3 in polygons:
+            poly3.vertices = [_rot3(v) for v in poly3.vertices]
+        ref_len = max(45.0, 2.0 * math.pi * r * 0.45)
+        projections_2d.insert(
+            0,
+            Projection2DElement(
+                kind="line",
+                view="front",
+                data={"start": [round(piv_x - 10.0, 2), round(piv_y, 2)], "end": [round(piv_x + ref_len, 2), round(piv_y, 2)], "style": "dash_dot", "color": "#64748b"},
+                step=1,
+            ),
+        )
+        projections_2d.insert(
+            1,
+            Projection2DElement(
+                kind="text",
+                view="front",
+                data={"pos": [round(piv_x + ref_len * 0.55, 2), round(piv_y - 6.0, 2)], "text": f"α = {surf_ang:g}°", "color": "#0F172A", "fontSize": 5.8, "fixedPosition": True},
+                step=1,
+            ),
+        )
+        title = f"{title} (Inclined {surf_ang:g}°)"
 
     dyn_bounds = _compute_dynamic_bounds(projections_2d)
 

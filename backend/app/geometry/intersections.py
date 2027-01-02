@@ -84,6 +84,11 @@ def solve_intersection_of_solids(
             Projection2DElement(kind="line", view="front", data={"start": [R, z_mid - r], "end": [L, z_mid - r], "style": "solid", "color": "#34d399"}, step=2),
             Projection2DElement(kind="line", view="front", data={"start": [L, z_mid - r], "end": [L, z_mid + r], "style": "solid", "color": "#34d399"}, step=2),
             Projection2DElement(kind="line", view="front", data={"start": [0, z_mid], "end": [L + 6, z_mid], "style": "dash_dot", "color": "#94a3b8"}, step=1),
+            Projection2DElement(kind="point", view="front", data={"pos": [0.0, round(z_mid, 2)], "label": "O", "color": "#0F172A"}, step=1),
+            Projection2DElement(kind="point", view="front", data={"pos": curve_fv[0], "label": "P0", "color": "#0F172A"}, step=3),
+            Projection2DElement(kind="point", view="front", data={"pos": curve_fv[n_seg // 4], "label": "P1", "color": "#0F172A"}, step=3),
+            Projection2DElement(kind="point", view="front", data={"pos": curve_fv[n_seg // 2], "label": "P2", "color": "#0F172A"}, step=3),
+            Projection2DElement(kind="point", view="front", data={"pos": curve_fv[(3 * n_seg) // 4], "label": "P3", "color": "#0F172A"}, step=3),
         ])
         title = "Intersection Of Two Cylinders (T-Joint)"
 
@@ -105,6 +110,9 @@ def solve_intersection_of_solids(
             Projection2DElement(kind="line", view="front", data={"start": [L, z_mid - sr], "end": [L, z_mid + sr], "style": "solid", "color": "#34d399"}, step=2),
             Projection2DElement(kind="line", view="front", data={"start": pts_fv[0], "end": pts_fv[1], "style": "solid", "color": "#fbbf24"}, step=3),
             Projection2DElement(kind="line", view="front", data={"start": pts_fv[0], "end": pts_fv[3], "style": "solid", "color": "#fbbf24"}, step=3),
+            Projection2DElement(kind="point", view="front", data={"pos": pts_fv[0], "label": "P0", "color": "#0F172A"}, step=3),
+            Projection2DElement(kind="point", view="front", data={"pos": pts_fv[1], "label": "P1", "color": "#0F172A"}, step=3),
+            Projection2DElement(kind="point", view="front", data={"pos": pts_fv[3], "label": "P2", "color": "#0F172A"}, step=3),
         ])
         lines.extend([
             GeometryLine(id="pp1", start=[hr - sr, 0, z_mid], end=[hr, 0, z_mid + sr], color="#fbbf24", thickness=2.6, step=3),
@@ -135,6 +143,9 @@ def solve_intersection_of_solids(
             Projection2DElement(kind="line", view="front", data={"start": [R * 0.5, z_mid * 0.8 + r * 0.85], "end": [L, z_mid * 0.8 + r * 0.85], "style": "solid", "color": "#34d399"}, step=2),
             Projection2DElement(kind="line", view="front", data={"start": [R * 0.7, z_mid * 0.8 - r * 0.85], "end": [L, z_mid * 0.8 - r * 0.85], "style": "solid", "color": "#34d399"}, step=2),
             Projection2DElement(kind="line", view="front", data={"start": [L, z_mid * 0.8 - r * 0.85], "end": [L, z_mid * 0.8 + r * 0.85], "style": "solid", "color": "#34d399"}, step=2),
+            Projection2DElement(kind="point", view="front", data={"pos": [0.0, H], "label": "O", "color": "#0F172A"}, step=1),
+            Projection2DElement(kind="point", view="front", data={"pos": curve_fv[0], "label": "P0", "color": "#0F172A"}, step=3),
+            Projection2DElement(kind="point", view="front", data={"pos": curve_fv[n_seg // 2], "label": "P1", "color": "#0F172A"}, step=3),
         ])
         title = "Intersection Of Cone And Cylinder"
 

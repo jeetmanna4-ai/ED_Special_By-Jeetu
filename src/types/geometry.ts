@@ -204,6 +204,16 @@ export interface GeometrySolution {
       max_error_mm: number;
       laws_verified?: string[];
       audit_checklist?: Record<string, boolean>;
+      duplicate_point_labels?: string[];
+      error_checking_report?: {
+        loop_stages: string[];
+        iterations: number;
+        detected_errors: string[];
+        auto_corrections: { issue: string; cause: string; correction: string }[];
+        remaining_errors: string[];
+        section1_pillars_verified: string[];
+        final_status: string;
+      };
     };
     course_references?: CourseReferencesInfo;
   };

@@ -9,7 +9,7 @@ from typing import Any, Dict, List
 
 from .schemas import CalculationResult, GeometrySolution
 from .timeline import compile_atomic_timeline
-from .validator import validate_geometry_solution
+from .validator import audit_and_autocorrect_solution
 from .intro_constructions import solve_intro_construction
 from .scales import solve_scale_construction
 from .conics import solve_conic_section
@@ -67,7 +67,7 @@ def _enrich_measurements(
         sol.explanation = sol_expl
 
     if topic == "scales":
-        val_report = validate_geometry_solution(sol, topic, raw_params, scale_factor=1.0)
+        sol, val_report = audit_and_autocorrect_solution(sol, topic, raw_params, scale_factor=1.0)
         expl_sc = dict(sol.explanation or {})
         expl_sc["verification_report"] = val_report
         expl_sc.setdefault("assumptions", "None (constructed from supplied or derived RF and capacity).")
@@ -149,7 +149,8 @@ def _enrich_measurements(
     expl.setdefault("exam_answer", sol.title)
     sol.explanation = expl
     _verify_solution_consistency(sol)
-    val_report = validate_geometry_solution(sol, topic, raw_params, scale_factor=scale_factor)
+    sol, val_report = audit_and_autocorrect_solution(sol, topic, raw_params, scale_factor=scale_factor)
+    expl = dict(sol.explanation or {})
     expl["verification_report"] = val_report
     laws_txt = "; ".join(val_report.get("laws_verified", [])[:3])
     expl.setdefault(
@@ -251,6 +252,7 @@ def dispatch_geometry_solver(topic: str, parameters: Dict[str, Any]) -> Geometry
             tangent_height_mm=_safe_float(raw_th, 0.0) * sf if raw_th is not None else None,
             tangent_point_index=int(_safe_float(raw_pt_idx, 0)) if raw_pt_idx is not None else None,
             tangent_distance_mm=_safe_float(raw_td, 0.0) * sf if raw_td is not None else None,
+            surface_angle_deg=_safe_float(p.get("surface_angle_deg"), 0.0),
         )
     elif t == "points":
         sol = solve_point_projection(

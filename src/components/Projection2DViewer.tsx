@@ -387,8 +387,10 @@ export const Projection2DViewer = React.memo(
             obstacleSegments.push({ x1: s[0], y1: s[1], x2: s2[0], y2: s2[1], style: "dimension" });
             obstacleSegments.push({ x1: e[0], y1: e[1], x2: e2[0], y2: e2[1], style: "dimension" });
             obstacleSegments.push({ x1: s2[0], y1: s2[1], x2: e2[0], y2: e2[1], style: "dimension" });
-            expandGeom(s2[0], s2[1]);
-            expandGeom(e2[0], e2[1]);
+            expandGeom(s2[0] - 8, s2[1] - 8);
+            expandGeom(s2[0] + 8, s2[1] + 8);
+            expandGeom(e2[0] - 8, e2[1] - 8);
+            expandGeom(e2[0] + 8, e2[1] + 8);
           }
         }
 
@@ -1695,8 +1697,8 @@ export const Projection2DViewer = React.memo(
                     <text
                       x={symTrapX - 8 * symScale}
                       y={symY}
-                      fill="#334155"
-                      stroke="#334155"
+                      fill="#0F172A"
+                      stroke="#0F172A"
                       strokeWidth={Number((0.12 * symScale).toFixed(3))}
                       paintOrder="stroke"
                       fontSize={Number((3.4 * symScale).toFixed(2))}
@@ -1933,24 +1935,24 @@ export const Projection2DViewer = React.memo(
               }
               if (rfCalc) {
                 const rfRatioClean = rfCalc.value.replace(/\s*\([^)]+\)/, "").replace(/\s*:\s*/, "/");
-                cardRows.push({ text: `R.F. = ${rfRatioClean}`, color: "#1D4ED8", bold: true });
+                cardRows.push({ text: `R.F. = ${rfRatioClean}`, color: "#0F172A", bold: true });
               }
               if (maxCalc) {
                 cardRows.push({
                   text: `Max = ${cleanNumStr(maxCalc.value)} ${maxCalc.unit}`.trim(),
-                  color: "#334155",
+                  color: "#0F172A",
                 });
               }
               if (readCalc) {
                 cardRows.push({
                   text: `Mark = ${cleanNumStr(readCalc.value)} ${readCalc.unit}`.trim(),
-                  color: "#B91C1C",
+                  color: "#0F172A",
                   bold: true,
                 });
               }
             } else if (chordTypeCalc) {
-              cardRows.push({ text: "Scale: Scale of Chords", color: "#1D4ED8", bold: true });
-              cardRows.push({ text: "Range: 0° – 90°", color: "#334155" });
+              cardRows.push({ text: "Scale: Scale of Chords", color: "#0F172A", bold: true });
+              cardRows.push({ text: "Range: 0° – 90°", color: "#0F172A" });
             }
 
             if (cardRows.length === 0) return null;

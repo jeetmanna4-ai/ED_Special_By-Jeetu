@@ -147,6 +147,16 @@ def solve_isometric_orthographic(
     projections_2d.append(Projection2DElement(kind="dimension", view="top", data={"start": [min_tx, min_ty], "end": [min_tx, max_ty], "label": f"W = {width:.0f} mm", "offset": -14}, step=6))
     projections_2d.append(Projection2DElement(kind="dimension", view="side", data={"start": [min_sx, min_sy], "end": [max_sx, min_sy], "label": f"W = {width:.0f} mm", "offset": -12}, step=6))
     projections_2d.append(Projection2DElement(kind="dimension", view="side", data={"start": [max_sx, min_sy], "end": [max_sx, max_sy], "label": f"H = {height:.0f} mm", "offset": 12}, step=6))
+    projections_2d.extend([
+        Projection2DElement(kind="point", view="front", data={"pos": [round(min_fx, 2), round(min_fy, 2)], "label": "A'", "color": "#0F172A"}, step=4),
+        Projection2DElement(kind="point", view="front", data={"pos": [round(max_fx, 2), round(min_fy, 2)], "label": "B'", "color": "#0F172A"}, step=4),
+        Projection2DElement(kind="point", view="front", data={"pos": [round(max_fx, 2), round(max_fy, 2)], "label": "C'", "color": "#0F172A"}, step=4),
+        Projection2DElement(kind="point", view="front", data={"pos": [round(min_fx, 2), round(max_fy, 2)], "label": "D'", "color": "#0F172A"}, step=4),
+        Projection2DElement(kind="point", view="top", data={"pos": [round(min_tx, 2), round(min_ty, 2)], "label": "A", "color": "#0F172A"}, step=5),
+        Projection2DElement(kind="point", view="top", data={"pos": [round(max_fx, 2), round(max_ty, 2)], "label": "C", "color": "#0F172A"}, step=5),
+        Projection2DElement(kind="point", view="side", data={"pos": [round(min_sx, 2), round(min_sy, 2)], "label": "A''", "color": "#0F172A"}, step=6),
+        Projection2DElement(kind="point", view="side", data={"pos": [round(max_sx, 2), round(max_sy, 2)], "label": "C''", "color": "#0F172A"}, step=6),
+    ])
 
     steps = [
         ConstructionStep(step=1, title="Draw XY Reference Line", description="Establish XY reference line and projection convention."),

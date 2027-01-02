@@ -75,6 +75,9 @@ def solve_mechanism_cam_gear(
             Projection2DElement(kind="polygon", view="front", data={"points": cam_pts_2d, "color": "#fbbf24", "fill": "rgba(251,191,36,0.16)"}, step=3),
             Projection2DElement(kind="line", view="front", data={"start": [-(rb + L + 8), 0], "end": [rb + L + 8, 0], "style": "dash_dot", "color": "#94a3b8"}, step=1),
             Projection2DElement(kind="line", view="front", data={"start": [0, -(rb + L + 8)], "end": [0, rb + L + 8], "style": "dash_dot", "color": "#94a3b8"}, step=1),
+            Projection2DElement(kind="point", view="front", data={"pos": [0.0, 0.0], "label": "O", "color": "#0F172A"}, step=1),
+            Projection2DElement(kind="point", view="front", data={"pos": [0.0, round(rb, 2)], "label": "P0", "color": "#0F172A"}, step=2),
+            Projection2DElement(kind="point", view="front", data={"pos": cam_pts_2d[len(cam_pts_2d) // 2], "label": "P1", "color": "#0F172A"}, step=3),
         ])
         steps = [
             ConstructionStep(step=1, title="Draw Base Circle & Centre Lines", description=f"Draw base circle of minimum radius {rb:.1f} mm."),
@@ -124,6 +127,8 @@ def solve_mechanism_cam_gear(
             Projection2DElement(kind="polygon", view="front", data={"points": add_circ, "color": "#64748b", "fill": "none"}, step=2),
             Projection2DElement(kind="polygon", view="front", data={"points": ded_circ, "color": "#64748b", "fill": "none"}, step=2),
             Projection2DElement(kind="polygon", view="front", data={"points": gear_pts, "color": "#38bdf8", "fill": "rgba(56,189,248,0.16)"}, step=3),
+            Projection2DElement(kind="point", view="front", data={"pos": [0.0, 0.0], "label": "O", "color": "#0F172A"}, step=1),
+            Projection2DElement(kind="point", view="front", data={"pos": [round(rp, 2), 0.0], "label": "P", "color": "#0F172A"}, step=2),
         ])
         steps = [
             ConstructionStep(step=1, title=f"Draw Pitch Circle (D = {D:.1f} mm)", description=f"Compute Pitch Diameter D = m × T = {m} × {T} = {D:.1f} mm."),
@@ -157,6 +162,9 @@ def solve_mechanism_cam_gear(
             Projection2DElement(kind="polygon", view="front", data={"points": crank_circ, "color": "#38bdf8", "fill": "none"}, step=1),
             Projection2DElement(kind="line", view="front", data={"start": [ox - r - 8, 0], "end": [ox + r + L + 12, 0], "style": "dash_dot", "color": "#94a3b8"}, step=1),
             Projection2DElement(kind="polygon", view="front", data={"points": locus_pts, "color": "#fbbf24", "fill": "rgba(251,191,36,0.12)"}, step=3),
+            Projection2DElement(kind="point", view="front", data={"pos": [round(ox, 2), 0.0], "label": "O", "color": "#0F172A"}, step=1),
+            Projection2DElement(kind="point", view="front", data={"pos": locus_pts[0], "label": "P0", "color": "#0F172A"}, step=2),
+            Projection2DElement(kind="point", view="front", data={"pos": locus_pts[len(locus_pts) // 4], "label": "P1", "color": "#0F172A"}, step=3),
         ])
         for i in range(len(locus_pts) - 1):
             lines.append(GeometryLine(id=f"loc_{i}", start=[locus_pts[i][0], 0, locus_pts[i][1]], end=[locus_pts[i + 1][0], 0, locus_pts[i + 1][1]], color="#fbbf24", thickness=2.2, step=3))
@@ -289,6 +297,9 @@ def solve_fastener_joint(
             Projection2DElement(kind="polygon", view="front", data={"points": chamfer_circ, "color": "#0284c7", "fill": "none"}, step=3),
             Projection2DElement(kind="polygon", view="front", data={"points": outer_d_circ, "color": "#334155", "fill": "none"}, step=3),
             Projection2DElement(kind="polygon", view="front", data={"points": core_circ, "color": "#64748b", "fill": "none"}, step=3),
+            Projection2DElement(kind="point", view="front", data={"pos": [0.0, round(y_tv, 2)], "label": "O", "color": "#0F172A"}, step=3),
+            Projection2DElement(kind="point", view="front", data={"pos": [-half_c, fy_bot], "label": "A", "color": "#0F172A"}, step=1),
+            Projection2DElement(kind="point", view="front", data={"pos": [half_c, fy_bot], "label": "B", "color": "#0F172A"}, step=1),
             Projection2DElement(kind="dimension", view="front", data={"start": [-half_c, fy_top + 6], "end": [half_c, fy_top + 6], "label": f"Across Corners = 2D = {across_corners:.1f} mm", "offset": 8}, step=3),
         ])
 
@@ -389,6 +400,9 @@ def solve_fastener_joint(
             Projection2DElement(kind="polygon", view="front", data={"points": top_cap, "color": "#d97706", "fill": "rgba(251,191,36,0.2)"}, step=2),
             Projection2DElement(kind="polygon", view="front", data={"points": bot_cap, "color": "#d97706", "fill": "rgba(251,191,36,0.2)"}, step=2),
             Projection2DElement(kind="line", view="front", data={"start": [0.0, -t - head_h - 6], "end": [0.0, t + head_h + 6], "style": "dash_dot", "color": "#94a3b8"}, step=1),
+            Projection2DElement(kind="point", view="front", data={"pos": [0.0, 0.0], "label": "O", "color": "#0F172A"}, step=1),
+            Projection2DElement(kind="point", view="front", data={"pos": [-m, -t], "label": "A", "color": "#0F172A"}, step=2),
+            Projection2DElement(kind="point", view="front", data={"pos": [m, t], "label": "B", "color": "#0F172A"}, step=2),
             Projection2DElement(kind="dimension", view="front", data={"start": [-m, -t - head_h - 10], "end": [m, -t - head_h - 10], "label": f"Overlap = 3d = {overlap:.1f} mm (d={d:.1f})", "offset": -8}, step=3),
         ])
         # Alternate 45 deg hatching inside plates ONLY (skipping rivet shank [-d/2, d/2])

@@ -355,10 +355,10 @@ def solve_solid_projection(
         for k in [1, 2, 4, 5]:
             projections_2d.append(Projection2DElement(kind="line", view="front", data={"start": p1_fv, "end": s2_fv_base[k], "style": "projector", "color": "#94a3b8"}, step=6))
         projections_2d.append(Projection2DElement(kind="line", view="front", data={"start": p1_fv, "end": s2_fv_o, "style": "dash_dot", "color": "#fbbf24"}, step=6))
-        projections_2d.append(Projection2DElement(kind="point", view="front", data={"pos": p1_fv, "label": "p1'", "color": "#fbbf24"}, step=6))
-        projections_2d.append(Projection2DElement(kind="point", view="front", data={"pos": s2_fv_base[0], "label": "11'", "color": "#f472b6"}, step=6))
-        projections_2d.append(Projection2DElement(kind="point", view="front", data={"pos": s2_fv_base[6], "label": "71'", "color": "#f472b6"}, step=6))
-        projections_2d.append(Projection2DElement(kind="point", view="front", data={"pos": s2_fv_o, "label": "o1'", "color": "#fbbf24"}, step=6))
+        projections_2d.append(Projection2DElement(kind="point", view="front", data={"pos": p1_fv, "label": "p\u2081'", "color": "#fbbf24"}, step=6))
+        projections_2d.append(Projection2DElement(kind="point", view="front", data={"pos": s2_fv_base[0], "label": "1\u2081'", "color": "#f472b6"}, step=6))
+        projections_2d.append(Projection2DElement(kind="point", view="front", data={"pos": s2_fv_base[6], "label": "7\u2081'", "color": "#f472b6"}, step=6))
+        projections_2d.append(Projection2DElement(kind="point", view="front", data={"pos": s2_fv_o, "label": "o\u2081'", "color": "#fbbf24"}, step=6))
 
         # Step 7: Vertical projectors downward from Stage 2 FV into Stage 2 TV
         y_bot = s1_cy - R_cone - 12.0
@@ -379,14 +379,14 @@ def solve_solid_projection(
         for k in range(n_div):
             nxt = (k + 1) % n_div
             projections_2d.append(Projection2DElement(kind="line", view="top", data={"start": s2_tv_pts[k], "end": s2_tv_pts[nxt], "style": "solid", "color": "#34d399"}, step=9))
-            projections_2d.append(Projection2DElement(kind="point", view="top", data={"pos": s2_tv_pts[k], "label": f"{k+1}1", "color": "#34d399"}, step=9))
+            projections_2d.append(Projection2DElement(kind="point", view="top", data={"pos": s2_tv_pts[k], "label": f"{k+1}\u2081", "color": "#34d399"}, step=9))
         # Outer visible tangent generators (topmost idx=3 (point 4) and bottommost idx=9 (point 10)) + hidden resting generator idx=0 (point 1)
         projections_2d.append(Projection2DElement(kind="line", view="top", data={"start": p1_tv, "end": s2_tv_pts[3], "style": "solid", "color": "#34d399"}, step=9))
         projections_2d.append(Projection2DElement(kind="line", view="top", data={"start": p1_tv, "end": s2_tv_pts[9], "style": "solid", "color": "#34d399"}, step=9))
         projections_2d.append(Projection2DElement(kind="line", view="top", data={"start": p1_tv, "end": s2_tv_pts[0], "style": "dashed", "color": "#34d399"}, step=9))
         projections_2d.append(Projection2DElement(kind="line", view="top", data={"start": p1_tv, "end": o1_tv, "style": "dash_dot", "color": "#fbbf24"}, step=9))
-        projections_2d.append(Projection2DElement(kind="point", view="top", data={"pos": p1_tv, "label": "p1", "color": "#fbbf24"}, step=9))
-        projections_2d.append(Projection2DElement(kind="point", view="top", data={"pos": o1_tv, "label": "o1", "color": "#fbbf24"}, step=9))
+        projections_2d.append(Projection2DElement(kind="point", view="top", data={"pos": p1_tv, "label": "p\u2081", "color": "#fbbf24"}, step=9))
+        projections_2d.append(Projection2DElement(kind="point", view="top", data={"pos": o1_tv, "label": "o\u2081", "color": "#fbbf24"}, step=9))
 
         # Side View (Profile Plane X1-Y1): tilted cone base ellipse + apex p1'' on XY + outer tangent generators
         sv_pts = [[round(s1_pts[k][1] - s1_cy, 3), round(s2_fv_base[k][1], 3)] for k in range(n_div)]
@@ -397,7 +397,7 @@ def solve_solid_projection(
         projections_2d.append(Projection2DElement(kind="line", view="side", data={"start": [0.0, 0.0], "end": sv_pts[3], "style": "solid", "color": "#fbbf24"}, step=9))
         projections_2d.append(Projection2DElement(kind="line", view="side", data={"start": [0.0, 0.0], "end": sv_pts[9], "style": "solid", "color": "#fbbf24"}, step=9))
         projections_2d.append(Projection2DElement(kind="line", view="side", data={"start": [0.0, 0.0], "end": [0.0, s2_fv_o[1]], "style": "dash_dot", "color": "#fbbf24"}, step=9))
-        projections_2d.append(Projection2DElement(kind="point", view="side", data={"pos": [0.0, 0.0], "label": "p1''", "color": "#fbbf24"}, step=9))
+        projections_2d.append(Projection2DElement(kind="point", view="side", data={"pos": [0.0, 0.0], "label": "p\u2081''", "color": "#fbbf24"}, step=9))
 
         # Step 10: Dimensions
         projections_2d.append(Projection2DElement(kind="dimension", view="top", data={"start": s1_pts[0], "end": s1_pts[6], "label": f"Ø{base_size:.0f} mm", "offset": -R_cone - 14}, step=10))
@@ -631,6 +631,8 @@ def solve_solid_projection(
         proj_step = max(1, tv_loop_n // 8)
         for idx in range(0, tv_loop_n, proj_step):
             projections_2d.append(Projection2DElement(kind="line", view="top", data={"start": s1_tv[idx], "end": [s1_tv[idx][0], 0.0], "style": "projector", "color": "#64748b"}, step=2))
+            if is_pyramid_family and idx == n_v - 1:
+                continue
             if is_prism_family and not is_circular_family and n_v <= 24:
                 tv_lbl = f"{idx + 1}({chr(97 + idx)})"
             else:
@@ -681,7 +683,7 @@ def solve_solid_projection(
         projections_2d.append(Projection2DElement(kind="text", view="front", data={"pos": [round((s2_fv_ax0[0] + s2_fv_ax1[0]) * 0.5, 2), round(max(s2_fv_ax0[1], s2_fv_ax1[1]) + 7.0, 2)], "text": f"θ = {axis_hp_deg:.0f}°", "color": "#BE185D", "fontSize": 6.4}, step=4))
         for idx in range(0, n_v, max(1, n_v // 6)):
             b_lbl = _base_lbl(idx, n_v)
-            projections_2d.append(Projection2DElement(kind="point", view="front", data={"pos": s2_fv[idx], "label": f"{b_lbl}1'", "color": "#f472b6"}, step=4))
+            projections_2d.append(Projection2DElement(kind="point", view="front", data={"pos": s2_fv[idx], "label": f"{b_lbl}\u2081'", "color": "#f472b6"}, step=4))
 
         # Step 5: Vertical projectors from Stage 2 FV & Horizontal projectors from Stage 1 TV
         s2_max_x = max(p[0] for p in s2_tv) + 8.0
@@ -699,7 +701,7 @@ def solve_solid_projection(
         projections_2d.append(Projection2DElement(kind="line", view="top", data={"start": project_3d_to_2d_sheet(to_list(s2_ax0_p), "top", convention), "end": project_3d_to_2d_sheet(to_list(s2_ax1_p), "top", convention), "style": "dash_dot", "color": "#fbbf24"}, step=6))
         for idx in range(0, n_v, max(1, n_v // 6)):
             b_lbl = _base_lbl(idx, n_v)
-            projections_2d.append(Projection2DElement(kind="point", view="top", data={"pos": s2_tv[idx], "label": f"{b_lbl}1", "color": "#34d399"}, step=6))
+            projections_2d.append(Projection2DElement(kind="point", view="top", data={"pos": s2_tv[idx], "label": f"{b_lbl}\u2081", "color": "#34d399"}, step=6))
 
         # STAGE 3 (if axis_vp_deg != 0): Final rotated Top View + Final Front View on right (x_s3 = +95)
         if abs(axis_vp_deg) > 1e-3:
@@ -717,8 +719,8 @@ def solve_solid_projection(
                 projections_2d.append(Projection2DElement(kind="line", view="top", data={"start": s3_tv[idx], "end": [s3_tv[idx][0], 0.0], "style": "projector", "color": "#64748b"}, step=7))
                 projections_2d.append(Projection2DElement(kind="line", view="front", data={"start": [s3_fv[idx][0], 0.0], "end": s3_fv[idx], "style": "projector", "color": "#64748b"}, step=7))
                 projections_2d.append(Projection2DElement(kind="line", view="front", data={"start": s2_fv[idx], "end": s3_fv[idx], "style": "projector", "color": "#64748b"}, step=7))
-                projections_2d.append(Projection2DElement(kind="point", view="front", data={"pos": s3_fv[idx], "label": f"{b_lbl}2'", "color": "#f472b6"}, step=7))
-                projections_2d.append(Projection2DElement(kind="point", view="top", data={"pos": s3_tv[idx], "label": f"{b_lbl}2", "color": "#34d399"}, step=7))
+                projections_2d.append(Projection2DElement(kind="point", view="front", data={"pos": s3_fv[idx], "label": f"{b_lbl}\u2082'", "color": "#f472b6"}, step=7))
+                projections_2d.append(Projection2DElement(kind="point", view="top", data={"pos": s3_tv[idx], "label": f"{b_lbl}\u2082", "color": "#34d399"}, step=7))
             for e in hid_fv:
                 projections_2d.append(Projection2DElement(kind="line", view="front", data={"start": s3_fv[e[0]], "end": s3_fv[e[1]], "style": "dashed", "color": "#f472b6"}, step=7))
             for e in vis_fv:
@@ -731,7 +733,7 @@ def solve_solid_projection(
             projections_2d.append(Projection2DElement(kind="line", view="side", data={"start": sv_2d_pts[e[0]], "end": sv_2d_pts[e[1]], "style": "solid", "color": "#fbbf24"}, step=8))
         for idx in range(0, n_v, max(1, n_v // 6)):
             b_lbl = _base_lbl(idx, n_v)
-            projections_2d.append(Projection2DElement(kind="point", view="side", data={"pos": sv_2d_pts[idx], "label": f"{b_lbl}2''", "color": "#fbbf24"}, step=8))
+            projections_2d.append(Projection2DElement(kind="point", view="side", data={"pos": sv_2d_pts[idx], "label": f"{b_lbl}\u2082''", "color": "#fbbf24"}, step=8))
 
         steps = [
             ConstructionStep(step=1, title="Draw XY Reference Line", description="Draw XY reference line separating VP (above) and HP (below)."),

@@ -97,7 +97,7 @@ def solve_development(
         projections_2d.append(Projection2DElement(kind="polygon", view="development", data={"points": arc_pts, "color": "#a78bfa", "fill": "rgba(167,139,250,0.16)"}, step=5))
         projections_2d.append(Projection2DElement(kind="point", view="development", data={"pos": [0.0, 0.0], "label": "O", "color": "#1D4ED8"}, step=5))
         for di in range(0, segs + 1, 4):
-            lbl_arc = "1" if di == 0 or di == segs else str(di // 2 + 1)
+            lbl_arc = "1" if di == 0 else ("1'" if di == segs else str(di // 2 + 1))
             projections_2d.append(Projection2DElement(kind="point", view="development", data={"pos": arc_pts[1 + di], "label": lbl_arc, "color": "#6D28D9"}, step=5))
         projections_2d.append(Projection2DElement(kind="dimension", view="development", data={"start": [0.0, 0.0], "end": arc_pts[1], "label": f"L = {slant:.1f} mm", "offset": 12}, step=5))
         projections_2d.append(Projection2DElement(kind="text", view="development", data={"pos": [round(slant * 0.45, 2), 0.0], "text": f"θ = {sector_deg:.1f}°", "color": "#1D4ED8", "fontSize": 6.8}, step=5))

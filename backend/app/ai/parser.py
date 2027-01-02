@@ -2320,6 +2320,13 @@ def _parse_ed_text_impl(text: str) -> tuple[Any, ...]:
             if tan_dist_mm is not None:
                 curve_params["tangent_distance_mm"] = tan_dist_mm
                 explicit.add("tangent_distance_mm")
+            surf_ang_m = re.search(
+                r"(?:line|plane|surface|table|ramp|path)\s*(?:is\s+)?(?:inclined\s*(?:at|to\s+horizontal\s+at)?|at\s+an?\s+angle\s*(?:of)?)\s*(-?\d+(?:\.\d+)?)\s*deg",
+                low,
+            )
+            if surf_ang_m and c_type in ("cycloid", "prolate_cycloid", "curtate_cycloid"):
+                curve_params["surface_angle_deg"] = float(surf_ang_m.group(1))
+                explicit.add("surface_angle_deg")
 
             explicit.add("curve_type")
             if rad is not None:
