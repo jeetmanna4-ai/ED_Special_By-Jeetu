@@ -49,7 +49,6 @@ def _enrich_measurements(
     if isinstance(prov, dict) and prov:
         sol_expl = dict(sol.explanation or {})
         sol_expl["parameter_provenance"] = prov
-        sol.explanation = sol_expl
         assumed_warns = [
             f"Assumed {k} = {v.get('value')}: {v.get('reason')}"
             for k, v in prov.items()
@@ -57,11 +56,16 @@ def _enrich_measurements(
         ]
         if assumed_warns:
             sol.warnings = list(dict.fromkeys([*(sol.warnings or []), *assumed_warns]))
+            sol_expl["assumptions"] = "; ".join(assumed_warns)
+        else:
+            sol_expl.setdefault("assumptions", "None (all required dimensions supplied by the question).")
+        sol.explanation = sol_expl
 
     if topic == "scales":
         val_report = validate_geometry_solution(sol, topic, raw_params, scale_factor=1.0)
         expl_sc = dict(sol.explanation or {})
         expl_sc["verification_report"] = val_report
+        expl_sc.setdefault("assumptions", "None (constructed from supplied or derived RF and capacity).")
         sol.explanation = expl_sc
         return sol
 
@@ -201,6 +205,9 @@ def dispatch_geometry_solver(topic: str, parameters: Dict[str, Any]) -> Geometry
             rf_derivation=str(p.get("rf_derivation") or ""),
         )
     elif t == "conics":
+        raw_ctn = p.get("show_tangent_normal")
+        raw_ct_idx = p.get("tangent_point_index")
+        raw_ct_dist = p.get("tangent_distance_mm")
         sol = solve_conic_section(
             conic_type=p.get("conic_type", "ellipse"),
             method=p.get("method", "concentric_circle"),
@@ -212,11 +219,16 @@ def dispatch_geometry_solver(topic: str, parameters: Dict[str, Any]) -> Geometry
             height=_safe_float(p.get("height"), 60.0) * sf,
             point_x=_safe_float(p.get("point_x"), 35.0) * sf,
             point_y=_safe_float(p.get("point_y"), 25.0) * sf,
+            show_tangent_normal=None if raw_ctn is None else bool(raw_ctn),
+            tangent_point_index=int(_safe_float(raw_ct_idx, 0)) if raw_ct_idx is not None else None,
+            tangent_distance_mm=_safe_float(raw_ct_dist, 0.0) * sf if raw_ct_dist is not None else None,
         )
     elif t == "curves":
         raw_po = p.get("point_offset")
         raw_tn = p.get("show_tangent_normal")
         raw_th = p.get("tangent_height_mm")
+        raw_pt_idx = p.get("tangent_point_index")
+        raw_td = p.get("tangent_distance_mm")
         sol = solve_engineering_curve(
             curve_type=p.get("curve_type", "cycloid"),
             radius=_safe_float(p.get("radius"), 25.0) * sf,
@@ -230,6 +242,8 @@ def dispatch_geometry_solver(topic: str, parameters: Dict[str, Any]) -> Geometry
             show_tangent_normal=True if raw_tn is None else bool(raw_tn),
             initial_position=str(p.get("initial_position", "contact")),
             tangent_height_mm=_safe_float(raw_th, 0.0) * sf if raw_th is not None else None,
+            tangent_point_index=int(_safe_float(raw_pt_idx, 0)) if raw_pt_idx is not None else None,
+            tangent_distance_mm=_safe_float(raw_td, 0.0) * sf if raw_td is not None else None,
         )
     elif t == "points":
         sol = solve_point_projection(

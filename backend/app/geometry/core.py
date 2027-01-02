@@ -4,8 +4,9 @@ and plane/line intersection helpers using NumPy.
 """
 
 import math
-from typing import List, Tuple, Literal
+from typing import List, Tuple, Literal, Optional
 import numpy as np
+from .schemas import Projection2DElement, GeometryPoint, GeometryLine
 
 
 def vec3(x: float, y: float, z: float) -> np.ndarray:
@@ -134,3 +135,141 @@ def clip_polygon_with_plane(
             intersections.append(a)
 
     return kept, intersections
+
+
+def emit_tangent_and_normal(
+    projections_2d: List[Projection2DElement],
+    points_3d: List[GeometryPoint],
+    lines_3d: List[GeometryLine],
+    pt_m: Tuple[float, float],
+    normal_vec: Tuple[float, float],
+    step: int,
+    norm_len: float = 28.0,
+    tan_len: float = 30.0,
+    pt_contact: Optional[Tuple[float, float]] = None,
+    normal_label: str = "M",
+    show_point_marker: bool = True,
+    id_prefix: str = "crv",
+    aux_rays: Optional[List[Tuple[Tuple[float, float], Tuple[float, float]]]] = None,
+    contact_label: str = "N",
+) -> None:
+    """
+    Construct exact perpendicular Tangent and Normal lines passing through `pt_m`,
+    complete with a 90-degree corner marker, clear TANGENT/NORMAL text labels,
+    optional contact center N and auxiliary construction rays, and 3D synchronization.
+    """
+    nx, ny = float(normal_vec[0]), float(normal_vec[1])
+    n_mag = math.hypot(nx, ny)
+    if n_mag < 1e-6:
+        return
+    unx, uny = nx / n_mag, ny / n_mag
+    # Unit tangent strictly perpendicular to normal
+    utx, uty = -uny, unx
+    mx, my = float(pt_m[0]), float(pt_m[1])
+
+    if aux_rays:
+        for r_idx, (ra, rb) in enumerate(aux_rays):
+            r_start = [round(float(ra[0]), 3), round(float(ra[1]), 3)]
+            r_end = [round(float(rb[0]), 3), round(float(rb[1]), 3)]
+            projections_2d.append(
+                Projection2DElement(
+                    kind="line",
+                    view="front",
+                    data={"start": r_start, "end": r_end, "style": "projector", "color": "#9333ea"},
+                    step=step,
+                )
+            )
+            lines_3d.append(
+                GeometryLine(
+                    id=f"tn_aux_{id_prefix}_{r_idx}",
+                    start=[r_start[0], 0.0, r_start[1]],
+                    end=[r_end[0], 0.0, r_end[1]],
+                    color="#9333ea",
+                    line_type="projector",
+                    thickness=1.0,
+                    step=step,
+                )
+            )
+
+    if pt_contact is not None:
+        ext_pad = max(4.5, min(norm_len * 0.25, 35.0))
+        n_start = [round(float(pt_contact[0]) - unx * ext_pad, 3), round(float(pt_contact[1]) - uny * ext_pad, 3)]
+        n_end = [round(mx + unx * norm_len * 0.78, 3), round(my + uny * norm_len * 0.78, 3)]
+        projections_2d.append(
+            Projection2DElement(
+                kind="point",
+                view="front",
+                data={"pos": [round(float(pt_contact[0]), 3), round(float(pt_contact[1]), 3)], "label": contact_label, "color": "#a78bfa"},
+                step=step,
+            )
+        )
+    else:
+        n_start = [round(mx - unx * norm_len * 0.7, 3), round(my - uny * norm_len * 0.7, 3)]
+        n_end = [round(mx + unx * norm_len, 3), round(my + uny * norm_len, 3)]
+
+    t_start = [round(mx - utx * tan_len, 3), round(my - uty * tan_len, 3)]
+    t_end = [round(mx + utx * tan_len, 3), round(my + uty * tan_len, 3)]
+
+    # 90-degree perpendicularity bracket at intersection pt_m
+    sq = max(2.2, min(5.2, min(norm_len, tan_len) * 0.16))
+    sq1 = [round(mx + utx * sq, 3), round(my + uty * sq, 3)]
+    sq2 = [round(mx + (utx + unx) * sq, 3), round(my + (uty + uny) * sq, 3)]
+    sq3 = [round(mx + unx * sq, 3), round(my + uny * sq, 3)]
+
+    if show_point_marker:
+        projections_2d.append(
+            Projection2DElement(
+                kind="point",
+                view="front",
+                data={"pos": [round(mx, 3), round(my, 3)], "label": normal_label, "color": "#f59e0b"},
+                step=step,
+            )
+        )
+        points_3d.append(
+            GeometryPoint(
+                id="pt_M",
+                label=normal_label,
+                position=[round(mx, 3), 0.0, round(my, 3)],
+                color="#f59e0b",
+                radius=1.6,
+                step=step,
+                role="auxiliary",
+            )
+        )
+
+    t_lbl_pos = [
+        round(mx + utx * (tan_len * 0.78) + unx * (sq * 1.45), 3),
+        round(my + uty * (tan_len * 0.78) + uny * (sq * 1.45), 3),
+    ]
+    n_lbl_pos = [
+        round(n_end[0] - utx * (sq * 1.65) + unx * (sq * 0.9), 3),
+        round(n_end[1] - uty * (sq * 1.65) + uny * (sq * 0.9), 3),
+    ]
+
+    projections_2d.extend([
+        Projection2DElement(kind="line", view="front", data={"start": n_start, "end": n_end, "style": "dash_dot", "color": "#7c3aed"}, step=step),
+        Projection2DElement(kind="line", view="front", data={"start": t_start, "end": t_end, "style": "solid", "color": "#d97706"}, step=step),
+        Projection2DElement(kind="line", view="front", data={"start": sq1, "end": sq2, "style": "construction", "color": "#0F172A"}, step=step),
+        Projection2DElement(kind="line", view="front", data={"start": sq2, "end": sq3, "style": "construction", "color": "#0F172A"}, step=step),
+        Projection2DElement(kind="point", view="front", data={"pos": t_end, "label": "T", "color": "#d97706"}, step=step),
+        Projection2DElement(kind="point", view="front", data={"pos": t_start, "label": "T'", "color": "#d97706"}, step=step),
+        Projection2DElement(
+            kind="text",
+            view="front",
+            data={"pos": t_lbl_pos, "text": "TANGENT", "color": "#d97706", "fontSize": 5.6, "textAnchor": "middle", "localShiftMax": 7.0},
+            step=step,
+        ),
+        Projection2DElement(
+            kind="text",
+            view="front",
+            data={"pos": n_lbl_pos, "text": "NORMAL", "color": "#7c3aed", "fontSize": 5.6, "textAnchor": "middle", "localShiftMax": 7.0},
+            step=step,
+        ),
+    ])
+
+    lines_3d.extend([
+        GeometryLine(id=f"{id_prefix}_normal", start=[n_start[0], 0.0, n_start[1]], end=[n_end[0], 0.0, n_end[1]], color="#7c3aed", line_type="dash_dot", thickness=1.4, label="NORMAL", step=step),
+        GeometryLine(id=f"{id_prefix}_tangent", start=[t_start[0], 0.0, t_start[1]], end=[t_end[0], 0.0, t_end[1]], color="#d97706", line_type="solid", thickness=1.6, label="TANGENT", step=step),
+        GeometryLine(id=f"tn_sq1_{id_prefix}", start=[sq1[0], 0.0, sq1[1]], end=[sq2[0], 0.0, sq2[1]], color="#0F172A", line_type="construction", thickness=0.9, step=step),
+        GeometryLine(id=f"tn_sq2_{id_prefix}", start=[sq2[0], 0.0, sq2[1]], end=[sq3[0], 0.0, sq3[1]], color="#0F172A", line_type="construction", thickness=0.9, step=step),
+    ])

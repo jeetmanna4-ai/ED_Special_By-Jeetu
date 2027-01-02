@@ -16,6 +16,7 @@ Supports:
 
 import math
 from typing import Literal, List, Optional, Tuple
+from .core import emit_tangent_and_normal
 from .schemas import (
     GeometrySolution,
     GeometryPoint,
@@ -115,60 +116,6 @@ def _emit_arc_lines(
             curve_out.extend(pts[1:])
 
 
-def _emit_tangent_and_normal(
-    projections_2d: List[Projection2DElement],
-    points_3d: List[GeometryPoint],
-    lines_3d: List[GeometryLine],
-    pt_m: Tuple[float, float],
-    normal_vec: Tuple[float, float],
-    step: int,
-    norm_len: float = 28.0,
-    tan_len: float = 30.0,
-    pt_contact: Optional[Tuple[float, float]] = None,
-    normal_label: str = "M",
-) -> None:
-    nx, ny = normal_vec
-    n_mag = math.hypot(nx, ny)
-    if n_mag < 1e-6:
-        return
-    unx, uny = nx / n_mag, ny / n_mag
-    # Tangent perpendicular to normal
-    utx, uty = -uny, unx
-    mx, my = pt_m
-
-    if pt_contact is not None:
-        ext_pad = max(4.5, min(norm_len * 0.25, 35.0))
-        n_start = [round(pt_contact[0] - unx * ext_pad, 3), round(pt_contact[1] - uny * ext_pad, 3)]
-        n_end = [round(mx + unx * norm_len * 0.75, 3), round(my + uny * norm_len * 0.75, 3)]
-        projections_2d.append(
-            Projection2DElement(
-                kind="point",
-                view="front",
-                data={"pos": [round(pt_contact[0], 3), round(pt_contact[1], 3)], "label": "N", "color": "#a78bfa"},
-                step=step,
-            )
-        )
-    else:
-        n_start = [round(mx - unx * norm_len * 0.7, 3), round(my - uny * norm_len * 0.7, 3)]
-        n_end = [round(mx + unx * norm_len, 3), round(my + uny * norm_len, 3)]
-
-    t_start = [round(mx - utx * tan_len, 3), round(my - uty * tan_len, 3)]
-    t_end = [round(mx + utx * tan_len, 3), round(my + uty * tan_len, 3)]
-
-    projections_2d.extend([
-        Projection2DElement(kind="point", view="front", data={"pos": [round(mx, 3), round(my, 3)], "label": normal_label, "color": "#f59e0b"}, step=step),
-        Projection2DElement(kind="line", view="front", data={"start": n_start, "end": n_end, "style": "dash_dot", "color": "#7c3aed"}, step=step),
-        Projection2DElement(kind="line", view="front", data={"start": t_start, "end": t_end, "style": "solid", "color": "#d97706"}, step=step),
-        Projection2DElement(kind="point", view="front", data={"pos": t_end, "label": "T", "color": "#d97706"}, step=step),
-        Projection2DElement(kind="point", view="front", data={"pos": t_start, "label": "T'", "color": "#d97706"}, step=step),
-    ])
-    points_3d.append(GeometryPoint(id="pt_M", label=normal_label, position=[round(mx, 3), 0.0, round(my, 3)], color="#f59e0b", radius=1.6, step=step, role="auxiliary"))
-    lines_3d.extend([
-        GeometryLine(id="crv_normal", start=[n_start[0], 0.0, n_start[1]], end=[n_end[0], 0.0, n_end[1]], color="#7c3aed", line_type="dash_dot", thickness=1.2, step=step),
-        GeometryLine(id="crv_tangent", start=[t_start[0], 0.0, t_start[1]], end=[t_end[0], 0.0, t_end[1]], color="#d97706", line_type="solid", thickness=1.4, step=step),
-    ])
-
-
 def _compute_dynamic_bounds(projections_2d: List[Projection2DElement], min_bounds: float = 120.0) -> float:
     max_abs = 0.0
     for el in projections_2d:
@@ -198,6 +145,8 @@ def solve_engineering_curve(
     show_tangent_normal: bool = True,
     initial_position: Literal["contact", "bottom", "top", "left", "right"] = "contact",
     tangent_height_mm: Optional[float] = None,
+    tangent_point_index: Optional[int] = None,
+    tangent_distance_mm: Optional[float] = None,
 ) -> GeometrySolution:
     instruments = ["Drawing Board & T-Square", "Compass", "Dividers", "French Curve", "Scale (mm)", "2H & HB Pencils"]
     points: List[GeometryPoint] = []
@@ -449,11 +398,20 @@ def solve_engineering_curve(
         )
 
         height_resolved_mm: Optional[float] = None
+        tan_pt_lbl: str = "M"
         if show_tangent_normal:
-            # Step 4: Exact Instantaneous Contact Normal & Perpendicular Tangent (at requested height h or t_m = 0.62 * 2*pi*turns)
+            # Step 4: Exact Instantaneous Contact Normal & Perpendicular Tangent
             t_max = 2.0 * math.pi * turns_val
             t_m = t_max * 0.62
-            if tangent_height_mm is not None:
+            show_pt_m = True
+            if tangent_point_index is not None:
+                idx_req = int(tangent_point_index)
+                if not (0 <= idx_req <= n_div):
+                    raise ValueError(f"Requested division point P{idx_req} is outside [P0..P{n_div}].")
+                t_m = t_max * (idx_req / n_div)
+                tan_pt_lbl = f"P{idx_req}"
+                show_pt_m = False
+            elif tangent_height_mm is not None:
                 h_req = float(tangent_height_mm)
                 if h_req < r - d_pt - 1e-4 or h_req > r + d_pt + 1e-4:
                     raise ValueError(
@@ -478,11 +436,19 @@ def solve_engineering_curve(
             my = d_pt * math.sin(phi_m)
             ix = cx_m
             iy = -r
-            # Drop construction vertical from rolling center Cm to contact N on base line
-            projections_2d.extend([
-                Projection2DElement(kind="line", view="front", data={"start": [round(ix, 3), 0.0], "end": [round(ix, 3), round(iy, 3)], "style": "projector", "color": "#2563EB"}, step=4),
-                Projection2DElement(kind="point", view="front", data={"pos": [round(ix, 3), 0.0], "label": "Cm", "color": "#EA580C", "suppressLeader": True}, step=4),
-            ])
+            if math.hypot(mx - ix, my - iy) < 1e-4:
+                # Limiting cusp normal at contact: tangent is vertical, normal is horizontal
+                norm_vec = (dir_sign, 0.0)
+                contact_pt_arg: Optional[Tuple[float, float]] = None
+            else:
+                norm_vec = (mx - ix, my - iy)
+                contact_pt_arg = (ix, iy)
+            if show_pt_m:
+                # Drop construction vertical from rolling center Cm to contact N on base line
+                projections_2d.extend([
+                    Projection2DElement(kind="line", view="front", data={"start": [round(ix, 3), 0.0], "end": [round(ix, 3), round(iy, 3)], "style": "projector", "color": "#2563EB"}, step=4),
+                    Projection2DElement(kind="point", view="front", data={"pos": [round(ix, 3), 0.0], "label": "Cm", "color": "#EA580C", "suppressLeader": True}, step=4),
+                ])
             if height_resolved_mm is not None:
                 hx_dim = round(mx + dir_sign * 8.5 * u_scale, 3)
                 projections_2d.extend([
@@ -490,14 +456,16 @@ def solve_engineering_curve(
                     Projection2DElement(kind="line", view="front", data={"start": [round(mx, 3), round(iy, 3)], "end": [round(mx, 3), round(my, 3)], "style": "projector", "color": "#EA580C"}, step=4),
                     Projection2DElement(kind="dimension", view="front", data={"start": [round(mx, 3), round(iy, 3)], "end": [round(mx, 3), round(my, 3)], "label": f"h = {height_resolved_mm:g} mm", "offset": 9.0 * u_scale}, step=4),
                 ])
-            _emit_tangent_and_normal(
+            emit_tangent_and_normal(
                 projections_2d, points, lines,
                 pt_m=(mx, my),
-                normal_vec=(mx - ix, my - iy),
+                normal_vec=norm_vec,
                 step=4,
                 norm_len=max(18.0, r * 1.05),
                 tan_len=max(20.0, r * 1.2),
-                pt_contact=(ix, iy),
+                pt_contact=contact_pt_arg,
+                normal_label=tan_pt_lbl,
+                show_point_marker=show_pt_m,
             )
 
         pos_label_map = {
@@ -569,7 +537,26 @@ def solve_engineering_curve(
             ),
         ]
         if show_tangent_normal:
-            if height_resolved_mm is not None:
+            if tangent_point_index is not None:
+                calculations.append(
+                    CalculationResult(label="Tangent & Normal Target", value=f"Point P{tangent_point_index}", unit="")
+                )
+                steps.append(
+                    ConstructionStep(
+                        step=4,
+                        title=f"Construct Normal & Tangent at Point P{tangent_point_index}",
+                        description=(
+                            f"From base circle point below center C{tangent_point_index} locate instantaneous contact N; "
+                            f"join N-P{tangent_point_index} for Normal and draw perpendicular T-T' for Tangent at P{tangent_point_index}."
+                        ),
+                        formula=f"N-P{tangent_point_index} ⟂ T-T' (90°)",
+                        why_required=f"Constructs the exact tangent and normal specifically at requested point P{tangent_point_index}.",
+                        angle_deg="90° (NORMAL ⟂ TANGENT)",
+                        from_point="N",
+                        to_point=f"P{tangent_point_index}",
+                    )
+                )
+            elif height_resolved_mm is not None:
                 calculations.append(
                     CalculationResult(label="Tangent Point Height Above Base", value=f"{height_resolved_mm:.2f}", unit="mm", formula="y_M - (-r) = h")
                 )
@@ -731,17 +718,69 @@ def solve_engineering_curve(
             projections_2d.append(Projection2DElement(kind="point", view="front", data={"pos": [round(px_k, 3), round(py_k, 3)], "label": f"P{k}", "color": "#059669", "suppressLeader": True}, step=2))
 
         if show_tangent_normal:
-            # Step 4: Exact Tangent & Normal at phi_m = 0.62 * theta_rad
+            # Step 4: Exact Tangent & Normal (at requested P_k, distance from O, or interior point 0.62 * theta_rad)
             phi_m = 0.62 * theta_rad
-            mx, my, _, _, ncx, ncy = _eval_cyc_polar(phi_m)
-            _emit_tangent_and_normal(
+            epi_tan_lbl = "M"
+            show_epi_m = True
+            epi_dist_resolved: Optional[float] = None
+            if tangent_point_index is not None:
+                idx_req = int(tangent_point_index)
+                if not (0 <= idx_req <= n_div_total):
+                    raise ValueError(f"Requested point P{idx_req} is outside [P0..P{n_div_total}].")
+                phi_m = theta_rad * (idx_req / n_div_total)
+                epi_tan_lbl = f"P{idx_req}"
+                show_epi_m = False
+            elif tangent_distance_mm is not None:
+                d_req = float(tangent_distance_mm)
+                rad_samples = [(theta_rad * (s_i / 180.0), math.hypot(*_eval_cyc_polar(theta_rad * (s_i / 180.0))[:2])) for s_i in range(181)]
+                r_min_e = min(val for _, val in rad_samples)
+                r_max_e = max(val for _, val in rad_samples)
+                if d_req < r_min_e - 0.5 or d_req > r_max_e + 0.5:
+                    raise ValueError(
+                        f"Requested distance {d_req:g} mm from directing center O is outside curve radial range [{r_min_e:.1f}, {r_max_e:.1f}] mm."
+                    )
+                best_phi = phi_m
+                for s_i in range(len(rad_samples) - 1):
+                    p_a, r_a = rad_samples[s_i]
+                    p_b, r_b = rad_samples[s_i + 1]
+                    if (r_a - d_req) * (r_b - d_req) <= 0.0:
+                        lo_p, hi_p = p_a, p_b
+                        f_lo = r_a - d_req
+                        for _ in range(24):
+                            mid_p = 0.5 * (lo_p + hi_p)
+                            f_mid = math.hypot(*_eval_cyc_polar(mid_p)[:2]) - d_req
+                            if f_lo * f_mid <= 0.0:
+                                hi_p = mid_p
+                            else:
+                                lo_p = mid_p
+                                f_lo = f_mid
+                        best_phi = 0.5 * (lo_p + hi_p)
+                        break
+                phi_m = best_phi
+                epi_dist_resolved = d_req
+
+            mx, my, cx_m, cy_m, ncx, ncy = _eval_cyc_polar(phi_m)
+            if epi_dist_resolved is not None:
+                ang_m_pt = math.atan2(my, mx)
+                _emit_arc_lines(projections_2d, 0.0, 0.0, epi_dist_resolved, ang_m_pt - 0.16, ang_m_pt + 0.16, step=4, style="construction", color="#EA580C", segs=8)
+                projections_2d.append(Projection2DElement(kind="line", view="front", data={"start": [0.0, 0.0], "end": [round(mx, 3), round(my, 3)], "style": "projector", "color": "#EA580C"}, step=4))
+            if math.hypot(mx - ncx, my - ncy) < 1e-4:
+                rad_out = (ncx, ncy) if math.hypot(ncx, ncy) > 1e-4 else (1.0, 0.0)
+                norm_vec = (-rad_out[1], rad_out[0])
+                cpt_arg = None
+            else:
+                norm_vec = (mx - ncx, my - ncy)
+                cpt_arg = (ncx, ncy)
+            emit_tangent_and_normal(
                 projections_2d, points, lines,
                 pt_m=(mx, my),
-                normal_vec=(mx - ncx, my - ncy),
+                normal_vec=norm_vec,
                 step=4,
                 norm_len=max(18.0, r * 1.0),
                 tan_len=max(20.0, r * 1.15),
-                pt_contact=(ncx, ncy),
+                pt_contact=cpt_arg,
+                normal_label=epi_tan_lbl,
+                show_point_marker=show_epi_m,
             )
 
         from fractions import Fraction
@@ -809,15 +848,24 @@ def solve_engineering_curve(
             ),
         ]
         if show_tangent_normal:
+            desc_epi_tn = (
+                f"Locate instantaneous contact center N on the directing circle below C{tangent_point_index}; join N-P{tangent_point_index} for Normal and draw perpendicular T-T' for Tangent at P{tangent_point_index}."
+                if tangent_point_index is not None
+                else (
+                    f"With O as center and radius {epi_dist_resolved:g} mm, cut the curve at point M; strike arc radius r={r:g} mm from M to center locus, project to O for contact N, join N-M (Normal) and draw T-T' ⟂ N-M (Tangent)."
+                    if epi_dist_resolved is not None
+                    else "With M as center and radius r (or rolling contact), cut rolling-center arc to locate contact normal N on directing circle; join N-M for Normal and perpendicular T-T' for Tangent."
+                )
+            )
             steps.append(
                 ConstructionStep(
                     step=4,
-                    title="Construct Normal & Tangent at Curve Point M",
-                    description="With M as center and radius r (or rolling contact), cut rolling-center arc to locate contact normal N on directing circle; join N-M for Normal and perpendicular T-T' for Tangent.",
+                    title=f"Construct Normal & Tangent at {epi_tan_lbl}" if tangent_point_index is not None else "Construct Normal & Tangent at Curve Point M",
+                    description=desc_epi_tn,
                     why_required="Applies the instantaneous center of rotation theorem.",
-                    angle_deg="90° (N-M ⟂ T-T')",
+                    angle_deg="90° (NORMAL ⟂ TANGENT)",
                     from_point="N",
-                    to_point="M",
+                    to_point=epi_tan_lbl,
                 )
             )
         given_text = f"Curve: {curve_pretty} ({rolling_side}); Generating radius r = {r:g} mm; Directing radius R = {R:g} mm; Point offset d = {d_pt:g} mm; Turns = {turns_val:g}; Divisions = {n_div}."
@@ -854,17 +902,44 @@ def solve_engineering_curve(
             projections_2d.append(Projection2DElement(kind="point", view="front", data={"pos": [px, py], "label": f"P{k}", "color": "#34d399"}, step=2))
 
         if show_tangent_normal:
-            # Exact Tangent & Normal at t_m = 0.65 * 2*pi: Normal is radius-tangent vector from base circle point B_m to M!
-            t_m = 2.0 * math.pi * turns_val * 0.65
+            # Exact Tangent & Normal: resolve by center distance D (>= r), P_k division point, or interior t_m
+            t_max_inv = 2.0 * math.pi * turns_val
+            t_m = t_max_inv * 0.65
+            inv_tan_lbl = "M"
+            show_inv_m = True
+            inv_dist_resolved: Optional[float] = None
+            if tangent_point_index is not None:
+                idx_req = int(tangent_point_index)
+                if not (1 <= idx_req <= n_div):
+                    raise ValueError(f"Requested point P{idx_req} is outside [P1..P{n_div}].")
+                t_m = t_max_inv * (idx_req / n_div)
+                inv_tan_lbl = f"P{idx_req}"
+                show_inv_m = False
+            elif tangent_distance_mm is not None:
+                d_req = float(tangent_distance_mm)
+                r_max_inv = r * math.sqrt(1.0 + t_max_inv * t_max_inv)
+                if d_req < r - 0.1 or d_req > r_max_inv + 0.5:
+                    raise ValueError(
+                        f"Requested distance {d_req:g} mm from circle center O is outside involute radial range [{r:g}, {r_max_inv:.1f}] mm."
+                    )
+                t_m = math.sqrt(max(0.0, (d_req / r) ** 2 - 1.0))
+                inv_dist_resolved = d_req
+
             bx_m, by_m = r * math.cos(t_m), r * math.sin(t_m)
             mx = r * (math.cos(t_m) + t_m * math.sin(t_m))
             my = r * (math.sin(t_m) - t_m * math.cos(t_m))
-            _emit_tangent_and_normal(
+            if inv_dist_resolved is not None:
+                projections_2d.append(
+                    Projection2DElement(kind="line", view="front", data={"start": [0.0, 0.0], "end": [round(mx, 3), round(my, 3)], "style": "projector", "color": "#EA580C"}, step=4)
+                )
+            emit_tangent_and_normal(
                 projections_2d, points, lines,
                 pt_m=(mx, my),
                 normal_vec=(mx - bx_m, my - by_m),
                 step=4,
                 pt_contact=(bx_m, by_m),
+                normal_label=inv_tan_lbl,
+                show_point_marker=show_inv_m,
             )
 
         calculations = [
@@ -879,7 +954,16 @@ def solve_engineering_curve(
             ConstructionStep(step=3, title=f"Plot P1..P{n_div} & Join Smooth Involute", description=f"Connect P1..P{n_div} cleanly with a bold French curve.", from_point="0", to_point=f"P{n_div}"),
         ]
         if show_tangent_normal:
-            steps.append(ConstructionStep(step=4, title="Construct Normal & Tangent at Curve Point M", description="Draw tangent from M directly touching the base circle at N (this tangent line IS the Normal M-N); draw T-T' perpendicular to M-N.", from_point="N", to_point="M"))
+            desc_inv_tn = (
+                f"From point P{tangent_point_index} draw tangent to base circle at N (Normal N-P{tangent_point_index}) and perpendicular T-T' (Tangent)."
+                if tangent_point_index is not None
+                else (
+                    f"With O as center and radius {inv_dist_resolved:g} mm strike arc cutting involute at M; join O-M, bisect O-M to draw semicircle cutting base circle at N -> join N-M (Normal) and draw perpendicular T-T' (Tangent)."
+                    if inv_dist_resolved is not None
+                    else "Draw tangent from M directly touching the base circle at N (this tangent line IS the Normal M-N); draw T-T' perpendicular to M-N."
+                )
+            )
+            steps.append(ConstructionStep(step=4, title=f"Construct Normal & Tangent at {inv_tan_lbl}", description=desc_inv_tn, angle_deg="90° (NORMAL ⟂ TANGENT)", from_point="N", to_point=inv_tan_lbl))
         given_text = f"Involute of a circular disk/cylinder of radius r = {r:g} mm ({turns_val:g} turn)."
         concept_text = "As a taut string of length L = 2πr unwinds from a circle without slipping, each unwound point P lies along the tangent at unwrapped arc angle t: x = r(cos t + t sin t), y = r(sin t - t cos t)."
         intermediate_info = "12 radial rays O-1..12, perpendicular tangent segments of lengths k*(2πr/12), base contact normal M-N."
@@ -939,19 +1023,21 @@ def solve_engineering_curve(
         for pt in pts_2d:
             pts_3d.append([pt[0], 0.0, pt[1]])
 
-        # Tangent & Normal on final arc centered at poly_pts[-1]
-        piv_last = poly_pts[-1]
-        prev_last = poly_pts[-2]
-        a_mid = math.atan2(piv_last[1] - prev_last[1], piv_last[0] - prev_last[0]) + 0.5 * ext_ang
-        mx = piv_last[0] + (n * s_len) * math.cos(a_mid)
-        my = piv_last[1] + (n * s_len) * math.sin(a_mid)
-        _emit_tangent_and_normal(
-            projections_2d, points, lines,
-            pt_m=(mx, my),
-            normal_vec=(mx - piv_last[0], my - piv_last[1]),
-            step=4,
-            pt_contact=(piv_last[0], piv_last[1]),
-        )
+        if show_tangent_normal:
+            # Tangent & Normal on selected arc (tangent_point_index k -> arc k-1) or final arc centered at poly_pts[-1]
+            arc_idx = (max(0, min(n - 1, int(tangent_point_index) - 1))) if tangent_point_index is not None else (n - 1)
+            piv_last = poly_pts[arc_idx]
+            prev_last = poly_pts[(arc_idx - 1) % n]
+            a_mid = math.atan2(piv_last[1] - prev_last[1], piv_last[0] - prev_last[0]) + 0.5 * ext_ang
+            mx = piv_last[0] + ((arc_idx + 1) * s_len) * math.cos(a_mid)
+            my = piv_last[1] + ((arc_idx + 1) * s_len) * math.sin(a_mid)
+            emit_tangent_and_normal(
+                projections_2d, points, lines,
+                pt_m=(mx, my),
+                normal_vec=(mx - piv_last[0], my - piv_last[1]),
+                step=4,
+                pt_contact=(piv_last[0], piv_last[1]),
+            )
 
         calculations = [
             CalculationResult(label="Polygon Sides (n)", value=str(n), unit=""),
@@ -964,8 +1050,11 @@ def solve_engineering_curve(
             ConstructionStep(step=1, title=f"Construct {poly_names.get(n, f'{n}-Sided Polygon')} (Side = {s_len:g} mm)", description=f"Draw regular {n}-sided polygon of side {s_len:g} mm and label vertices 1..{n}."),
             ConstructionStep(step=2, title="Extend All Polygon Sides Tangentially", description=f"Extend sides outward and set successive unwrapped radii s, 2s, ..., {n}s (= {n * s_len:g} mm)."),
             ConstructionStep(step=3, title="Swing Consecutive Circular Arcs Centered at Corners 1..n", description="Using each corner k as center and radius k×s, strike circular arcs joining seamlessly from P1 to Pn."),
-            ConstructionStep(step=4, title="Draw Normal & Tangent at Curve Point M", description="Join M to the active corner pivot for Normal M-N and erect perpendicular Tangent T-T'."),
         ]
+        if show_tangent_normal:
+            steps.append(ConstructionStep(step=4, title="Draw Normal & Tangent at Curve Point M", description="Join M to the active corner pivot for Normal M-N and erect perpendicular Tangent T-T'."))
+        else:
+            tangent_normal_step = 3
         given_text = f"Involute of a {poly_names.get(n, f'{n}-sided regular polygon')} of side length s = {s_len:g} mm."
         concept_text = "Unwrapping a taut string from a polygon traces a chain of smooth circular arcs, each centered at the releasing corner k with exact radius k × side."
         intermediate_info = f"Polygon corners 1..{n}, tangential edge extensions, circular arcs of radii 1s..{n}s."
@@ -1002,16 +1091,57 @@ def solve_engineering_curve(
             projections_2d.append(Projection2DElement(kind="point", view="front", data={"pos": pts_2d[idx_p], "label": f"P{k}", "color": "#34d399"}, step=2))
         projections_2d.append(Projection2DElement(kind="point", view="front", data={"pos": [0.0, 0.0], "label": "O", "color": "#fbbf24"}, step=1))
 
-        # Analytical polar tangent & normal at index = 65% along curve
-        im = max(2, min(segs - 2, int(segs * 0.65)))
-        tx_dir = pts_2d[im + 1][0] - pts_2d[im - 1][0]
-        ty_dir = pts_2d[im + 1][1] - pts_2d[im - 1][1]
-        _emit_tangent_and_normal(
-            projections_2d, points, lines,
-            pt_m=(pts_2d[im][0], pts_2d[im][1]),
-            normal_vec=(ty_dir, -tx_dir),
-            step=4,
-        )
+        if show_tangent_normal:
+            # Exact polar subnormal construction at P_k, distance from pole O, or 65% along spiral
+            if tangent_point_index is not None:
+                idx_req = max(1, min(12, int(tangent_point_index)))
+                im = max(1, min(segs - 1, int(round(segs * idx_req / 12.0))))
+                sp_tan_lbl = f"P{idx_req}"
+                show_sp_m = False
+            elif tangent_distance_mm is not None:
+                d_req = float(tangent_distance_mm)
+                rad_list = [math.hypot(pt[0], pt[1]) for pt in pts_2d]
+                r_lo_sp, r_hi_sp = min(rad_list), max(rad_list)
+                if d_req < r_lo_sp - 0.5 or d_req > r_hi_sp + 0.5:
+                    raise ValueError(
+                        f"Requested radius {d_req:g} mm from pole O is outside spiral radial span [{r_lo_sp:.1f}, {r_hi_sp:.1f}] mm."
+                    )
+                im = min(range(1, segs), key=lambda ii: abs(rad_list[ii] - d_req))
+                sp_tan_lbl = "M"
+                show_sp_m = True
+            else:
+                im = max(2, min(segs - 2, int(segs * 0.65)))
+                sp_tan_lbl = "M"
+                show_sp_m = True
+
+            if curve_type == "archimedean_spiral":
+                t_sp = max_t * (im / segs)
+                r_sp = r_max_arg * (t_sp / max_t)
+                dr_sp = r_max_arg / max_t
+            elif curve_type == "logarithmic_spiral":
+                t_sp = max_t * (im / segs)
+                r_sp = (r * 0.45) * math.exp(0.24 * t_sp)
+                dr_sp = 0.24 * r_sp
+            else:
+                t0 = math.pi / 6.0
+                t_sp = t0 + max_t * (im / segs)
+                a_const = r * (math.pi / 3.0)
+                r_sp = a_const / t_sp
+                dr_sp = -a_const / (t_sp * t_sp)
+            mx_sp, my_sp = r_sp * math.cos(t_sp), r_sp * math.sin(t_sp)
+            # Polar subnormal point N on perpendicular to radius vector O-M: O->N = dr/dθ * (-sinθ, cosθ)
+            nsub_x = -dr_sp * math.sin(t_sp)
+            nsub_y = dr_sp * math.cos(t_sp)
+            emit_tangent_and_normal(
+                projections_2d, points, lines,
+                pt_m=(mx_sp, my_sp),
+                normal_vec=(mx_sp - nsub_x, my_sp - nsub_y),
+                step=4,
+                pt_contact=(nsub_x, nsub_y),
+                normal_label=sp_tan_lbl,
+                show_point_marker=show_sp_m,
+                aux_rays=[((0.0, 0.0), (mx_sp, my_sp)), ((0.0, 0.0), (nsub_x, nsub_y))],
+            )
 
         pretty = curve_type.replace("_", " ").title()
         calculations = [
@@ -1023,8 +1153,11 @@ def solve_engineering_curve(
             ConstructionStep(step=1, title="Establish Pole O & Initial Axis Line", description="Mark pole O and draw horizontal reference ray O-X."),
             ConstructionStep(step=2, title="Divide Circle into 12 Equi-Angular Vectors", description="Draw 12 radial rays at 30° intervals and mark computed radius distances r(θ) = P1..P12."),
             ConstructionStep(step=3, title=f"Plot & Join Smooth {pretty}", description="Join pole/starting vector through P1..P12 cleanly using a French curve."),
-            ConstructionStep(step=4, title="Construct Normal & Tangent at Curve Point M", description="Compute polar subnormal perpendicular to radius vector O-M to construct Normal and Tangent."),
         ]
+        if show_tangent_normal:
+            steps.append(ConstructionStep(step=4, title="Construct Normal & Tangent Using Polar Subnormal", description="Draw polar subnormal O-N perpendicular to radius vector O-M; join N-M for Normal and erect perpendicular T-T' for Tangent."))
+        else:
+            tangent_normal_step = 3
         given_text = f"{pretty} with base radius parameter r = {r:g} mm over {turns_val:g} convolution(s)."
         concept_text = "Archimedean spiral increases radius linearly with angle (r = aθ); Logarithmic spiral grows exponentially (r = r0 e^(bθ)); Hyperbolic spiral satisfies r·θ = constant."
         intermediate_info = "12 polar rays at 30° spacing, progressive radius intercepts P1..P12."
@@ -1110,10 +1243,13 @@ def solve_engineering_curve(
                 pts_3d.append([round(x, 3), 0.0, round(y, 3)])
             projections_2d.append(Projection2DElement(kind="line", view="front", data={"start": [-span, 0.0], "end": [span, 0.0], "style": "dash_dot", "color": "#94a3b8"}, step=1))
             projections_2d.append(Projection2DElement(kind="point", view="front", data={"pos": [0.0, 0.0], "label": "V", "color": "#fbbf24"}, step=1))
-            mx = span * 0.55
-            my = a_cat * (math.cosh(mx / a_cat) - 1.0)
-            slope = math.sinh(mx / a_cat)
-            _emit_tangent_and_normal(projections_2d, points, lines, (mx, my), (slope, -1.0), step=4)
+            if show_tangent_normal:
+                mx = span * 0.55
+                my = a_cat * (math.cosh(mx / a_cat) - 1.0)
+                slope = math.sinh(mx / a_cat)
+                emit_tangent_and_normal(projections_2d, points, lines, (mx, my), (slope, -1.0), step=4)
+            else:
+                tangent_normal_step = 3
             calculations = [
                 CalculationResult(label="Catenary Parameter (a)", value=f"{a_cat:.2f}", unit="mm"),
                 CalculationResult(label="Half-Span (X)", value=f"{span:.2f}", unit="mm"),
@@ -1170,9 +1306,18 @@ def solve_engineering_curve(
         if not steps:
             steps = [
                 ConstructionStep(step=1, title="Draw Enclosing Datum & Axes", description="Construct reference axes and generating envelope."),
-                ConstructionStep(step=2, title="Compute Locus Stations & Normals", description="Locate intermediate geometric points across the parameter interval."),
+                ConstructionStep(step=2, title="Compute Locus Stations & Projectors", description="Locate intermediate geometric points across the parameter interval."),
                 ConstructionStep(step=3, title=f"Plot & Join Smooth {title.split(' (')[0]}", description="Connect points smoothly using an HB French curve."),
             ]
+            if show_tangent_normal and curve_type in ("evolute", "lissajous") and len(pts_2d) >= 12:
+                im = max(2, min(len(pts_2d) - 3, int(len(pts_2d) * 0.35)))
+                tx_d = pts_2d[im + 1][0] - pts_2d[im - 1][0]
+                ty_d = pts_2d[im + 1][1] - pts_2d[im - 1][1]
+                emit_tangent_and_normal(projections_2d, points, lines, (pts_2d[im][0], pts_2d[im][1]), (ty_d, -tx_d), step=4)
+                tangent_normal_step = 4
+                steps.append(ConstructionStep(step=4, title="Construct Normal & Tangent at Curve Point M", description="Draw Tangent T-T' along instantaneous curve direction at M and erect perpendicular Normal (90°)."))
+            elif curve_type == "catenary" and show_tangent_normal:
+                steps.append(ConstructionStep(step=4, title="Construct Normal & Tangent at Curve Point M", description="Draw Tangent T-T' matching catenary slope dy/dx = sinh(x/a) at M and erect perpendicular Normal (90°)."))
         intermediate_info = "Parametric datum lines, generating envelope, and sample tangents/normals."
         common_mistake = "Omitting key cusp points or bounding reference geometry."
 

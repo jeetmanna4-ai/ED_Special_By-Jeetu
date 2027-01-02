@@ -157,6 +157,15 @@ export interface GeometrySolution {
     exam_answer?: string;
     parameter_provenance?: Record<string, ParameterProvenanceItem>;
     animation_3d?: Record<string, unknown>;
+    assumptions?: string;
+    verification_report?: {
+      status: string;
+      checks_passed: number;
+      checks_total: number;
+      max_error_mm: number;
+      laws_verified?: string[];
+      audit_checklist?: Record<string, boolean>;
+    };
   };
   validated: boolean;
   warnings: string[];

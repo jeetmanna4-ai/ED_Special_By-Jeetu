@@ -1533,6 +1533,13 @@ export function StudioWorkspace({
                       <ParamNumber label="Eccentricity" value={Number(params.eccentricity ?? 1.5)} onChange={(v) => updateParam("eccentricity", v)} />
                     </>
                   )}
+                  <ParamSelect
+                    label="Tangent & Normal"
+                    value={params.show_tangent_normal === true ? "show" : "hide"}
+                    options={["show", "hide"]}
+                    optionLabels={{ show: "Show (T & N)", hide: "Hide Unless Asked" }}
+                    onChange={(v) => updateParam("show_tangent_normal", v === "show")}
+                  />
                 </>
               )}
 
@@ -2499,6 +2506,21 @@ export function StudioWorkspace({
                   </div>
                 )}
 
+                {solution.explanation?.assumptions && (
+                  <div className="px-2.5 py-1.5 rounded bg-[#F8FAFC] border border-[#E2E8F0] text-[10px] text-[#334155]">
+                    <span className="font-mono font-semibold text-[#0F172A]">Assumptions: </span>
+                    <span>{solution.explanation.assumptions}</span>
+                  </div>
+                )}
+
+                {solution.explanation?.verification_report && (
+                  <div className="px-2.5 py-1.5 rounded bg-[#ECFDF5] border border-[#A7F3D0] text-[10px] font-mono text-[#065F46]">
+                    <div className="font-semibold">
+                      Construction Audit: {solution.explanation.verification_report.checks_passed}/{solution.explanation.verification_report.checks_total} verified (max err {solution.explanation.verification_report.max_error_mm} mm)
+                    </div>
+                  </div>
+                )}
+
                 <div>
                   <div className="text-[10px] font-mono uppercase tracking-wider text-[#475569] mb-1">
                     Given Parameters
@@ -2611,6 +2633,7 @@ function buildGivenDataRows(
       raw === "" ||
       [
         "rf_derivation",
+        "parameter_provenance",
         "label_start",
         "label_end",
         "drawing_scale_num",

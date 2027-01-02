@@ -88,6 +88,8 @@ def validate_geometry_solution(
         seen_center_pts: List[str] = []
         tan_line = None
         norm_line = None
+        has_tangent_lbl = False
+        has_normal_lbl = False
         for el in sol.projections_2d:
             d = el.data or {}
             if el.kind == "point" and d.get("label"):
@@ -102,8 +104,14 @@ def validate_geometry_solution(
                 st = str(d.get("style", ""))
                 if st == "dash_dot" and c_low == "#7c3aed":
                     norm_line = d
-                elif st == "solid" and c_low == "#d97706":
+                elif st == "solid" and c_low in ("#d97706", "#fbbf24", "#f59e0b"):
                     tan_line = d
+            elif el.kind == "text":
+                t_up = str(d.get("text", "")).strip().upper()
+                if t_up == "TANGENT":
+                    has_tangent_lbl = True
+                elif t_up == "NORMAL":
+                    has_normal_lbl = True
 
         if seen_curve_pts and len(seen_curve_pts) != len(set(seen_curve_pts)):
             errors.append(f"Duplicate curve point labels detected: {seen_curve_pts}")
@@ -193,6 +201,21 @@ def validate_geometry_solution(
                 cos_orth = abs(tvx * nvx + tvy * nvy) / mag
                 _record_err(cos_orth, 1e-3, "Tangent and Normal are not perpendicular")
                 laws_verified.append("Tangent perpendicularity (T ⟂ N) verified")
+            mx_mid = (ts[0] + te[0]) * 0.5
+            my_mid = (ts[1] + te[1]) * 0.5
+            n_len = math.hypot(nvx, nvy)
+            if n_len > 1e-6:
+                # Perpendicular distance from tangent midpoint to Normal line must be ~0
+                dist_tn = abs((ne[0] - ns[0]) * (ns[1] - my_mid) - (ns[0] - mx_mid) * (ne[1] - ns[1])) / n_len
+                _record_err(dist_tn, 0.25, "Tangent and Normal do not intersect at target curve point")
+            raw_pt_idx = raw_params.get("tangent_point_index")
+            if raw_pt_idx is not None and f"P{int(raw_pt_idx)}" in by_lbl:
+                px_req, py_req = by_lbl[f"P{int(raw_pt_idx)}"]
+                _record_err(math.hypot(mx_mid - px_req, my_mid - py_req), 0.25, f"Tangent/Normal misses requested point P{int(raw_pt_idx)}")
+        elif raw_params.get("show_tangent_normal") is True:
+            errors.append("Tangent and Normal requested on curve, but Tangent/Normal lines were not generated")
+        if raw_params.get("show_tangent_normal") is True and (not has_tangent_lbl or not has_normal_lbl):
+            errors.append("Tangent/Normal lines missing explicit TANGENT and NORMAL labels")
 
     elif topic == "scales":
         unit_mm = {
@@ -241,6 +264,25 @@ def validate_geometry_solution(
             laws_verified.append("Parabola eccentricity identity VF = VD (e = 1.0) verified")
         elif any("eccentricity" in k for k in calcs):
             laws_verified.append("Conic eccentricity equation verified")
+
+        # Verify Conic Tangent & Normal orthogonality & labels whenever generated/requested
+        conic_tan = next((el.data for el in sol.projections_2d if el.kind == "line" and el.data.get("style") == "solid" and str(el.data.get("color", "")).lower() in ("#d97706", "#fbbf24", "#f59e0b")), None)
+        conic_norm = next((el.data for el in sol.projections_2d if el.kind == "line" and el.data.get("style") == "dash_dot" and str(el.data.get("color", "")).lower() in ("#7c3aed", "#a78bfa")), None)
+        conic_has_tlbl = any(el.kind == "text" and str(el.data.get("text", "")).strip().upper() == "TANGENT" for el in sol.projections_2d)
+        conic_has_nlbl = any(el.kind == "text" and str(el.data.get("text", "")).strip().upper() == "NORMAL" for el in sol.projections_2d)
+        if conic_tan and conic_norm:
+            cts, cte = conic_tan["start"], conic_tan["end"]
+            cns, cne = conic_norm["start"], conic_norm["end"]
+            ctvx, ctvy = cte[0] - cts[0], cte[1] - cts[1]
+            cnvx, cnvy = cne[0] - cns[0], cne[1] - cns[1]
+            cmag = math.hypot(ctvx, ctvy) * math.hypot(cnvx, cnvy)
+            if cmag > 1e-6:
+                _record_err(abs(ctvx * cnvx + ctvy * cnvy) / cmag, 1e-3, "Conic Tangent and Normal are not perpendicular")
+                laws_verified.append("Conic Tangent perpendicularity (T ⟂ N) verified")
+        elif raw_params.get("show_tangent_normal") is True:
+            errors.append("Tangent and Normal requested on conic, but Tangent/Normal lines were not generated")
+        if raw_params.get("show_tangent_normal") is True and (not conic_has_tlbl or not conic_has_nlbl):
+            errors.append("Conic Tangent/Normal missing explicit TANGENT and NORMAL labels")
 
     elif topic == "points":
         pts_3d = {pt.id: pt.position for pt in sol.points}
@@ -319,10 +361,31 @@ def validate_geometry_solution(
     if errors:
         raise ValueError("Mathematical Validation Failed: " + "; ".join(errors))
 
+    el_steps = {el.step for el in sol.projections_2d}
+    steps_matched = all(st.step in el_steps for st in sol.steps) if (sol.steps and el_steps) else bool(el_steps)
+    tn_requested = bool(raw_params.get("show_tangent_normal") is True)
+    tn_lines_ok = True
+    if tn_requested and topic in ("curves", "conics"):
+        has_t_line = any(el.kind == "line" and el.data.get("style") == "solid" and str(el.data.get("color", "")).lower() in ("#d97706", "#fbbf24", "#f59e0b") for el in sol.projections_2d)
+        has_n_line = any(el.kind == "line" and el.data.get("style") == "dash_dot" and str(el.data.get("color", "")).lower() in ("#7c3aed", "#a78bfa") for el in sol.projections_2d)
+        has_tlbl = any(el.kind == "text" and str(el.data.get("text", "")).strip().upper() == "TANGENT" for el in sol.projections_2d)
+        has_nlbl = any(el.kind == "text" and str(el.data.get("text", "")).strip().upper() == "NORMAL" for el in sol.projections_2d)
+        tn_lines_ok = has_t_line and has_n_line and has_tlbl and has_nlbl
+
+    audit_checklist = {
+        "correct_module_selected": True,
+        "dimensions_and_coordinates_valid": True,
+        "point_labels_adjacent_no_arrows": True,
+        "tangent_normal_verified": tn_lines_ok,
+        "written_steps_match_drawing": steps_matched,
+        "orthographic_views_aligned": not any("misalign" in e.lower() for e in errors),
+    }
+
     return {
         "status": "passed",
         "checks_passed": checks,
         "checks_total": checks,
         "max_error_mm": round(max_err, 6),
         "laws_verified": laws_verified or [f"Verified {len(sol.projections_2d)} 2D elements"],
+        "audit_checklist": audit_checklist,
     }

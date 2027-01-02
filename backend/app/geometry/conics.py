@@ -9,7 +9,7 @@ Tangent & Normal / Tangent Envelope construction, and exact construction points.
 """
 
 import math
-from typing import Literal, List
+from typing import Literal, List, Optional
 from .schemas import (
     GeometrySolution,
     GeometryPoint,
@@ -18,7 +18,7 @@ from .schemas import (
     ConstructionStep,
     CalculationResult,
 )
-from .core import circle_points_2d
+from .core import circle_points_2d, emit_tangent_and_normal
 
 
 def solve_conic_section(
@@ -41,7 +41,11 @@ def solve_conic_section(
     height: float = 60.0,
     point_x: float = 35.0,
     point_y: float = 25.0,
+    show_tangent_normal: Optional[bool] = None,
+    tangent_point_index: Optional[int] = None,
+    tangent_distance_mm: Optional[float] = None,
 ) -> GeometrySolution:
+    wants_tn = (method != "tangent_method") if show_tangent_normal is None else bool(show_tangent_normal)
     instruments = ["Drawing Board & T-Square", "Compass", "French Curve", "Scale (mm)", "2H & HB Pencils"]
     points: List[GeometryPoint] = []
     lines: List[GeometryLine] = []
@@ -284,17 +288,53 @@ def solve_conic_section(
             projections_2d.append(Projection2DElement(kind="line", view="front", data={"start": curve_pts[i], "end": curve_pts[i + 1], "style": "solid", "color": "#38bdf8"}, step=8))
             lines.append(GeometryLine(id=f"el_{i}", start=[curve_pts[i][0], 0.0, curve_pts[i][1]], end=[curve_pts[i+1][0], 0.0, curve_pts[i+1][1]], color="#38bdf8", thickness=2.4, step=8))
 
-        # Tangent & Normal at theta = 45°
-        t_ang = math.radians(45.0)
-        tx, ty = a * math.cos(t_ang), b * math.sin(t_ang)
-        # Tangent direction: (-a sin t, b cos t), Normal direction: (b cos t, a sin t)
-        tdx, tdy = -a * math.sin(t_ang), b * math.cos(t_ang)
-        tlen = math.hypot(tdx, tdy) or 1.0
-        utx, uty = (tdx / tlen) * 28.0, (tdy / tlen) * 28.0
-        unx, uny = (-tdy / tlen) * 22.0, (tdx / tlen) * 22.0
-        projections_2d.append(Projection2DElement(kind="line", view="front", data={"start": [tx - utx, ty - uty], "end": [tx + utx, ty + uty], "style": "solid", "color": "#fbbf24"}, step=9))
-        projections_2d.append(Projection2DElement(kind="line", view="front", data={"start": [tx - unx, ty - uny], "end": [tx + unx, ty + uny], "style": "dash_dot", "color": "#a78bfa"}, step=9))
         projections_2d.append(Projection2DElement(kind="dimension", view="front", data={"start": [-a, 0.0], "end": [a, 0.0], "label": f"Major = {major_axis:.0f} mm", "offset": b + 16}, step=9))
+        el_tan_step_title = "Add Dimensions & Key Labels"
+        el_tan_step_desc = "Dimension Major Axis AB, Minor Axis CD, and verify Foci F1 and F2."
+        if wants_tn:
+            t_ang = math.radians(45.0)
+            el_pt_lbl = "M"
+            show_el_m = True
+            if tangent_point_index is not None:
+                if method in ("concentric_circle", "trammel"):
+                    idx_r = max(1, min(12, int(tangent_point_index)))
+                    t_ang = (idx_r - 1) * (math.pi / 6.0)
+                    el_pt_lbl = f"P{idx_r}"
+                    show_el_m = False
+                elif method == "arcs_of_circles":
+                    t_seq = [-0.75, -0.50, -0.25, 0.25, 0.50, 0.75]
+                    idx_r = max(1, min(6, int(tangent_point_index)))
+                    t_ang = math.acos(t_seq[idx_r - 1])
+                    el_pt_lbl = f"P{idx_r}"
+                    show_el_m = False
+            elif tangent_distance_mm is not None:
+                d_req = float(tangent_distance_mm)
+                if d_req <= b:
+                    t_ang = math.asin(max(-1.0, min(1.0, d_req / max(1e-3, b))))
+                elif d_req <= a:
+                    t_ang = math.acos(max(-1.0, min(1.0, d_req / max(1e-3, a))))
+            tx_pt, ty_pt = a * math.cos(t_ang), b * math.sin(t_ang)
+            f1_pt, f2_pt = (-c, 0.0), (c, 0.0)
+            u1x, u1y = (f1_pt[0] - tx_pt), (f1_pt[1] - ty_pt)
+            u2x, u2y = (f2_pt[0] - tx_pt), (f2_pt[1] - ty_pt)
+            m1, m2 = math.hypot(u1x, u1y) or 1.0, math.hypot(u2x, u2y) or 1.0
+            bis_x, bis_y = u1x / m1 + u2x / m2, u1y / m1 + u2y / m2
+            if math.hypot(bis_x, bis_y) < 1e-4:
+                bis_x, bis_y = -(b * math.cos(t_ang)), -(a * math.sin(t_ang))
+            emit_tangent_and_normal(
+                projections_2d, points, lines,
+                pt_m=(tx_pt, ty_pt),
+                normal_vec=(-bis_x, -bis_y),
+                step=9,
+                norm_len=24.0,
+                tan_len=28.0,
+                normal_label=el_pt_lbl,
+                show_point_marker=show_el_m,
+                id_prefix="conic_el",
+                aux_rays=[(f1_pt, (tx_pt, ty_pt)), (f2_pt, (tx_pt, ty_pt))],
+            )
+            el_tan_step_title = f"Construct Normal, Tangent at {el_pt_lbl} & Dimensions"
+            el_tan_step_desc = f"Join {el_pt_lbl} to foci F1 and F2; bisect angle F1-{el_pt_lbl}-F2 to draw NORMAL and erect perpendicular TANGENT (90°), then dimension axes."
 
         if method == "arcs_of_circles":
             steps = [
@@ -306,7 +346,7 @@ def solve_conic_section(
                 ConstructionStep(step=6, title="Swing Intersecting Arcs From F1 and F2", description="With F1 and F2 as centers and radii A-1, B-1 (then A-2, B-2 and A-3, B-3), strike intersecting compass arcs above and below AB."),
                 ConstructionStep(step=7, title="Mark Ellipse Intersection Points", description="Label the symmetric arc intersection points P1..P6 above AB and P1'..P6' below AB."),
                 ConstructionStep(step=8, title="Join All Points With Smooth Curve", description="Connect A, P1..P3, C, P4..P6, B and bottom points P6'..P1', D cleanly with a French curve."),
-                ConstructionStep(step=9, title="Draw Tangent, Normal & Dimensions", description="Construct Tangent & Normal at 45° and label Major Axis, Minor Axis, and Foci F1/F2."),
+                ConstructionStep(step=9, title=el_tan_step_title, description=el_tan_step_desc),
             ]
         elif method == "rectangle":
             steps = [
@@ -318,7 +358,7 @@ def solve_conic_section(
                 ConstructionStep(step=6, title="Draw Intersecting Projecting Rays", description="Draw rays from C and D through division points to intersect inside PQRS."),
                 ConstructionStep(step=7, title="Mark Ellipse Intersection Points", description="Mark curve points where corresponding construction rays intersect."),
                 ConstructionStep(step=8, title="Join Points With Smooth Curve", description="Connect all plotted points smoothly using a French curve."),
-                ConstructionStep(step=9, title="Draw Tangent, Normal & Dimensions", description="Construct Tangent & Normal at 45° and add axis labels and dimensions."),
+                ConstructionStep(step=9, title=el_tan_step_title, description=el_tan_step_desc),
             ]
         elif method == "tangent_method":
             steps = [
@@ -330,7 +370,7 @@ def solve_conic_section(
                 ConstructionStep(step=6, title="Draw Tangent Envelope Lines Around PQRS", description="Construct conjugate tangent lines touching the ellipse perimeter at regular angular divisions inside PQRS."),
                 ConstructionStep(step=7, title="Mark Tangent Contact Points T1..T15", description="Label contact points where each tangent grazes the ellipse."),
                 ConstructionStep(step=8, title="Draw Smooth Ellipse Tangential to All Lines", description="Sketch the bold HB curve tangent to PQ, QR, RS, SP and every construction tangent line."),
-                ConstructionStep(step=9, title="Construct Normal & Tangent at 45° and Dimension Axes", description="Bisect external/internal angle F1-P-F2 to verify Tangent & Normal at 45° and add axis dimensions."),
+                ConstructionStep(step=9, title=el_tan_step_title, description=el_tan_step_desc),
             ]
         elif method == "trammel":
             steps = [
@@ -342,7 +382,7 @@ def solve_conic_section(
                 ConstructionStep(step=6, title="Plot Points P1..P11 Around Axes", description="Record trammel tracing points across all four quadrants."),
                 ConstructionStep(step=7, title="Verify Symmetry Across Axes", description="Check semi-major and semi-minor vertex intersections."),
                 ConstructionStep(step=8, title="Join Smooth Ellipse Curve", description="Draw a smooth HB ellipse through all plotted points with a French curve."),
-                ConstructionStep(step=9, title="Draw Tangent, Normal & Dimensions", description="Construct Tangent & Normal at 45° and label Major and Minor Axes."),
+                ConstructionStep(step=9, title=el_tan_step_title, description=el_tan_step_desc),
             ]
         elif method == "focus_directrix":
             steps = [
@@ -354,7 +394,7 @@ def solve_conic_section(
                 ConstructionStep(step=6, title="Draw Vertical Ordinates & Strike Arcs", description="Draw vertical ordinates across the major axis and strike compass arcs from F1."),
                 ConstructionStep(step=7, title="Mark Ellipse Points P1..P6", description="Mark curve intersections above and below the axis."),
                 ConstructionStep(step=8, title="Join Points With Smooth Curve", description="Connect all points smoothly using a French curve."),
-                ConstructionStep(step=9, title="Draw Tangent, Normal & Dimensions", description="Construct Tangent & Normal at 45° and dimension axes."),
+                ConstructionStep(step=9, title=el_tan_step_title, description=el_tan_step_desc),
             ]
         else:
             steps = [
@@ -366,7 +406,7 @@ def solve_conic_section(
                 ConstructionStep(step=6, title="Draw Vertical & Horizontal Projectors", description="Drop verticals from outer circle intersections and horizontals from inner circle intersections."),
                 ConstructionStep(step=7, title="Mark Ellipse Intersection Points", description="Mark points P1..P12 where corresponding projectors meet."),
                 ConstructionStep(step=8, title="Join Points With Smooth Curve", description="Connect all marked points cleanly using a French curve."),
-                ConstructionStep(step=9, title="Draw Tangent, Normal & Labels", description="Construct Tangent & Normal at 45° and label axes, foci F1/F2, and dimensions."),
+                ConstructionStep(step=9, title=el_tan_step_title, description=el_tan_step_desc),
             ]
         calculations = [
             CalculationResult(label="Semi-Major Axis (a)", value=f"{a:.2f}", unit="mm"),
@@ -450,6 +490,25 @@ def solve_conic_section(
                 ConstructionStep(step=4, title="Join Corresponding Pairs 1-1', 2-2', ..., 7-7'", description="Draw thin 2H straight construction lines joining 1 to 1', 2 to 2', up to 7 to 7'. Note that the middle line 4-4' touches vertex V horizontally.", why_required="Every straight line k-k' is an exact geometric tangent to the parabola."),
                 ConstructionStep(step=5, title="Sketch Smooth Parabola Tangential to All Construction Lines", description="Using a bold HB pencil and French curve, draw a smooth symmetric curve starting tangent to AC at A, grazing all envelope lines 1-1'..7-7' through vertex V, and ending tangent to CB at B.", why_required="Completes the parabola cleanly without needing focus or directrix."),
             ]
+            if wants_tn:
+                xm = -hw * 0.5
+                ym = height * (1.0 - (xm / hw) ** 2) - height / 2.0
+                t_sub = (0.0, y_vert + (y_vert - ym))
+                emit_tangent_and_normal(
+                    projections_2d, points, lines,
+                    pt_m=(xm, ym),
+                    normal_vec=(2.0 * height * xm / (hw * hw), 1.0),
+                    step=6,
+                    id_prefix="conic_par",
+                    aux_rays=[((xm, ym), (0.0, ym)), ((0.0, y_vert), t_sub), (t_sub, (xm, ym))],
+                )
+                steps.append(
+                    ConstructionStep(
+                        step=6,
+                        title="Construct Tangent & Normal at Curve Point M",
+                        description="Project M horizontally onto axis OV, measure equal distance above vertex V to locate subtangent T_sub; join T_sub-M for TANGENT and erect perpendicular NORMAL (90°).",
+                    )
+                )
             calculations = [
                 CalculationResult(label="Base Width (AB)", value=f"{base_width:.2f}", unit="mm"),
                 CalculationResult(label="Axis Height (OV)", value=f"{height:.2f}", unit="mm"),
@@ -511,27 +570,50 @@ def solve_conic_section(
                     projections_2d.append(Projection2DElement(kind="line", view="front", data={"start": [round(xk, 3), round(-yk - 6, 3)], "end": [round(xk, 3), round(yk + 6, 3)], "style": "projector", "color": "#64748b"}, step=3))
                     projections_2d.append(Projection2DElement(kind="point", view="front", data={"pos": [round(xk, 3), round(yk, 3)], "label": f"P{k}", "color": "#34d399"}, step=3))
                     projections_2d.append(Projection2DElement(kind="point", view="front", data={"pos": [round(xk, 3), round(-yk, 3)], "label": f"P{k}'", "color": "#34d399"}, step=3))
-                # Tangent & Normal at P3: slope dy/dx = d_fd / y_k
-                x_m = v_x + (span_x - p_foc) * 0.5
-                y_m = math.sqrt(max(1e-3, 2.0 * d_fd * (x_m - v_x)))
-                # Normal vector (y_m, -d_fd) or point F perpendicular method -> subnormal = d_fd
-                t_dx, t_dy = y_m, d_fd
-                t_len = math.hypot(t_dx, t_dy) or 1.0
-                utx, uty = (t_dx / t_len) * 26.0, (t_dy / t_len) * 26.0
-                unx, uny = (-t_dy / t_len) * 24.0, (t_dx / t_len) * 24.0
-                projections_2d.extend([
-                    Projection2DElement(kind="line", view="front", data={"start": [round(x_m - utx, 3), round(y_m - uty, 3)], "end": [round(x_m + utx, 3), round(y_m + uty, 3)], "style": "solid", "color": "#d97706"}, step=4),
-                    Projection2DElement(kind="line", view="front", data={"start": [round(x_m - unx, 3), round(y_m - uny, 3)], "end": [round(x_m + unx, 3), round(y_m + uny, 3)], "style": "dash_dot", "color": "#7c3aed"}, step=4),
-                ])
-                steps = [
-                    ConstructionStep(step=1, title=f"Draw Directrix DD' & Axis Through D", description=f"Draw vertical directrix DD' and horizontal principal axis perpendicular to DD' at D."),
-                    ConstructionStep(step=2, title=f"Mark Focus F ({d_fd:.1f} mm) & Vertex V Midpoint", description=f"Locate F at DF = {d_fd:.1f} mm from directrix; bisect DF at Vertex V so VF = VD = {p_foc:.2f} mm (e = 1.0)."),
-                    ConstructionStep(step=3, title="Draw Vertical Ordinates & Strike Arcs From F", description="Mark ordinates at x_k > V; with F as center and radius = x_k - dir_x, cut ordinate above and below axis at P1..P6."),
-                    ConstructionStep(step=4, title="Plot Smooth Parabola, Tangent & Normal", description="Join all intersection points with a smooth French curve and erect PF perpendicular at F to obtain Tangent & Normal."),
-                ]
                 for i in range(len(curve_pts) - 1):
                     projections_2d.append(Projection2DElement(kind="line", view="front", data={"start": curve_pts[i], "end": curve_pts[i + 1], "style": "solid", "color": "#38bdf8"}, step=4))
                     lines.append(GeometryLine(id=f"par_{i}", start=[curve_pts[i][0], 0.0, curve_pts[i][1]], end=[curve_pts[i+1][0], 0.0, curve_pts[i+1][1]], color="#38bdf8", thickness=2.4, step=4))
+                if wants_tn:
+                    if tangent_point_index is not None:
+                        idx_r = max(1, min(6, int(tangent_point_index)))
+                        x_m = v_x + (span_x - p_foc) * (idx_r / 6.0)
+                        par_m_lbl = f"P{idx_r}"
+                        show_par_m = False
+                    elif tangent_distance_mm is not None:
+                        d_req = max(p_foc + 1.0, float(tangent_distance_mm))
+                        x_m = dir_x + d_req
+                        par_m_lbl = "M"
+                        show_par_m = True
+                    else:
+                        x_m = v_x + (span_x - p_foc) * 0.5
+                        par_m_lbl = "M"
+                        show_par_m = True
+                    y_m = math.sqrt(max(1e-3, 2.0 * d_fd * (x_m - v_x)))
+                    y_tdir = ((x_m - f_x) * (f_x - dir_x)) / y_m
+                    tdir_pt = (dir_x, y_tdir)
+                    emit_tangent_and_normal(
+                        projections_2d, points, lines,
+                        pt_m=(x_m, y_m),
+                        normal_vec=(-(y_m - y_tdir), x_m - dir_x),
+                        step=4,
+                        normal_label=par_m_lbl,
+                        show_point_marker=show_par_m,
+                        id_prefix="conic_par_fd",
+                        aux_rays=[((f_x, 0.0), (x_m, y_m)), ((f_x, 0.0), tdir_pt), (tdir_pt, (x_m, y_m))],
+                    )
+                    steps = [
+                        ConstructionStep(step=1, title=f"Draw Directrix DD' & Axis Through D", description=f"Draw vertical directrix DD' and horizontal principal axis perpendicular to DD' at D."),
+                        ConstructionStep(step=2, title=f"Mark Focus F ({d_fd:.1f} mm) & Vertex V Midpoint", description=f"Locate F at DF = {d_fd:.1f} mm from directrix; bisect DF at Vertex V so VF = VD = {p_foc:.2f} mm (e = 1.0)."),
+                        ConstructionStep(step=3, title="Draw Vertical Ordinates & Strike Arcs From F", description="Mark ordinates at x_k > V; with F as center and radius = x_k - dir_x, cut ordinate above and below axis at P1..P6."),
+                        ConstructionStep(step=4, title=f"Plot Parabola, TANGENT & NORMAL at {par_m_lbl}", description=f"Join all points smoothly; join F-{par_m_lbl} and draw perpendicular F-T_dir to directrix -> join T_dir-{par_m_lbl} (TANGENT) and erect NORMAL (90°)."),
+                    ]
+                else:
+                    steps = [
+                        ConstructionStep(step=1, title=f"Draw Directrix DD' & Axis Through D", description=f"Draw vertical directrix DD' and horizontal principal axis perpendicular to DD' at D."),
+                        ConstructionStep(step=2, title=f"Mark Focus F ({d_fd:.1f} mm) & Vertex V Midpoint", description=f"Locate F at DF = {d_fd:.1f} mm from directrix; bisect DF at Vertex V so VF = VD = {p_foc:.2f} mm (e = 1.0)."),
+                        ConstructionStep(step=3, title="Draw Vertical Ordinates & Strike Arcs From F", description="Mark ordinates at x_k > V; with F as center and radius = x_k - dir_x, cut ordinate above and below axis at P1..P6."),
+                        ConstructionStep(step=4, title="Plot Smooth Parabola", description="Join all intersection points cleanly with a smooth French curve."),
+                    ]
                 calculations = [
                     CalculationResult(label="Focus-Directrix Distance (DF)", value=f"{d_fd:.2f}", unit="mm"),
                     CalculationResult(label="Vertex Focal Distance (VF = DF/2)", value=f"{p_foc:.2f}", unit="mm"),
@@ -564,6 +646,29 @@ def solve_conic_section(
                 for i in range(len(curve_pts) - 1):
                     projections_2d.append(Projection2DElement(kind="line", view="front", data={"start": curve_pts[i], "end": curve_pts[i + 1], "style": "solid", "color": "#38bdf8"}, step=4))
                     lines.append(GeometryLine(id=f"par_{i}", start=[curve_pts[i][0], 0.0, curve_pts[i][1]], end=[curve_pts[i+1][0], 0.0, curve_pts[i+1][1]], color="#38bdf8", thickness=2.4, step=4))
+                if wants_tn:
+                    idx_r = max(1, min(divs - 1, int(tangent_point_index))) if tangent_point_index is not None else 2
+                    t_sub_f = idx_r / divs
+                    xm = -hw * t_sub_f
+                    ym = height * (1.0 - t_sub_f * t_sub_f) - height / 2.0
+                    t_sub = (0.0, y_vert + (y_vert - ym))
+                    emit_tangent_and_normal(
+                        projections_2d, points, lines,
+                        pt_m=(xm, ym),
+                        normal_vec=(2.0 * height * xm / (hw * hw), 1.0),
+                        step=5,
+                        normal_label=f"P{idx_r}",
+                        show_point_marker=False,
+                        id_prefix="conic_par_rect",
+                        aux_rays=[((xm, ym), (0.0, ym)), ((0.0, y_vert), t_sub), (t_sub, (xm, ym))],
+                    )
+                    steps.append(
+                        ConstructionStep(
+                            step=5,
+                            title=f"Construct TANGENT & NORMAL at Point P{idx_r}",
+                            description=f"Project P{idx_r} horizontally to axis OV, mark equal subtangent distance above V to T_sub; join T_sub-P{idx_r} (TANGENT) and erect perpendicular NORMAL (90°).",
+                        )
+                    )
                 calculations = [
                     CalculationResult(label="Base Width", value=f"{base_width:.2f}", unit="mm"),
                     CalculationResult(label="Height", value=f"{height:.2f}", unit="mm"),
@@ -605,6 +710,24 @@ def solve_conic_section(
                 ConstructionStep(step=2, title="Draw Radial Rays & Projectors", description="Draw horizontal & vertical lines through m and radial rays from O to project intersection points."),
                 ConstructionStep(step=3, title="Plot Points & Join Rectangular Hyperbola", description="Connect locus points smoothly through m satisfying x·y = constant."),
             ]
+            if wants_tn:
+                emit_tangent_and_normal(
+                    projections_2d, points, lines,
+                    pt_m=(x0, y0),
+                    normal_vec=(y0, x0),
+                    step=4,
+                    normal_label="m",
+                    show_point_marker=False,
+                    id_prefix="conic_rh",
+                    aux_rays=[((2.0 * x0, 0.0), (0.0, 2.0 * y0))],
+                )
+                steps.append(
+                    ConstructionStep(
+                        step=4,
+                        title="Construct TANGENT & NORMAL at Point m",
+                        description="Mark double-intercepts (2x_m, 0) on OX and (0, 2y_m) on OY and join through m for TANGENT; erect perpendicular at m for NORMAL (90°).",
+                    )
+                )
             calculations = [
                 CalculationResult(label="Point m Coordinates", value=f"({x0:g}, {y0:g})", unit="mm"),
                 CalculationResult(label="Constant (x·y)", value=f"{c_xy:.1f}", unit="mm²"),
@@ -647,26 +770,34 @@ def solve_conic_section(
                     projections_2d.append(Projection2DElement(kind="line", view="front", data={"start": arr[i], "end": arr[i + 1], "style": "solid", "color": "#38bdf8"}, step=3))
                     lines.append(GeometryLine(id=f"{prefix}_{i}", start=[arr[i][0], 0.0, arr[i][1]], end=[arr[i+1][0], 0.0, arr[i+1][1]], color="#38bdf8", thickness=2.4, step=3))
 
-            if method == "tangent_method":
-                # Construct explicit Tangent & Normal at curve point P3 using focal angle bisector
-                pk_x = vx + 3 * 8.5
-                pk_sq = max(0.0, (e * pk_x) ** 2 - (pk_x - d) ** 2)
+            if wants_tn or method == "tangent_method":
+                idx_h = max(1, min(6, int(tangent_point_index))) if tangent_point_index is not None else 3
+                pk_x = max(vx + 2.0, float(tangent_distance_mm)) if tangent_distance_mm is not None else (vx + idx_h * 8.5)
+                pk_sq = max(1e-3, (e * pk_x) ** 2 - (pk_x - d) ** 2)
                 pk_y = math.sqrt(pk_sq)
-                tan_dx = (e * e * pk_x - (pk_x - d))
-                tan_dy = pk_y
-                # Derivative dy/dx = (e^2 * x - (x - d)) / y; tangent dir = (y, e^2*x - (x-d))
-                dt_len = math.hypot(pk_y, tan_dx) or 1.0
-                ux, uy = (pk_y / dt_len) * 26.0, (tan_dx / dt_len) * 26.0
-                nx, ny = (-uy, ux)
                 px_pt, py_pt = pk_x + shift_x, pk_y
-                projections_2d.append(Projection2DElement(kind="line", view="front", data={"start": [px_pt - ux, py_pt - uy], "end": [px_pt + ux, py_pt + uy], "style": "solid", "color": "#f59e0b"}, step=3))
-                projections_2d.append(Projection2DElement(kind="line", view="front", data={"start": [px_pt - nx * 0.8, py_pt - ny * 0.8], "end": [px_pt + nx * 0.8, py_pt + ny * 0.8], "style": "dash_dot", "color": "#7c3aed"}, step=3))
+                y_tdir_h = (d * (pk_x - d)) / pk_y
+                tdir_h_pt = (shift_x, y_tdir_h)
+                f_h_pt = (d + shift_x, 0.0)
+                hyp_lbl = "M" if tangent_distance_mm is not None else f"P{idx_h}"
+                emit_tangent_and_normal(
+                    projections_2d, points, lines,
+                    pt_m=(px_pt, py_pt),
+                    normal_vec=(e * e * pk_x - (pk_x - d), -pk_y),
+                    step=3,
+                    norm_len=24.0,
+                    tan_len=26.0,
+                    normal_label=hyp_lbl,
+                    show_point_marker=(hyp_lbl == "M"),
+                    id_prefix="conic_hyp",
+                    aux_rays=[(f_h_pt, (px_pt, py_pt)), (f_h_pt, tdir_h_pt), (tdir_h_pt, (px_pt, py_pt))],
+                )
                 steps = [
                     ConstructionStep(step=1, title="Draw Directrix & Axis", description="Draw vertical directrix DD' and perpendicular axis through D."),
                     ConstructionStep(step=2, title="Mark Focus F, Vertex V & Eccentricity Line", description=f"Mark F at {d:.1f} mm from directrix; locate V such that VF/VD = e = {e:.2f}, and draw inclined eccentricity ray."),
-                    ConstructionStep(step=3, title="Plot Hyperbola Points P1..P6 & Construct Tangent/Normal at P3", description="Swing compass arcs from F to plot P1..P6, draw the hyperbola, and erect PF perpendicular at F to construct Tangent & Normal at P3."),
+                    ConstructionStep(step=3, title=f"Plot Hyperbola Points P1..P6 & Construct TANGENT/NORMAL at {hyp_lbl}", description=f"Swing compass arcs from F to plot P1..P6, draw the hyperbola, and draw F-T_dir ⟂ F-{hyp_lbl} to the directrix -> join T_dir-{hyp_lbl} (TANGENT) and erect NORMAL (90°)."),
                 ]
-                title = f"Hyperbola (Tangent Construction, e = {e:.2f})"
+                title = f"Hyperbola (Tangent Construction, e = {e:.2f})" if method == "tangent_method" else f"Hyperbola (Focus-Directrix, e = {e:.2f})"
             else:
                 steps = [
                     ConstructionStep(step=1, title="Draw Directrix & Axis", description="Draw vertical directrix DD' and perpendicular axis through D."),

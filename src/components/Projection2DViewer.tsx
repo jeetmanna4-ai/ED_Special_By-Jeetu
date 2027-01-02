@@ -577,12 +577,12 @@ export const Projection2DViewer = React.memo(
           const pos = mapPt(orig, el.view);
           const label = (d.label as string) || "";
           const suppressInlineLabel = Boolean(d.suppressInlineLabel);
-          const suppressLeader = Boolean(d.suppressLeader);
+          const suppressLeader = true;
           const color = resolveWhite2DColor(d.color as string | undefined, undefined, el.view, inkMode);
 
-          const bw = Math.max(5.5 * symS, label.length * 2.2 * symS);
-          const bh = 4.4 * symS;
-          const textLeadPad = suppressLeader ? 0.65 * symS : 1.4 * symS;
+          const bw = Math.max(5.2 * symS, label.length * 2.15 * symS);
+          const bh = 4.3 * symS;
+          const textLeadPad = 0.6 * symS;
 
           // Priority order: Top-right -> Top-left -> Bottom-right -> Bottom-left -> Right -> Left -> Top -> Bottom
           const priorityAngles = [
@@ -595,44 +595,43 @@ export const Projection2DViewer = React.memo(
             -Math.PI / 2,
             Math.PI / 2,
           ];
-          const initR = (solution.topic === "scales" || suppressLeader ? 5.2 : 10) * symS;
+          const initR = 3.8 * symS;
           let chosenPos: [number, number] = [
             pos[0] + initR * Math.cos(priorityAngles[0]),
             pos[1] + initR * Math.sin(priorityAngles[0]),
           ];
           let chosenBoxX = chosenPos[0] + textLeadPad + bw * 0.5;
           if (!suppressInlineLabel && label) {
-            const tightRadii = [5.4, 6.8, 8.6, 10.4].map((v) => v * symS);
-            const relaxTightRadii = [4.2, 5.6, 7.6].map((v) => v * symS);
-            const leaderRadii = [9.5, 13.5, 18.5, 24].map((v) => v * symS);
+            const tightRadii = [3.6, 4.7, 5.9, 7.2].map((v) => v * symS);
+            const relaxTightRadii = [2.9, 4.0, 5.4, 6.8].map((v) => v * symS);
+            const forceOutsideFirst = Boolean(!d.suppressLeader && solution.topic !== "scales" && solution.topic !== "curves");
 
             let found = false;
-            const passes: [boolean, boolean, number[]][] =
-              solution.topic === "scales" || suppressLeader
-                ? [
-                    [false, true, tightRadii],
-                    [false, false, relaxTightRadii],
-                  ]
-                : [
-                    [true, true, leaderRadii],
-                    [true, false, leaderRadii],
-                    [false, true, leaderRadii],
-                    [false, false, leaderRadii],
-                  ];
+            const passes: [boolean, boolean, number[]][] = forceOutsideFirst
+              ? [
+                  [true, true, tightRadii],
+                  [true, false, tightRadii],
+                  [false, true, tightRadii],
+                  [false, false, relaxTightRadii],
+                ]
+              : [
+                  [false, true, tightRadii],
+                  [false, false, relaxTightRadii],
+                ];
             for (const [requireOut, segChk, radii] of passes) {
               for (const r of radii) {
                 for (const ang of priorityAngles) {
                   const cx = pos[0] + r * Math.cos(ang);
                   const cy = pos[1] + r * Math.sin(ang);
                   const candAnchor: "start" | "end" | "middle" =
-                    cx - pos[0] > 1.8 * symS ? "start" : cx - pos[0] < -1.8 * symS ? "end" : "middle";
+                    cx - pos[0] > 1.6 * symS ? "start" : cx - pos[0] < -1.6 * symS ? "end" : "middle";
                   const boxX =
                     candAnchor === "start"
                       ? cx + textLeadPad + bw * 0.5
                       : candAnchor === "end"
                       ? cx - textLeadPad - bw * 0.5
                       : cx;
-                  if (!collides(boxX, cy, bw, bh, el.view, requireOut, segChk, pos)) {
+                  if (!collides(boxX, cy, bw, bh, el.view, requireOut, segChk)) {
                     chosenPos = [cx, cy];
                     chosenBoxX = boxX;
                     found = true;
@@ -647,7 +646,7 @@ export const Projection2DViewer = React.memo(
           }
 
           const anchor: "start" | "end" | "middle" =
-            chosenPos[0] - pos[0] > 1.8 * symS ? "start" : chosenPos[0] - pos[0] < -1.8 * symS ? "end" : "middle";
+            chosenPos[0] - pos[0] > 1.6 * symS ? "start" : chosenPos[0] - pos[0] < -1.6 * symS ? "end" : "middle";
 
           annotations.push({
             idx,
@@ -1782,20 +1781,12 @@ export const Projection2DViewer = React.memo(
 
           {nonPointElements.map((el, i) => renderNonPointElement(el, i))}
 
-          {/* External Point Numbering with Leader Arrows & Interactive Highlighting */}
+          {/* Point Numbering Placed Immediately Beside Points (No Leader Arrows) */}
           {placedAnnotations.map((ann) => {
             const root = normalizePointRoot(ann.label);
             const isHighlighted =
               selectedPoint !== null &&
               (selectedPoint.label === ann.label || (root.length > 0 && selectedPoint.root === root));
-
-            const dx = ann.pos[0] - ann.labelPos[0];
-            const dy = ann.pos[1] - ann.labelPos[1];
-            const len = Math.hypot(dx, dy) || 1;
-            const arrowEnd: [number, number] = [
-              ann.pos[0] - (dx / len) * 1.8 * symScale,
-              ann.pos[1] - (dy / len) * 1.8 * symScale,
-            ];
 
             const selectThis = (e: React.MouseEvent) => {
               e.stopPropagation();
@@ -1830,46 +1821,29 @@ export const Projection2DViewer = React.memo(
                 )}
 
                 {showLabels && !ann.suppressInlineLabel && ann.label && (
-                  <>
-                    {!ann.suppressLeader && (
-                      <line
-                        x1={ann.labelPos[0]}
-                        y1={ann.labelPos[1]}
-                        x2={arrowEnd[0]}
-                        y2={arrowEnd[1]}
-                        stroke={isHighlighted ? "#2563EB" : inkMode === "bw" ? "#334155" : "#64748B"}
-                        strokeWidth={Number(((isHighlighted ? 0.55 : 0.26) * symScale).toFixed(3))}
-                        markerEnd={
-                          inkMode === "bw" && !isHighlighted
-                            ? "url(#leaderArrowBlack)"
-                            : "url(#leaderArrow)"
-                        }
-                      />
-                    )}
-                    <text
-                      x={
-                        ann.labelPos[0] +
-                        (ann.textAnchor === "start"
-                          ? (ann.suppressLeader ? 0.65 : 1.4) * symScale
-                          : ann.textAnchor === "end"
-                          ? -(ann.suppressLeader ? 0.65 : 1.4) * symScale
-                          : 0)
-                      }
-                      y={ann.labelPos[1]}
-                      fill={isHighlighted ? "#2563EB" : ann.color}
-                      stroke={isHighlighted ? "#2563EB" : ann.color}
-                      strokeWidth={Number((0.15 * symScale).toFixed(3))}
-                      strokeLinejoin="round"
-                      paintOrder="stroke"
-                      fontSize={Number(((isHighlighted ? 3.85 : 3.25) * symScale).toFixed(2))}
-                      fontFamily="monospace"
-                      fontWeight="400"
-                      textAnchor={ann.textAnchor}
-                      dominantBaseline="central"
-                    >
-                      {ann.label}
-                    </text>
-                  </>
+                  <text
+                    x={
+                      ann.labelPos[0] +
+                      (ann.textAnchor === "start"
+                        ? 0.6 * symScale
+                        : ann.textAnchor === "end"
+                        ? -0.6 * symScale
+                        : 0)
+                    }
+                    y={ann.labelPos[1]}
+                    fill={isHighlighted ? "#2563EB" : ann.color}
+                    stroke={isHighlighted ? "#2563EB" : ann.color}
+                    strokeWidth={Number((0.15 * symScale).toFixed(3))}
+                    strokeLinejoin="round"
+                    paintOrder="stroke"
+                    fontSize={Number(((isHighlighted ? 3.85 : 3.25) * symScale).toFixed(2))}
+                    fontFamily="monospace"
+                    fontWeight="400"
+                    textAnchor={ann.textAnchor}
+                    dominantBaseline="central"
+                  >
+                    {ann.label}
+                  </text>
                 )}
               </g>
             );

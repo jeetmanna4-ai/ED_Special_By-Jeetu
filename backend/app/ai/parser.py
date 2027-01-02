@@ -806,6 +806,66 @@ def _apply_drawing_scale(params: Dict[str, Any], explicit: set[str], low: str) -
         explicit.update({"drawing_scale_num", "drawing_scale_den"})
 
 
+def _extract_tangent_normal_spec(
+    low: str,
+    is_conic_tangent_method: bool = False,
+) -> Tuple[bool, Optional[float], Optional[int], Optional[float]]:
+    """
+    Detect explicit Tangent / Normal instructions and any requested target point
+    (height above base, specific division point P_k, or radial/focal/directrix distance).
+    """
+    if is_conic_tangent_method:
+        wants_tn = bool(
+            re.search(
+                r"\b(?:draw|construct|find|show|plot)\b[^.\n]{0,28}\b(?:tangent|normal)s?\b"
+                r"|\btangents?\s*(?:and|&)\s*normals?\b"
+                r"|\bnormals?\s*(?:and|&)\s*tangents?\b"
+                r"|\b(?:tangent|normal)\s+at\b",
+                low,
+            )
+        )
+    else:
+        wants_tn = bool(re.search(r"\b(?:tangent|tangents|normal|normals)\b", low))
+
+    if not wants_tn:
+        return False, None, None, None
+
+    tan_pt_idx: Optional[int] = None
+    pt_m = re.search(
+        r"(?:tangent|normal)s?[^.\n]{0,70}?\bat\s+(?:the\s+)?(?:division\s*(?:point\s*)?|point\s*)?p(\d{1,2})'?\b"
+        r"|(?:tangent|normal)s?[^.\n]{0,70}?\bat\s+(?:the\s+)?(?:division\s*(?:point\s*)?|div\.?\s*)(\d{1,2})\b"
+        r"|\bat\s+(?:the\s+)?(?:division\s*(?:point\s*)?|point\s*)p(\d{1,2})'?\b",
+        low,
+    )
+    if pt_m:
+        raw_idx = pt_m.group(1) or pt_m.group(2) or pt_m.group(3)
+        if raw_idx is not None:
+            idx_val = int(raw_idx)
+            if 0 <= idx_val <= 36:
+                tan_pt_idx = idx_val
+
+    tan_h_mm = _extract_dimension_mm(
+        low,
+        [
+            r"(?:tangent|normal)s?[^.\n]{0,65}?\b(?:at\s+(?:a\s+)?point\s+(?:at\s+(?:a\s+)?height\s+of\s+)?|at\s+(?:a\s+)?height\s+of\s+)(\d+(?:\.\d+)?)\s*(mm|cm|dm|m)?\b\s*(?:above\b|from\s+(?:the\s+)?(?:[a-z]+\s+){0,2}(?:line|table|base|road|ground|surface|floor|datum)\b)",
+            r"(?:tangent|normal)s?[^.\n]{0,65}?\bat\s+(?:a\s+)?(?:distance|height)\s+(?:of\s+)?(\d+(?:\.\d+)?)\s*(mm|cm|dm|m)?\b\s*(?:above|from)\s+(?:the\s+)?(?:[a-z]+\s+){0,2}(?:line|table|base|road|ground|surface|floor|datum)\b",
+            r"(?:at\s+(?:a\s+)?point\s+)(\d+(?:\.\d+)?)\s*(mm|cm|dm|m)?\b\s*(?:above|from)\s+(?:the\s+)?(?:[a-z]+\s+){0,2}(?:line|table|base|road|ground|surface|floor|datum)\b",
+        ],
+    )
+
+    tan_dist_mm: Optional[float] = None
+    if tan_h_mm is None and tan_pt_idx is None:
+        tan_dist_mm = _extract_dimension_mm(
+            low,
+            [
+                r"(?:tangent|normal)s?[^.\n]{0,75}?\b(?:at\s+(?:a\s+)?(?:distance|point(?:\s+at\s+(?:a\s+)?distance)?)\s*(?:of\s+)?)(\d+(?:\.\d+)?)\s*(mm|cm|dm|m)?\b\s*(?:from|above)\s+(?:the\s+)?(?:centre|center|pole|focus|directrix|major\s+axis|minor\s+axis|origin|\bo\b)",
+                r"\bat\s+(?:a\s+)?(?:point|distance)\s*(?:of\s+)?(\d+(?:\.\d+)?)\s*(mm|cm|dm|m)?\b\s*from\s+(?:the\s+)?(?:centre|center|pole|focus|directrix|major\s+axis|minor\s+axis|origin|\bo\b)",
+            ],
+        )
+
+    return True, tan_h_mm, tan_pt_idx, tan_dist_mm
+
+
 def build_detected_construction_name(topic: Optional[str], params: Dict[str, Any]) -> Optional[str]:
     """Build a concise human-readable construction subtype label from resolved topic and parameters."""
     if not topic:
@@ -1681,6 +1741,9 @@ def _parse_ed_text_impl(text: str) -> tuple[Any, ...]:
                     "Please provide those dimensions."
                 )
 
+        conic_wants_tn, _, conic_tan_pt_idx, conic_tan_dist = _extract_tangent_normal_spec(
+            low, is_conic_tangent_method=(method == "tangent_method")
+        )
         params = {
             "conic_type": conic_type,
             "method": method,
@@ -1690,7 +1753,16 @@ def _parse_ed_text_impl(text: str) -> tuple[Any, ...]:
             "height": h_val if h_val is not None else 60.0,
             "eccentricity": ecc_val if ecc_val is not None else (1.5 if conic_type == "hyperbola" else (1.0 if conic_type == "parabola" else 0.75)),
             "focus_directrix_dist": fd_val if fd_val is not None else 50.0,
+            "show_tangent_normal": conic_wants_tn,
         }
+        if conic_wants_tn:
+            explicit.add("show_tangent_normal")
+        if conic_tan_pt_idx is not None:
+            params["tangent_point_index"] = conic_tan_pt_idx
+            explicit.add("tangent_point_index")
+        if conic_tan_dist is not None:
+            params["tangent_distance_mm"] = conic_tan_dist
+            explicit.add("tangent_distance_mm")
         if px_rh is not None:
             params["point_x"] = px_rh
             explicit.add("point_x")
@@ -1996,18 +2068,9 @@ def _parse_ed_text_impl(text: str) -> tuple[Any, ...]:
                 divisions_v = max(6, min(36, divisions_v))
                 explicit.add("divisions")
 
-            wants_tn = bool(re.search(r"\b(?:tangent|normal)\b", low))
+            wants_tn, tan_h_mm, tan_pt_idx, tan_dist_mm = _extract_tangent_normal_spec(low, is_conic_tangent_method=False)
             if wants_tn:
                 explicit.add("show_tangent_normal")
-            tan_h_mm = (
-                _extract_dimension_mm(low, [
-                    r"(?:tangent|normal)[^.\n]{0,65}?\b(?:at\s+(?:a\s+)?point\s+(?:at\s+(?:a\s+)?height\s+of\s+)?|at\s+(?:a\s+)?height\s+of\s+)(\d+(?:\.\d+)?)\s*(mm|cm|dm|m)?\b\s*(?:above|from)\b",
-                    r"(?:tangent|normal)[^.\n]{0,65}?\bat\s+(?:a\s+)?(?:distance|height)\s+(?:of\s+)?(\d+(?:\.\d+)?)\s*(mm|cm|dm|m)?\b\s*(?:above|from)\b",
-                    r"(?:at\s+(?:a\s+)?point\s+)(\d+(?:\.\d+)?)\s*(mm|cm|dm|m)?\b\s*(?:above|from)\s+(?:the\s+)?(?:[a-z]+\s+){0,2}(?:line|table|base|road|ground|surface|floor|datum)",
-                ])
-                if wants_tn
-                else None
-            )
 
             word_turns_map = {"one": 1.0, "single": 1.0, "a": 1.0, "two": 2.0, "three": 3.0, "four": 4.0, "half": 0.5, "quarter": 0.25}
             turns_m = re.search(r"(\d+(?:\.\d+)?)\s*(?:complete\s+|full\s+)?(?:turns?|convolutions?|revolutions?|rev)", low)
@@ -2176,6 +2239,12 @@ def _parse_ed_text_impl(text: str) -> tuple[Any, ...]:
             if tan_h_mm is not None:
                 curve_params["tangent_height_mm"] = tan_h_mm
                 explicit.add("tangent_height_mm")
+            if tan_pt_idx is not None:
+                curve_params["tangent_point_index"] = tan_pt_idx
+                explicit.add("tangent_point_index")
+            if tan_dist_mm is not None:
+                curve_params["tangent_distance_mm"] = tan_dist_mm
+                explicit.add("tangent_distance_mm")
 
             explicit.add("curve_type")
             if rad is not None:

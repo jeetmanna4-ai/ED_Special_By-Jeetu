@@ -715,5 +715,75 @@ def test_part2_right_side_cycloid_exact_coordinates_and_variants():
         assert s_tr.json()["explanation"]["verification_report"]["status"] == "passed"
 
 
+def test_mandatory_tangent_normal_specific_points_conics_and_audit():
+    # 1. Cycloid with Tangent and Normal strictly at specified division point P4
+    q_cyc_p4 = (
+        "Draw a cycloid for a rolling circle of 50 mm diameter on a straight line "
+        "and draw tangent and normal at point P4."
+    )
+    r1 = client.post("/api/interpret", data={"text": q_cyc_p4})
+    assert r1.status_code == 200
+    p1 = r1.json()["parameters"]
+    assert p1["show_tangent_normal"] is True
+    assert p1["tangent_point_index"] == 4
+    s1 = client.post("/api/solve", json={"topic": "curves", "parameters": p1}).json()
+    assert s1["validated"] is True
+    assert s1["explanation"]["verification_report"]["audit_checklist"]["tangent_normal_verified"] is True
+    texts1 = {el["data"]["text"].strip().upper() for el in s1["projections_2d"] if el["kind"] == "text"}
+    assert {"TANGENT", "NORMAL"}.issubset(texts1)
+    by_lbl1, tan1, norm1 = _curve_segments_and_normal(
+        solve_engineering_curve(curve_type="cycloid", radius=25.0, show_tangent_normal=True, tangent_point_index=4)
+    )
+    assert "P4" in by_lbl1 and tan1 and norm1
+    p4x, p4y = by_lbl1["P4"]
+    t_mid_x = (tan1[0].data["start"][0] + tan1[0].data["end"][0]) * 0.5
+    t_mid_y = (tan1[0].data["start"][1] + tan1[0].data["end"][1]) * 0.5
+    assert math.hypot(t_mid_x - p4x, t_mid_y - p4y) < 0.05
+
+    # 2. Involute of 40 mm circle with Tangent and Normal at exact 100 mm from centre O
+    q_inv_100 = (
+        "Draw an involute of a circle of 40 mm diameter. "
+        "Draw tangent and normal to the involute at a point 100 mm from the centre."
+    )
+    r2 = client.post("/api/interpret", data={"text": q_inv_100})
+    assert r2.status_code == 200
+    p2 = r2.json()["parameters"]
+    assert p2["curve_type"] == "involute_circle"
+    assert p2["radius"] == 20.0
+    assert p2["show_tangent_normal"] is True
+    assert p2["tangent_distance_mm"] == 100.0
+    s2 = client.post("/api/solve", json={"topic": "curves", "parameters": p2}).json()
+    pts2 = {el["data"]["label"]: el["data"]["pos"] for el in s2["projections_2d"] if el["kind"] == "point"}
+    assert math.isclose(math.hypot(pts2["M"][0], pts2["M"][1]), 100.0, abs_tol=0.1)
+    assert math.isclose(math.hypot(pts2["N"][0], pts2["N"][1]), 20.0, abs_tol=0.1)
+    texts2 = {el["data"]["text"].strip().upper() for el in s2["projections_2d"] if el["kind"] == "text"}
+    assert {"TANGENT", "NORMAL"}.issubset(texts2)
+
+    # 3. Spirals & Involute of polygon gate Tangent & Normal strictly on show_tangent_normal
+    s_sp_no = solve_engineering_curve(curve_type="archimedean_spiral", radius=25.0, show_tangent_normal=False)
+    assert len(s_sp_no.steps) == 3
+    s_sp_yes = solve_engineering_curve(curve_type="archimedean_spiral", radius=25.0, show_tangent_normal=True)
+    assert len(s_sp_yes.steps) == 4
+    assert any(el.kind == "text" and el.data.get("text") == "TANGENT" for el in s_sp_yes.projections_2d)
+
+    # 4. Conics mandatory Tangent & Normal detection & exact focal/directrix/subtangent geometry
+    conic_prompts = [
+        "Construct an ellipse major axis 100 mm minor axis 60 mm by concentric circle method and draw tangent and normal at point P2.",
+        "Draw a parabola of base 100 mm and height 60 mm by rectangle method and draw tangent and normal at any point.",
+        "Construct a hyperbola with focus 50 mm from directrix eccentricity 3/2 and draw tangent and normal at P3.",
+        "Draw a rectangular hyperbola passing through a point P 40 mm from OX and 30 mm from OY and draw a tangent and normal at point m.",
+    ]
+    for cq in conic_prompts:
+        ci = client.post("/api/interpret", data={"text": cq})
+        assert ci.status_code == 200
+        cp = ci.json()["parameters"]
+        assert cp["show_tangent_normal"] is True, f"Missed tangent/normal on: {cq}"
+        cs = client.post("/api/solve", json={"topic": "conics", "parameters": cp}).json()
+        assert cs["validated"] is True
+        assert cs["explanation"]["verification_report"]["audit_checklist"]["tangent_normal_verified"] is True
+        ctexts = {el["data"]["text"].strip().upper() for el in cs["projections_2d"] if el["kind"] == "text"}
+        assert {"TANGENT", "NORMAL"}.issubset(ctexts)
+
+
 
 

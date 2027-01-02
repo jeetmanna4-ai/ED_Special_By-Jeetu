@@ -75,6 +75,8 @@ _PARAM_UNITS: Dict[str, Optional[str]] = {
     "directing_radius": "mm",
     "point_offset": "mm",
     "tangent_height_mm": "mm",
+    "tangent_distance_mm": "mm",
+    "tangent_point_index": "pt",
     "pitch": "mm",
     "turns": "rev",
     "divisions": "divisions",

@@ -148,13 +148,28 @@ def _detect_chat_state_mutation(
         p["divisions"] = new_div
         changes.append(f"Construction divisions updated to {new_div}")
 
-    # 4. Tangent & Normal visibility
+    # 4. Tangent & Normal visibility & optional target point / distance
     if any(k in low for k in ("hide tangent", "remove tangent", "without tangent", "don't show tangent")):
         p["show_tangent_normal"] = False
+        p.pop("tangent_point_index", None)
+        p.pop("tangent_distance_mm", None)
+        p.pop("tangent_height_mm", None)
         changes.append("Tangent & Normal hidden")
     elif re.search(r"\b(?:show|add|draw|include|with)\b.*\b(?:tangent|normal)\b", low):
+        from ..ai.parser import _extract_tangent_normal_spec
+        _, tn_h, tn_idx, tn_dist = _extract_tangent_normal_spec(low, is_conic_tangent_method=False)
         p["show_tangent_normal"] = True
-        changes.append("Tangent & Normal enabled")
+        if tn_h is not None:
+            p["tangent_height_mm"] = tn_h
+            changes.append(f"Tangent & Normal enabled at height {tn_h:g} mm above base")
+        elif tn_idx is not None:
+            p["tangent_point_index"] = tn_idx
+            changes.append(f"Tangent & Normal enabled at point P{tn_idx}")
+        elif tn_dist is not None:
+            p["tangent_distance_mm"] = tn_dist
+            changes.append(f"Tangent & Normal enabled at distance {tn_dist:g} mm")
+        else:
+            changes.append("Tangent & Normal enabled")
 
     # 4B. Initial tracing point position ("start at the top", "point at left", "bottom contact")
     if mutated_topic == "curves":
@@ -636,6 +651,16 @@ def _normalize_and_validate_result(res: InterpretationResult, source_text: str) 
                     p[extra_k] = _coerce_float(det_p[extra_k], 25.0)
                 else:
                     p.pop(extra_k, None)
+        if source_text.strip() and det and det.topic == "conics":
+            if "show_tangent_normal" in det_explicit:
+                p["show_tangent_normal"] = bool(det_p.get("show_tangent_normal", False))
+            elif "show_tangent_normal" in det_p:
+                p["show_tangent_normal"] = bool(det_p["show_tangent_normal"])
+            for tk in ("tangent_point_index", "tangent_distance_mm"):
+                if tk in det_explicit and det_p.get(tk) is not None:
+                    p[tk] = int(det_p[tk]) if tk == "tangent_point_index" else _coerce_float(det_p[tk], 0.0)
+                elif tk not in det_explicit:
+                    p.pop(tk, None)
     if res.topic == "curves":
         allowed_curves = (
             "cycloid",
@@ -758,8 +783,18 @@ def _normalize_and_validate_result(res: InterpretationResult, source_text: str) 
                 p["tangent_height_mm"] = _coerce_float(det_p.get("tangent_height_mm"), 0.0)
             elif "tangent_height_mm" not in det_explicit:
                 p.pop("tangent_height_mm", None)
+            if "tangent_point_index" in det_explicit and det_p.get("tangent_point_index") is not None:
+                p["tangent_point_index"] = int(_coerce_float(det_p.get("tangent_point_index"), 0.0))
+            elif "tangent_point_index" not in det_explicit:
+                p.pop("tangent_point_index", None)
+            if "tangent_distance_mm" in det_explicit and det_p.get("tangent_distance_mm") is not None:
+                p["tangent_distance_mm"] = _coerce_float(det_p.get("tangent_distance_mm"), 0.0)
+            elif "tangent_distance_mm" not in det_explicit:
+                p.pop("tangent_distance_mm", None)
         if p.get("tangent_height_mm") is not None and _coerce_float(p.get("tangent_height_mm"), -1.0) <= 0.0:
             p.pop("tangent_height_mm", None)
+        if p.get("tangent_distance_mm") is not None and _coerce_float(p.get("tangent_distance_mm"), -1.0) <= 0.0:
+            p.pop("tangent_distance_mm", None)
         if p.get("curve_type") in ("cycloid", "prolate_cycloid", "curtate_cycloid"):
             p.pop("directing_radius", None)
 
@@ -1051,8 +1086,8 @@ class NvidiaEngineeringIntelligence:
             "Use these exact parameter keys by topic: "
             "intro={construction_type, length, sides}; "
             "scales={scale_type(plain|diagonal|vernier|comparative|scale_of_chords), rf_numerator, rf_denominator, rf_derivation, max_length_value, max_unit, target_reading}; "
-            "conics={conic_type(ellipse|parabola|hyperbola), method(concentric_circle|rectangle|focus_directrix|arcs_of_circles|trammel|ordinate_method|tangent_method|rectangular_hyperbola), major_axis, minor_axis, base_width, height, eccentricity, focus_directrix_dist, point_x, point_y}; "
-            "curves={curve_type(cycloid|prolate_cycloid|curtate_cycloid|epicycloid|prolate_epicycloid|curtate_epicycloid|hypocycloid|prolate_hypocycloid|curtate_hypocycloid|involute_circle|involute_polygon|archimedean_spiral|logarithmic_spiral|hyperbolic_spiral|helix|conical_helix|catenary|evolute|lissajous), radius, directing_radius, point_offset, initial_position(contact|top|left|right), tangent_height_mm, rolling_direction, pitch, turns, sides}; "
+            "conics={conic_type(ellipse|parabola|hyperbola), method(concentric_circle|rectangle|focus_directrix|arcs_of_circles|trammel|ordinate_method|tangent_method|rectangular_hyperbola), major_axis, minor_axis, base_width, height, eccentricity, focus_directrix_dist, point_x, point_y, show_tangent_normal, tangent_point_index, tangent_distance_mm}; "
+            "curves={curve_type(cycloid|prolate_cycloid|curtate_cycloid|epicycloid|prolate_epicycloid|curtate_epicycloid|hypocycloid|prolate_hypocycloid|curtate_hypocycloid|involute_circle|involute_polygon|archimedean_spiral|logarithmic_spiral|hyperbolic_spiral|helix|conical_helix|catenary|evolute|lissajous), radius, directing_radius, point_offset, initial_position(contact|top|left|right), show_tangent_normal, tangent_height_mm, tangent_point_index, tangent_distance_mm, rolling_direction, pitch, turns, sides}; "
             "points={label, hp_dist, hp_pos(above|below|on), vp_dist, vp_pos(in_front|behind|on), convention}; "
             "lines={label_start, label_end, solve_mode(true_angles|apparent_angles), true_length, theta_deg, phi_deg, alpha_deg, beta_deg, start_hp_dist, start_hp_pos(above|below|on), start_vp_dist, start_vp_pos(in_front|behind|on), vt_dist, vt_pos(above|below|on), ht_dist, ht_pos(in_front|behind|on), quadrant(1|2|3|4), convention}; "
             "planes={shape, size, width, theta_hp_deg, phi_vp_deg, convention}; "
@@ -1420,8 +1455,20 @@ class NvidiaEngineeringIntelligence:
         if citation_str and citation_str.strip() not in verif_txt:
             verif_txt = f"{verif_txt} {citation_str}".strip()
 
+        assumptions_txt = expl.get("assumptions") or "None (constructed strictly from user-supplied dimensions and standard 1:1 BIS drafting conventions)."
+        tn_status = (
+            "Requested & constructed with perpendicularity marker (90°), TANGENT, and NORMAL labels."
+            if parameters.get("show_tangent_normal")
+            else "Not requested (only primary construction drawn)."
+        )
+        verif_rep = expl.get("verification_report") or {}
+        if isinstance(verif_rep, dict) and verif_rep.get("audit_checklist"):
+            passed_audit = sum(1 for v in verif_rep["audit_checklist"].values() if v is True)
+            total_audit = len(verif_rep["audit_checklist"])
+            verif_txt = f"{verif_txt} Construction Audit: {passed_audit}/{total_audit} checks passed."
+
         sections = [
-            f"A. Given Data:\n{given_txt}\nTools: {', '.join(instruments)}.",
+            f"A. Given Data:\n{given_txt}\nAssumptions: {assumptions_txt}\nTangent & Normal: {tn_status}\nTools: {', '.join(instruments)}.",
             f"B. Interpretation & Required Drawing:\n{req_txt}\n{concept_txt}",
             (
                 f"C. Selected Construction Method:\n{method_name}.{citation_str}\n"
