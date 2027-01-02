@@ -19,7 +19,7 @@ import {
 import * as THREE from "three";
 import type { OrbitControls as OrbitControlsImpl } from "three-stdlib";
 import { RotateCcw, MousePointer } from "lucide-react";
-import { CanvasErrorBoundary, SpriteLabel3D } from "./Canvas3DSafe";
+import { CanvasErrorBoundary } from "./Canvas3DSafe";
 import { AnimationController } from "@/lib/constructionTimeline";
 import {
   GeometrySolution,
@@ -125,27 +125,6 @@ function resolveColorOnWhite(rawColor?: string, fallback = "#1D4ED8"): string {
     "#f43f5e": "#E11D48",
   };
   return map[low] || rawColor;
-}
-
-function Label3D({
-  position,
-  text,
-  color = "#0F172A",
-  fontSize = 2.9,
-}: {
-  position: [number, number, number];
-  text: string;
-  color?: string;
-  fontSize?: number;
-}) {
-  return (
-    <SpriteLabel3D
-      position={position}
-      text={text}
-      color={resolveColorOnWhite(color, "#0F172A")}
-      fontSize={fontSize}
-    />
-  );
 }
 
 const PolygonMesh = React.memo(function PolygonMesh({
@@ -464,7 +443,6 @@ const RollingCurveWheel3D = React.memo(function RollingCurveWheel3D({
   isPlaying,
   playbackSpeed,
   rollingEnabled,
-  telemetryRef,
 }: {
   anim: RollingAnimMeta;
   currentStep: number;
@@ -472,7 +450,6 @@ const RollingCurveWheel3D = React.memo(function RollingCurveWheel3D({
   isPlaying: boolean;
   playbackSpeed: number;
   rollingEnabled: boolean;
-  telemetryRef: React.RefObject<HTMLDivElement | null>;
 }) {
   const wheelGroupRef = useRef<THREE.Group | null>(null);
   const wheelSpinGroupRef = useRef<THREE.Group | null>(null);
@@ -608,7 +585,7 @@ const RollingCurveWheel3D = React.memo(function RollingCurveWheel3D({
     prevStepRef.current = currentStep;
 
     const u = Math.max(0, Math.min(1, phaseRef.current));
-    const { cx, cy, spokeAng, nx, ny, pxW, pyW } = evalPosition(u);
+    const { cx, cy, spokeAng, nx, ny } = evalPosition(u);
 
     if (wheelGroupRef.current) {
       wheelGroupRef.current.position.set(cx, cy, 0);
@@ -622,21 +599,6 @@ const RollingCurveWheel3D = React.memo(function RollingCurveWheel3D({
 
     const drawCount = Math.max(2, Math.min(160, Math.round(u * 159) + 1));
     trajLineObj.geometry.setDrawRange(0, drawCount);
-
-    if (telemetryRef.current) {
-      if (anim.kind === "cycloid") {
-        const revDeg = 360 * anim.turns * u;
-        const distNow = anim.circ * u;
-        const trackH = Math.hypot(pxW - nx, pyW - ny);
-        const incTxt = Math.abs(anim.surface_angle_deg || 0) > 1e-2 ? `Track ${anim.surface_angle_deg?.toFixed(0)}° | ` : "";
-        telemetryRef.current.textContent =
-          `${incTxt}θ=${revDeg.toFixed(1)}° | s=${distNow.toFixed(2)}/${anim.circ.toFixed(2)} mm | C⟂=${r.toFixed(1)} mm | h_P=${trackH.toFixed(1)} mm`;
-      } else {
-        const revDeg = 360 * anim.turns * u;
-        telemetryRef.current.textContent =
-          `θ_roll=${revDeg.toFixed(1)}° | r=${anim.r.toFixed(1)} mm | R=${anim.R.toFixed(1)} mm`;
-      }
-    }
   });
 
   return (
@@ -927,12 +889,9 @@ export const Viewport3D = React.memo(
     const rigRef = useRef<THREE.Group | null>(null);
     const pointerNorm = useRef({ x: 0, y: 0, active: false });
     const isDraggingRef = useRef(false);
-    const rollingTelemetryRef = useRef<HTMLDivElement | null>(null);
 
     const [cursorTiltEnabled, setCursorTiltEnabled] = useState(true);
     const [rollingEnabled, setRollingEnabled] = useState(true);
-    const [hoverInfo, setHoverInfo] = useState<string | null>(null);
-    const [hoveredPointId, setHoveredPointId] = useState<string | null>(null);
     const [fitRequest, setFitRequest] = useState<{ preset: PresetAngle; seq: number }>({
       preset: "iso",
       seq: 0,
@@ -1033,7 +992,6 @@ export const Viewport3D = React.memo(
 
     const handlePointerLeave = useCallback(() => {
       pointerNorm.current.active = false;
-      setHoverInfo(null);
     }, []);
 
     const vpBorderSegments = useMemo<[number, number, number][]>(() => {
@@ -1060,7 +1018,6 @@ export const Viewport3D = React.memo(
       [solution, currentStep]
     );
 
-    const labelScale = Math.max(2.4, Math.min(3.6, bounds * 0.026));
     const isPlanarVpTopic = Boolean(
       solution && ["curves", "conics", "scales", "intro"].includes(solution.topic)
     );
@@ -1076,9 +1033,7 @@ export const Viewport3D = React.memo(
     return (
       <div
         ref={containerRef}
-        className={`relative w-full h-full bg-white touch-none select-none ${
-          hoverInfo ? "cursor-pointer" : "cursor-grab active:cursor-grabbing"
-        }`}
+        className="relative w-full h-full bg-white touch-none select-none cursor-grab active:cursor-grabbing"
         onPointerMove={handlePointerMove}
         onPointerLeave={handlePointerLeave}
         onDoubleClick={() => triggerCameraView("iso")}
@@ -1177,14 +1132,6 @@ export const Viewport3D = React.memo(
                       args={[planeSize, Math.min(32, Math.max(16, Math.round(planeSize / 16) * 2)), "#34D399", "#E2E8F0"]}
                       position={[0, hpPlaneY + 0.03, 0]}
                     />
-                    {visibility.labels && (
-                      <Label3D
-                        position={[planeSize * 0.44, hpPlaneY + 2.5, planeSize * 0.44]}
-                        text="HP"
-                        color="#0F172A"
-                        fontSize={labelScale * 1.15}
-                      />
-                    )}
                   </group>
                 )}
 
@@ -1207,14 +1154,6 @@ export const Viewport3D = React.memo(
                       color="#FDA4AF"
                       lineWidth={1.0}
                     />
-                    {visibility.labels && (
-                      <Label3D
-                        position={[planeSize * 0.44, planeSize * 0.44, 1.5]}
-                        text="VP"
-                        color="#0F172A"
-                        fontSize={labelScale * 1.15}
-                      />
-                    )}
                   </group>
                 )}
 
@@ -1229,12 +1168,6 @@ export const Viewport3D = React.memo(
                       color="#0F172A"
                       lineWidth={2.0}
                     />
-                    {visibility.labels && (
-                      <>
-                        <Label3D position={[-planeSize * 0.48, 3.2, 0]} text="X" color="#0F172A" fontSize={labelScale * 1.1} />
-                        <Label3D position={[planeSize * 0.48, 3.2, 0]} text="Y" color="#0F172A" fontSize={labelScale * 1.1} />
-                      </>
-                    )}
                   </group>
                 )}
 
@@ -1258,7 +1191,6 @@ export const Viewport3D = React.memo(
                         isPlaying={isPlaying}
                         playbackSpeed={playbackSpeed}
                         rollingEnabled={rollingEnabled}
-                        telemetryRef={rollingTelemetryRef}
                       />
                     )}
                     {solution.solids
@@ -1268,7 +1200,7 @@ export const Viewport3D = React.memo(
                           key={s.id}
                           solid={s}
                           showHiddenEdges={visibility.hiddenEdges}
-                          onHover={setHoverInfo}
+                          onHover={() => {}}
                         />
                       ))}
 
@@ -1282,7 +1214,7 @@ export const Viewport3D = React.memo(
                         <PolygonMesh
                           key={p.id}
                           poly={p}
-                          onHover={setHoverInfo}
+                          onHover={() => {}}
                         />
                       ))}
 
@@ -1324,26 +1256,13 @@ export const Viewport3D = React.memo(
                       .filter((pt) => animState3D.visiblePointIds.has(pt.id))
                       .map((pt) => {
                         const pos = edToThree(pt.position);
-                        const isPtHovered = hoveredPointId === pt.id;
                         const ptColor = resolveColorOnWhite(pt.color, "#2563EB");
                         return (
                           <group key={pt.id} position={pos}>
-                            <mesh
-                              onPointerOver={(e) => {
-                                e.stopPropagation();
-                                setHoveredPointId(pt.id);
-                                setHoverInfo(
-                                  `Point ${pt.label} (${pt.position[0].toFixed(1)}, ${pt.position[1].toFixed(1)}, ${pt.position[2].toFixed(1)} mm)`
-                                );
-                              }}
-                              onPointerOut={() => {
-                                setHoveredPointId(null);
-                                setHoverInfo(null);
-                              }}
-                            >
+                            <mesh>
                               <sphereGeometry
                                 args={[
-                                  isPtHovered ? pt.radius * 1.35 : pt.radius * 0.9,
+                                  pt.radius * 0.9,
                                   20,
                                   20,
                                 ]}
@@ -1353,76 +1272,9 @@ export const Viewport3D = React.memo(
                                 roughness={0.3}
                               />
                             </mesh>
-                            {visibility.labels && (
-                              <Label3D
-                                position={[2.4, 2.8, 0]}
-                                text={pt.label}
-                                color="#0F172A"
-                                fontSize={labelScale}
-                              />
-                            )}
                           </group>
                         );
                       })}
-
-                    {visibility.dimensions &&
-                      solution.dimensions
-                        .filter((d) => animState3D.visibleDimensionIds.has(d.id))
-                        .map((d) => {
-                          const p1 = edToThree(d.start);
-                          const p2 = edToThree(d.end);
-                          const off = edToThree(d.offset_dir);
-                          const sOff: [number, number, number] = [
-                            p1[0] + off[0] * d.offset_dist,
-                            p1[1] + off[1] * d.offset_dist,
-                            p1[2] + off[2] * d.offset_dist,
-                          ];
-                          const eOff: [number, number, number] = [
-                            p2[0] + off[0] * d.offset_dist,
-                            p2[1] + off[1] * d.offset_dist,
-                            p2[2] + off[2] * d.offset_dist,
-                          ];
-                          const mid: [number, number, number] = [
-                            (sOff[0] + eOff[0]) / 2,
-                            (sOff[1] + eOff[1]) / 2,
-                            (sOff[2] + eOff[2]) / 2,
-                          ];
-                          return (
-                            <group key={d.id}>
-                              <Line
-                                points={[p1, sOff]}
-                                color="#D97706"
-                                lineWidth={0.95}
-                                dashed
-                                dashSize={2}
-                                gapSize={2}
-                              />
-                              <Line
-                                points={[p2, eOff]}
-                                color="#D97706"
-                                lineWidth={0.95}
-                                dashed
-                                dashSize={2}
-                                gapSize={2}
-                              />
-                              <Line points={[sOff, eOff]} color="#B45309" lineWidth={1.4} />
-                              <Label3D position={mid} text={d.label} color="#0F172A" fontSize={labelScale * 0.95} />
-                            </group>
-                          );
-                        })}
-
-                    {visibility.labels &&
-                      solution.labels
-                        .filter((lbl) => animState3D.visibleLabelIds.has(lbl.id))
-                        .map((lbl) => (
-                          <Label3D
-                            key={lbl.id}
-                            position={edToThree(lbl.position)}
-                            text={lbl.text}
-                            color="#0F172A"
-                            fontSize={labelScale * 0.9}
-                          />
-                        ))}
                   </group>
                 )}
               </group>
@@ -1431,13 +1283,6 @@ export const Viewport3D = React.memo(
         </Canvas>
           </React.Suspense>
         </CanvasErrorBoundary>
-
-        {/* Top-Left Hover Inspection HUD */}
-        {hoverInfo && (
-          <div className="absolute top-2 left-2 max-w-[calc(100%-6rem)] truncate px-2.5 py-1 rounded-md bg-[#EFF6FF] border border-[#93C5FD] text-[10.5px] sm:text-[11px] font-mono text-[#1D4ED8] shadow-sm pointer-events-none">
-            {hoverInfo}
-          </div>
-        )}
 
         {/* Top-Right Cursor Tilt Toggle & Reset */}
         <div
@@ -1505,16 +1350,6 @@ export const Viewport3D = React.memo(
             </button>
           )}
         </div>
-
-        {/* Live 3D Rolling Telemetry HUD (θ, s, Centre Height, Tracing Point Height) */}
-        {rollingAnimMeta && (
-          <div
-            ref={rollingTelemetryRef}
-            className="hidden sm:block absolute bottom-2 right-2 px-2 py-1 rounded-md bg-white/95 border border-[#E2E8F0] text-[9.5px] font-mono text-[#0F172A] shadow-sm pointer-events-none"
-          >
-            Initializing 3D no-slip kinematics...
-          </div>
-        )}
       </div>
     );
   })

@@ -6,7 +6,7 @@ import { OrbitControls, Line } from "@react-three/drei";
 import * as THREE from "three";
 import type { OrbitControls as OrbitControlsImpl } from "three-stdlib";
 import { RotateCcw } from "lucide-react";
-import { CanvasErrorBoundary, SpriteLabel3D } from "./Canvas3DSafe";
+import { CanvasErrorBoundary } from "./Canvas3DSafe";
 
 const DEFAULT_CAM_POS = new THREE.Vector3(4.9, 3.5, 5.8);
 const DEFAULT_TARGET = new THREE.Vector3(0, 0, 0);
@@ -338,13 +338,6 @@ function HeroScene({
           dashSize={0.14}
           gapSize={0.09}
         />
-
-        {/* Reference Labels (Zero-Suspense Transparent Sprites) */}
-        <SpriteLabel3D position={[2.1, -1.0, 2.1]} text="HP" color="#047857" fontSize={0.22} />
-        <SpriteLabel3D position={[2.1, 2.45, -1.62]} text="VP" color="#BE185D" fontSize={0.22} />
-        <SpriteLabel3D position={[-2.35, -1.0, -1.62]} text="X" color="#0F172A" fontSize={0.2} />
-        <SpriteLabel3D position={[2.35, -1.0, -1.62]} text="Y" color="#0F172A" fontSize={0.2} />
-        <SpriteLabel3D position={[0, 1.85, 0.18]} text="Axis θ = 45°" color="#1D4ED8" fontSize={0.21} />
       </group>
     </>
   );
@@ -435,15 +428,9 @@ export function Hero3DCanvas() {
 
       {/* Top HUD Controls */}
       <div className="absolute top-2.5 sm:top-3 left-2.5 sm:left-3 right-2.5 sm:right-3 flex items-center justify-between gap-2 pointer-events-none">
-        {hoverLabel ? (
-          <div className="px-2.5 py-1 rounded-md bg-[#EFF6FF] border border-[#93C5FD] text-[10px] font-mono text-[#1D4ED8] shadow-2xs truncate max-w-[calc(100%-3rem)]">
-            {hoverLabel}
-          </div>
-        ) : (
-          <div className="px-2.5 py-1 rounded-md bg-white/90 border border-[#E2E8F0] text-[10px] font-mono text-[#475569] shadow-2xs truncate max-w-[calc(100%-3rem)]">
-            Interactive 3D Preview
-          </div>
-        )}
+        <div className="px-2.5 py-1 rounded-md bg-white/90 border border-[#E2E8F0] text-[10px] font-mono text-[#475569] shadow-2xs truncate max-w-[calc(100%-3rem)]">
+          Interactive 3D Preview
+        </div>
         <button
           type="button"
           onClick={(e) => {

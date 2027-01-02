@@ -23,258 +23,8 @@ interface PlacedPointAnnotation {
   origIdx: number;
   view: string;
   pos: [number, number];
-  origPos: [number, number];
-  labelPos: [number, number];
-  label: string;
   color: string;
   step: number;
-  textAnchor: "start" | "end" | "middle";
-  suppressInlineLabel?: boolean;
-  suppressLeader?: boolean;
-}
-
-interface PlacedCalloutAnnotation {
-  idx: number;
-  view: string;
-  target: [number, number];
-  elbow: [number, number];
-  labelPos: [number, number];
-  text: string;
-  color: string;
-  step: number;
-  textAnchor: "start" | "end" | "middle";
-}
-
-interface Segment2D {
-  x1: number;
-  y1: number;
-  x2: number;
-  y2: number;
-  style?: string;
-}
-
-function segmentIntersectsRect(
-  seg: Segment2D,
-  rxMin: number,
-  ryMin: number,
-  rxMax: number,
-  ryMax: number
-): boolean {
-  const { x1, y1, x2, y2 } = seg;
-  if (Math.max(x1, x2) < rxMin || Math.min(x1, x2) > rxMax) return false;
-  if (Math.max(y1, y2) < ryMin || Math.min(y1, y2) > ryMax) return false;
-  // Liang-Barsky segment vs AABB clip test
-  const dx = x2 - x1;
-  const dy = y2 - y1;
-  let t0 = 0;
-  let t1 = 1;
-  const checks: [number, number][] = [
-    [-dx, x1 - rxMin],
-    [dx, rxMax - x1],
-    [-dy, y1 - ryMin],
-    [dy, ryMax - y1],
-  ];
-  for (const [p, q] of checks) {
-    if (Math.abs(p) < 1e-9) {
-      if (q < 0) return false;
-    } else {
-      const r = q / p;
-      if (p < 0) {
-        if (r > t1) return false;
-        if (r > t0) t0 = r;
-      } else {
-        if (r < t0) return false;
-        if (r < t1) t1 = r;
-      }
-    }
-  }
-  return t0 <= t1;
-}
-
-function normalizePointRoot(lbl: string): string {
-  return lbl.replace(/['12\(\)\s]/g, "").toLowerCase();
-}
-
-interface ConstructionInfoRow {
-  text: string;
-  bold?: boolean;
-}
-
-interface ConstructionInfoBoxLayout {
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-  title: string;
-  fontSize: number;
-  headerH: number;
-  rowStep: number;
-  padX: number;
-  padY: number;
-  rows: ConstructionInfoRow[];
-}
-
-function fmtInfoNum(raw: unknown): string {
-  if (typeof raw === "number") {
-    if (!Number.isFinite(raw)) return "";
-    return Number(raw.toFixed(2)).toString();
-  }
-  const s = String(raw ?? "").trim();
-  if (!s) return "";
-  if (/^-?\d+(?:\.\d+)?$/.test(s)) {
-    const n = Number(s);
-    if (Number.isFinite(n)) return Number(n.toFixed(2)).toString();
-  }
-  return s;
-}
-
-function buildConstructionInfoRows(
-  solution: GeometrySolution
-): { title: string; rows: ConstructionInfoRow[] } {
-  const calcs = solution.calculations || [];
-  const calcByLabel = new Map(calcs.map((c) => [c.label, c]));
-
-  if (solution.topic === "scales") {
-    const rfCalc = calcByLabel.get("Representative Fraction (RF)");
-    const maxCalc = calcByLabel.get("Maximum Capacity");
-    const readCalc = calcByLabel.get("Target Reading");
-    const chordTypeCalc = calcByLabel.get("Scale Type");
-    const rows: ConstructionInfoRow[] = [];
-    if (rfCalc || maxCalc) {
-      if (solution.method) {
-        rows.push({ text: `Scale: ${solution.method}`, bold: true });
-      }
-      if (rfCalc) {
-        const rfRatioClean = rfCalc.value.replace(/\s*\([^)]+\)/, "").replace(/\s*:\s*/, "/");
-        rows.push({ text: `R.F. = ${rfRatioClean}`, bold: true });
-      }
-      if (maxCalc) {
-        rows.push({ text: `Max = ${fmtInfoNum(maxCalc.value)} ${maxCalc.unit}`.trim() });
-      }
-      if (readCalc) {
-        rows.push({ text: `Mark = ${fmtInfoNum(readCalc.value)} ${readCalc.unit}`.trim(), bold: true });
-      }
-    } else if (chordTypeCalc) {
-      rows.push({ text: "Scale: Scale of Chords", bold: true });
-      rows.push({ text: "Range: 0° – 90°" });
-    }
-    return { title: "CONSTRUCTION DATA", rows };
-  }
-
-  const rows: ConstructionInfoRow[] = [];
-  const seenKeys = new Set<string>();
-  const pushRow = (key: string, label: string, valText: string, bold = false) => {
-    const normKey = key.toLowerCase();
-    if (!valText || seenKeys.has(normKey) || rows.length >= 6) return;
-    seenKeys.add(normKey);
-    rows.push({ text: `${label} = ${valText}`, bold });
-  };
-
-  const prov = solution.explanation?.parameter_provenance;
-  const provKeyOrder: [string, string, string, string, boolean?][] = [
-    ["diameter", "diameter", "Diameter", "mm", true],
-    ["circle_diameter", "diameter", "Diameter", "mm", true],
-    ["base_diameter", "diameter", "Diameter", "mm", true],
-    ["radius", "radius", "Radius", "mm", false],
-    ["radius1", "radius", "Radius", "mm", false],
-    ["rolling_radius", "radius", "Radius", "mm", false],
-    ["radius2", "radius2", "Directing Radius", "mm", false],
-    ["directing_radius", "radius2", "Directing Radius", "mm", false],
-    ["major_axis", "major_axis", "Major Axis", "mm", true],
-    ["minor_axis", "minor_axis", "Minor Axis", "mm", false],
-    ["focus_directrix_dist", "focus_directrix", "Focus–Directrix", "mm", false],
-    ["eccentricity", "eccentricity", "Eccentricity (e)", "", false],
-    ["true_length", "length", "True Length", "mm", true],
-    ["length", "length", "Length", "mm", true],
-    ["base_width", "base_width", "Base Width", "mm", false],
-    ["base_size", "base_size", "Base Size", "mm", true],
-    ["side", "base_size", "Side", "mm", true],
-    ["size", "base_size", "Size", "mm", true],
-    ["height", "height", "Height", "mm", false],
-    ["axis_height", "height", "Axis Height", "mm", false],
-    ["pitch", "pitch", "Pitch", "mm", false],
-    ["surface_angle_deg", "incl_hp", "Inclination", "°", false],
-    ["sec_angle_deg", "sec_angle", "Cutting Angle", "°", false],
-    ["section_angle_deg", "sec_angle", "Cutting Angle", "°", false],
-    ["incl_hp", "incl_hp", "HP Inclination", "°", false],
-    ["theta_deg", "incl_hp", "HP Inclination", "°", false],
-    ["alpha_deg", "incl_hp", "HP Inclination", "°", false],
-    ["axis_incl_hp", "incl_hp", "Axis HP Angle", "°", false],
-    ["angle_deg", "incl_hp", "Inclination", "°", false],
-    ["incl_vp", "incl_vp", "VP Inclination", "°", false],
-    ["phi_deg", "incl_vp", "VP Inclination", "°", false],
-    ["beta_deg", "incl_vp", "VP Inclination", "°", false],
-    ["hp_dist", "hp_dist", "Dist from HP", "mm", false],
-    ["vp_dist", "vp_dist", "Dist from VP", "mm", false],
-    ["revolutions", "revolutions", "Revolutions", "", false],
-    ["turns", "revolutions", "Revolutions", "", false],
-    ["divisions", "divisions", "Divisions", "", false],
-    ["parts", "divisions", "Divisions", "", false],
-    ["sides", "sides", "Sides", "", false],
-  ];
-
-  const formatUnitVal = (val: unknown, unit: string) => {
-    const clean = fmtInfoNum(val);
-    if (!clean) return "";
-    if (!unit) return clean;
-    return unit === "°" ? `${clean}°` : `${clean} ${unit}`;
-  };
-
-  if (prov && typeof prov === "object") {
-    for (const [pKey, canonical, displayLabel, fallbackUnit, isBold] of provKeyOrder) {
-      const item = prov[pKey];
-      if (!item || item.value === undefined || item.value === null || item.value === "") continue;
-      if (typeof item.value === "boolean") continue;
-      const u = item.unit ? String(item.unit) : fallbackUnit;
-      const formatted = formatUnitVal(item.value, u);
-      if (formatted) {
-        pushRow(canonical, displayLabel, formatted, Boolean(isBold));
-      }
-    }
-  }
-
-  // Supplement with core solved dimensions (never invented — sourced straight from solution.calculations)
-  const calcMatches: [RegExp, string, string, boolean?][] = [
-    [/diameter|base size \/ diameter/i, "diameter", "Diameter", true],
-    [/rolling circle radius|generating circle radius|base circle radius|^radius$/i, "radius", "Radius", false],
-    [/directing circle radius/i, "radius2", "Directing Radius", false],
-    [/true length/i, "length", "True Length", true],
-    [/axis height|^height$/i, "height", "Height", false],
-    [/surface inclination angle|axis inclination to hp|inclination to hp|cutting plane angle/i, "incl_hp", "Inclination", false],
-    [/inclination to vp/i, "incl_vp", "VP Inclination", false],
-    [/eccentricity/i, "eccentricity", "Eccentricity", false],
-    [/divisions/i, "divisions", "Divisions", false],
-  ];
-
-  for (const [rx, canonical, displayLabel, isBold] of calcMatches) {
-    if (seenKeys.has(canonical) || rows.length >= 6) continue;
-    const found = calcs.find((c) => rx.test(c.label));
-    if (!found) continue;
-    const clean = fmtInfoNum(found.value);
-    if (!clean) continue;
-    const u = found.unit && found.unit !== "parts" && found.unit !== "per arch" ? found.unit.trim() : "";
-    const formatted = u === "°" ? `${clean}°` : u ? `${clean} ${u}` : clean;
-    pushRow(canonical, displayLabel, formatted, Boolean(isBold));
-  }
-
-  // Fallback for calculations-rich topics (e.g. direct API calls without parameter_provenance)
-  if (rows.length < 3) {
-    for (const c of calcs) {
-      if (rows.length >= 5) break;
-      const clean = fmtInfoNum(c.value);
-      if (!clean || clean.length > 26 || c.label.toLowerCase().includes("law")) continue;
-      const shortLbl = c.label.replace(/\s*\([^)]*\)/g, "").trim();
-      const u = c.unit && c.unit !== "parts" ? c.unit.trim() : "";
-      const formatted = u === "°" ? `${clean}°` : u ? `${clean} ${u}` : clean;
-      pushRow(`calc_${shortLbl}`, shortLbl, formatted, rows.length === 0);
-    }
-  }
-
-  if (rows.length === 0 && solution.method) {
-    rows.push({ text: `Method = ${solution.method}`, bold: true });
-  }
-
-  return { title: "CONSTRUCTION DATA", rows: rows.slice(0, 6) };
 }
 
 /**
@@ -359,8 +109,6 @@ export const Projection2DViewer = React.memo(
       isPlaying = false,
       playbackSpeed = 1,
       activeView = "combined",
-      showDimensions = true,
-      showLabels = true,
       showProjectors = true,
       fitTrigger,
     },
@@ -373,12 +121,6 @@ export const Projection2DViewer = React.memo(
     const [showGrid, setShowGrid] = useState<boolean>(true);
     const [showConstruction, setShowConstruction] = useState<boolean>(true);
     const [showAuxiliary, setShowAuxiliary] = useState<boolean>(true);
-    const [selectedPoint, setSelectedPoint] = useState<{
-      label: string;
-      root: string;
-      view: string;
-      coords: [number, number];
-    } | null>(null);
 
     const containerRef = useRef<HTMLDivElement | null>(null);
     const activePointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
@@ -412,7 +154,6 @@ export const Projection2DViewer = React.memo(
     useEffect(() => {
       setZoom(1);
       setPan({ x: 0, y: 0 });
-      setSelectedPoint(null);
     }, [solution, activeView, fitTrigger]);
 
     // Native non-passive wheel listener: zoom ONLY inside 2D workspace, never scroll webpage
@@ -450,14 +191,11 @@ export const Projection2DViewer = React.memo(
       sideOffsetX,
       nonPointElements,
       placedAnnotations,
-      placedCallouts,
-      placedTexts,
       stepAnimMap,
       stepAnimTotal,
       elOrigIdx,
       animFrameState,
       symScale,
-      infoBoxData,
     } = useMemo(() => {
       const computedAnimState = AnimationController.computeFrameState(solution, currentStep);
       if (!solution) {
@@ -469,14 +207,11 @@ export const Projection2DViewer = React.memo(
           sideOffsetX: 110,
           nonPointElements: [] as Projection2DElement[],
           placedAnnotations: [] as PlacedPointAnnotation[],
-          placedCallouts: [] as PlacedCalloutAnnotation[],
-          placedTexts: new Map<Projection2DElement, [number, number]>(),
           stepAnimMap: new Map<number, number>(),
           stepAnimTotal: 0,
           elOrigIdx: new Map<Projection2DElement, number>(),
           animFrameState: computedAnimState,
           symScale: 1,
-          infoBoxData: null as ConstructionInfoBoxLayout | null,
         };
       }
 
@@ -519,590 +254,10 @@ export const Projection2DViewer = React.memo(
           return [pt[0] + xShift, -pt[1]];
         };
 
-        const viewStats: Record<
-          string,
-          { minX: number; maxX: number; minY: number; maxY: number; cx: number; cy: number }
-        > = {};
-        const obstacleSegments: Segment2D[] = [];
-        let overallGeomMinX = Infinity;
-        let overallGeomMaxX = -Infinity;
-        let overallGeomMinY = Infinity;
-        let overallGeomMaxY = -Infinity;
-
-        const expandGeom = (x: number, y: number) => {
-          if (x < overallGeomMinX) overallGeomMinX = x;
-          if (x > overallGeomMaxX) overallGeomMaxX = x;
-          if (y < overallGeomMinY) overallGeomMinY = y;
-          if (y > overallGeomMaxY) overallGeomMaxY = y;
-        };
-
-        for (const el of allInView) {
-          const d = el.data as Record<string, unknown>;
-          if (el.kind === "line") {
-            const s = mapPt(d.start as number[], el.view);
-            const e = mapPt(d.end as number[], el.view);
-            obstacleSegments.push({ x1: s[0], y1: s[1], x2: e[0], y2: e[1], style: d.style as string });
-            expandGeom(s[0], s[1]);
-            expandGeom(e[0], e[1]);
-          } else if (el.kind === "polygon" || el.kind === "hatch_polygon") {
-            const pts = (d.points as number[][]).map((p) => mapPt(p, el.view));
-            for (let i = 0; i < pts.length; i++) {
-              const p1 = pts[i];
-              const p2 = pts[(i + 1) % pts.length];
-              obstacleSegments.push({ x1: p1[0], y1: p1[1], x2: p2[0], y2: p2[1], style: "solid" });
-              expandGeom(p1[0], p1[1]);
-            }
-          } else if (el.kind === "point") {
-            const mp = mapPt(d.pos as number[], el.view);
-            expandGeom(mp[0], mp[1]);
-          } else if (el.kind === "dimension") {
-            const s = mapPt(d.start as number[], el.view);
-            const e = mapPt(d.end as number[], el.view);
-            const offset = (d.offset as number) || 14;
-            const dx = e[0] - s[0];
-            const dy = e[1] - s[1];
-            const len = Math.hypot(dx, dy) || 1;
-            const nx = (-dy / len) * (offset >= 0 ? 1 : -1);
-            const ny = (dx / len) * (offset >= 0 ? 1 : -1);
-            const absOff = Math.abs(offset);
-            const s2: [number, number] = [s[0] + nx * absOff, s[1] + ny * absOff];
-            const e2: [number, number] = [e[0] + nx * absOff, e[1] + ny * absOff];
-            obstacleSegments.push({ x1: s[0], y1: s[1], x2: s2[0], y2: s2[1], style: "dimension" });
-            obstacleSegments.push({ x1: e[0], y1: e[1], x2: e2[0], y2: e2[1], style: "dimension" });
-            obstacleSegments.push({ x1: s2[0], y1: s2[1], x2: e2[0], y2: e2[1], style: "dimension" });
-            expandGeom(s2[0] - 8, s2[1] - 8);
-            expandGeom(s2[0] + 8, s2[1] + 8);
-            expandGeom(e2[0] - 8, e2[1] - 8);
-            expandGeom(e2[0] + 8, e2[1] + 8);
-          }
-        }
-
-        if (!Number.isFinite(overallGeomMinX)) {
-          overallGeomMinX = -40;
-          overallGeomMaxX = 40;
-          overallGeomMinY = -40;
-          overallGeomMaxY = 40;
-        }
-        if (showXY) {
-          obstacleSegments.push({
-            x1: overallGeomMinX - 40,
-            y1: 0,
-            x2: overallGeomMaxX + 40,
-            y2: 0,
-            style: "xy",
-          });
-        }
-
-        const estSpanX = Math.max(40, overallGeomMaxX - overallGeomMinX);
-        const estSheetW = Math.max(
-          320,
-          Math.max(estSpanX * 1.45, (solution.bounds_mm || 110) * 1.8)
-        );
-        const symS = Number(Math.max(1, Math.min(20, estSheetW / 340)).toFixed(3));
-
-        for (const v of ["front", "top", "side", "true_shape", "development"]) {
-          const pts: [number, number][] = [];
-          for (const el of allInView) {
-            if (el.view !== v) continue;
-            const d = el.data as Record<string, unknown>;
-            if (el.kind === "line") {
-              pts.push(mapPt(d.start as number[], v), mapPt(d.end as number[], v));
-            } else if (el.kind === "polygon" || el.kind === "hatch_polygon") {
-              for (const p of d.points as number[][]) pts.push(mapPt(p, v));
-            } else if (el.kind === "point") {
-              pts.push(mapPt(d.pos as number[], v));
-            }
-          }
-          if (pts.length > 0) {
-            const xs = pts.map((p) => p[0]);
-            const ys = pts.map((p) => p[1]);
-            const vMinX = Math.min(...xs);
-            const vMaxX = Math.max(...xs);
-            const vMinY = Math.min(...ys);
-            const vMaxY = Math.max(...ys);
-            viewStats[v] = {
-              minX: vMinX,
-              maxX: vMaxX,
-              minY: vMinY,
-              maxY: vMaxY,
-              cx: (vMinX + vMaxX) / 2,
-              cy: (vMinY + vMaxY) / 2,
-            };
-          }
-        }
-
-        const placedBoxes: { x: number; y: number; w: number; h: number }[] = [];
-        const annotations: PlacedPointAnnotation[] = [];
-        const calloutAnnotations: PlacedCalloutAnnotation[] = [];
-        const placedTexts = new Map<Projection2DElement, [number, number]>();
-        const deferTextEls: {
-          el: Projection2DElement;
-          tp: [number, number];
-          txt: string;
-          bw: number;
-          bh: number;
-          anchor: string;
-          localShiftMax?: number;
-        }[] = [];
-
-        for (const el of allInView) {
-          const d = el.data as Record<string, unknown>;
-          if (el.kind === "text") {
-            const tp = mapPt(d.pos as number[], el.view);
-            const txt = (d.text as string) || "";
-            const fullW = Math.max(8 * symS, txt.length * 2.55 * symS);
-            const anchor = (d.textAnchor as string) || "middle";
-            const localShiftMax =
-              typeof d.localShiftMax === "number" ? d.localShiftMax : undefined;
-            const boxX =
-              anchor === "start" ? tp[0] + fullW / 2 : anchor === "end" ? tp[0] - fullW / 2 : tp[0];
-            const isFixedAnchor =
-              Boolean(d.fixedPosition) ||
-              (el.view as string) === "reference" ||
-              solution.topic === "scales" ||
-              txt === "X" ||
-              txt === "Y" ||
-              txt === "X1" ||
-              txt === "Y1";
-            if (isFixedAnchor) {
-              placedTexts.set(el, tp);
-              placedBoxes.push({ x: boxX, y: tp[1], w: fullW, h: 5.5 * symS });
-            } else {
-              deferTextEls.push({ el, tp, txt, bw: fullW, bh: 5.8 * symS, anchor, localShiftMax });
-            }
-          } else if (el.kind === "dimension") {
-            const s = mapPt(d.start as number[], el.view);
-            const e = mapPt(d.end as number[], el.view);
-            const offset = (d.offset as number) || 14;
-            const dx = e[0] - s[0];
-            const dy = e[1] - s[1];
-            const len = Math.hypot(dx, dy) || 1;
-            const nx = (-dy / len) * (offset >= 0 ? 1 : -1);
-            const ny = (dx / len) * (offset >= 0 ? 1 : -1);
-            const absOff = Math.abs(offset);
-            const s2x = s[0] + nx * absOff;
-            const e2x = e[0] + nx * absOff;
-            const mx = (s2x + e2x) / 2;
-            const my = (s[1] + e[1]) / 2 + ny * absOff;
-            const dimLbl = (d.label as string) || "";
-            const dimW = Math.max(15 * symS, dimLbl.length * 2.65 * symS);
-            const isVerticalDim = Math.abs(s2x - e2x) < Math.abs(e[1] - s[1]) * 0.45;
-            if (isVerticalDim) {
-              const dimSide = s2x <= s[0] ? -1 : 1;
-              placedBoxes.push({
-                x: mx + dimSide * (2.0 * symS + dimW * 0.5),
-                y: my,
-                w: dimW,
-                h: 6.5 * symS,
-              });
-            } else {
-              placedBoxes.push({ x: mx, y: my - 2.3 * symS, w: dimW, h: 6.8 * symS });
-            }
-          }
-        }
-
-        const collides = (
-          bx: number,
-          by: number,
-          bw: number,
-          bh: number,
-          view: string,
-          requireOutside = false,
-          checkSegments = false,
-          targetPt?: [number, number]
-        ) => {
-          if (showXY && (view === "front" || view === "top") && by - bh / 2 < 4.5 * symS && by + bh / 2 > -4.5 * symS) {
-            return true;
-          }
-          if (requireOutside && solution.topic !== "scales") {
-            const vs = viewStats[view];
-            if (vs && bx > vs.minX + 1.5 * symS && bx < vs.maxX - 1.5 * symS && by > vs.minY + 1.5 * symS && by < vs.maxY - 1.5 * symS) {
-              return true;
-            }
-          }
-          for (const ob of placedBoxes) {
-            if (
-              Math.abs(bx - ob.x) * 2 < bw + ob.w + 3.0 * symS &&
-              Math.abs(by - ob.y) * 2 < bh + ob.h + 2.6 * symS
-            ) {
-              return true;
-            }
-          }
-          if (checkSegments) {
-            const pad = 1.6 * symS;
-            const rxMin = bx - bw / 2 - pad;
-            const rxMax = bx + bw / 2 + pad;
-            const ryMin = by - bh / 2 - pad;
-            const ryMax = by + bh / 2 + pad;
-            for (const seg of obstacleSegments) {
-              if (segmentIntersectsRect(seg, rxMin, ryMin, rxMax, ryMax)) {
-                return true;
-              }
-            }
-            if (targetPt) {
-              const leaderSeg: Segment2D = { x1: bx, y1: by, x2: targetPt[0], y2: targetPt[1] };
-              for (const ob of placedBoxes) {
-                if (
-                  segmentIntersectsRect(
-                    leaderSeg,
-                    ob.x - ob.w / 2,
-                    ob.y - ob.h / 2,
-                    ob.x + ob.w / 2,
-                    ob.y + ob.h / 2
-                  )
-                ) {
-                  return true;
-                }
-              }
-            }
-          }
-          return false;
-        };
-
-        const pointEls = allInView.filter((el) => el.kind === "point");
-        // Reserve vertex dot footprints first so neighboring labels never cover points
-        for (const ptEl of pointEls) {
-          const pd = ptEl.data as Record<string, unknown>;
-          const pMapped = mapPt(pd.pos as number[], ptEl.view);
-          placedBoxes.push({ x: pMapped[0], y: pMapped[1], w: 3.4 * symS, h: 3.4 * symS });
-        }
-        pointEls.forEach((el, idx) => {
-          const d = el.data as Record<string, unknown>;
-          const orig = d.pos as number[];
-          const pos = mapPt(orig, el.view);
-          const label = (d.label as string) || "";
-          const suppressInlineLabel = Boolean(d.suppressInlineLabel);
-          const suppressLeader = true;
-          const color = resolveWhite2DColor(d.color as string | undefined, undefined, el.view, inkMode);
-
-          const bw = Math.max(5.2 * symS, label.length * 2.15 * symS);
-          const bh = 4.3 * symS;
-          const textLeadPad = 0.6 * symS;
-
-          // Priority order: Top-right -> Top-left -> Bottom-right -> Bottom-left -> Right -> Left -> Top -> Bottom
-          const priorityAngles = [
-            -Math.PI / 4,
-            (-3 * Math.PI) / 4,
-            Math.PI / 4,
-            (3 * Math.PI) / 4,
-            0,
-            Math.PI,
-            -Math.PI / 2,
-            Math.PI / 2,
-          ];
-          const initR = 3.4 * symS;
-          let chosenPos: [number, number] = [
-            pos[0] + initR * Math.cos(priorityAngles[0]),
-            pos[1] + initR * Math.sin(priorityAngles[0]),
-          ];
-          let chosenBoxX = chosenPos[0] + textLeadPad + bw * 0.5;
-          if (!suppressInlineLabel && label) {
-            const tightRadii = [3.2, 4.2, 5.4, 6.8, 8.4].map((v) => v * symS);
-            const relaxTightRadii = [2.7, 3.7, 4.9, 6.2, 7.8].map((v) => v * symS);
-            const forceOutsideFirst = Boolean(!d.suppressLeader && solution.topic !== "scales" && solution.topic !== "curves");
-
-            let found = false;
-            const passes: [boolean, boolean, number[]][] = forceOutsideFirst
-              ? [
-                  [true, true, tightRadii],
-                  [true, false, tightRadii],
-                  [false, true, tightRadii],
-                  [false, false, relaxTightRadii],
-                ]
-              : [
-                  [false, true, tightRadii],
-                  [false, false, relaxTightRadii],
-                ];
-            for (const [requireOut, segChk, radii] of passes) {
-              for (const r of radii) {
-                for (const ang of priorityAngles) {
-                  const cx = pos[0] + r * Math.cos(ang);
-                  const cy = pos[1] + r * Math.sin(ang);
-                  const candAnchor: "start" | "end" | "middle" =
-                    cx - pos[0] > 1.6 * symS ? "start" : cx - pos[0] < -1.6 * symS ? "end" : "middle";
-                  const boxX =
-                    candAnchor === "start"
-                      ? cx + textLeadPad + bw * 0.5
-                      : candAnchor === "end"
-                      ? cx - textLeadPad - bw * 0.5
-                      : cx;
-                  if (!collides(boxX, cy, bw, bh, el.view, requireOut, segChk)) {
-                    chosenPos = [cx, cy];
-                    chosenBoxX = boxX;
-                    found = true;
-                    break;
-                  }
-                }
-                if (found) break;
-              }
-              if (found) break;
-            }
-            if (!found) {
-              let bestScore = -Infinity;
-              for (const r of [4.2 * symS, 5.8 * symS]) {
-                for (const ang of priorityAngles) {
-                  const cx = pos[0] + r * Math.cos(ang);
-                  const cy = pos[1] + r * Math.sin(ang);
-                  const candAnchor: "start" | "end" | "middle" =
-                    cx - pos[0] > 1.6 * symS ? "start" : cx - pos[0] < -1.6 * symS ? "end" : "middle";
-                  const boxX =
-                    candAnchor === "start"
-                      ? cx + textLeadPad + bw * 0.5
-                      : candAnchor === "end"
-                      ? cx - textLeadPad - bw * 0.5
-                      : cx;
-                  let minDist = Infinity;
-                  for (const ob of placedBoxes) {
-                    const dxBox = Math.max(0, Math.abs(boxX - ob.x) - (bw + ob.w) * 0.5);
-                    const dyBox = Math.max(0, Math.abs(cy - ob.y) - (bh + ob.h) * 0.5);
-                    const gap = Math.hypot(dxBox, dyBox);
-                    if (gap < minDist) minDist = gap;
-                  }
-                  if (showXY && Math.abs(cy) < 4.5 * symS) minDist -= 8 * symS;
-                  if (minDist > bestScore) {
-                    bestScore = minDist;
-                    chosenPos = [cx, cy];
-                    chosenBoxX = boxX;
-                  }
-                }
-              }
-            }
-            placedBoxes.push({ x: chosenBoxX, y: chosenPos[1], w: bw, h: bh });
-          }
-
-          const anchor: "start" | "end" | "middle" =
-            chosenPos[0] - pos[0] > 1.6 * symS ? "start" : chosenPos[0] - pos[0] < -1.6 * symS ? "end" : "middle";
-
-          annotations.push({
-            idx,
-            origIdx: origIdxMap.get(el) ?? -1,
-            view: el.view,
-            pos,
-            origPos: [orig[0], orig[1]],
-            labelPos: chosenPos,
-            label,
-            color,
-            step: el.step,
-            textAnchor: anchor,
-            suppressInlineLabel,
-            suppressLeader,
-          });
-        });
-
-        // Build explicit + fallback outside leader callouts (collision-free against all geometry and labels)
-        const frameStateForCallouts = AnimationController.computeFrameState(solution, currentStep);
-        const rawCallouts: Projection2DElement[] = allInView.filter((el) => el.kind === "callout");
-        if (
-          showXY &&
-          isOrthographicTopic &&
-          !rawCallouts.some((c) => String((c.data as Record<string, unknown>).text || "").toLowerCase().includes("xy"))
-        ) {
-          rawCallouts.push({
-            kind: "callout",
-            view: "front",
-            step: 1,
-            data: {
-              target: [overallGeomMinX - 18, 0.0],
-              text: "XY Reference Line",
-              color: "#0F172A",
-              preferSide: "left",
-            },
-          });
-        }
-
-        rawCallouts.forEach((el, cIdx) => {
-          const cOrigIdx = origIdxMap.get(el);
-          if (cOrigIdx !== undefined) {
-            if (!frameStateForCallouts.visibleElementIndices.has(cOrigIdx)) return;
-          } else if (el.step > currentStep) {
-            return;
-          }
-          const d = el.data as Record<string, unknown>;
-          const target = mapPt((d.target as number[]) || [0, 0], el.view);
-          const text = String(d.text || "");
-          if (!text) return;
-          const color = resolveWhite2DColor(d.color as string | undefined, "solid", el.view, inkMode);
-          const preferSide = (d.preferSide as string) || "right";
-          const bw = Math.max(14 * symS, text.length * 2.15 * symS);
-          const bh = 5.4 * symS;
-
-          const baseAnglesByPref: Record<string, number[]> = {
-            left: [Math.PI, Math.PI * 0.84, -Math.PI * 0.84, Math.PI * 0.68, -Math.PI * 0.68, -Math.PI * 0.5, Math.PI * 0.5, 0],
-            right: [0, -0.32, 0.32, -0.65, 0.65, -Math.PI * 0.5, Math.PI * 0.5, Math.PI],
-            top: [-Math.PI * 0.5, -Math.PI * 0.68, -Math.PI * 0.32, Math.PI, 0, Math.PI * 0.5],
-            bottom: [Math.PI * 0.5, Math.PI * 0.68, Math.PI * 0.32, Math.PI, 0, -Math.PI * 0.5],
-          };
-          const dirs = baseAnglesByPref[preferSide] || baseAnglesByPref.right;
-          const radii = [16, 23, 31, 40, 50, 62].map((v) => v * symS);
-
-          let chosenBoxCenter: [number, number] = [
-            target[0] + (preferSide === "left" ? -(bw / 2 + 16 * symS) : preferSide === "right" ? bw / 2 + 16 * symS : 0),
-            target[1] + (preferSide === "top" ? -16 * symS : preferSide === "bottom" ? 16 * symS : 0),
-          ];
-          let chosenAnchor: "start" | "end" | "middle" =
-            preferSide === "left" ? "end" : preferSide === "right" ? "start" : "middle";
-
-          let found = false;
-          for (const checkSeg of [true, false]) {
-            for (const r of radii) {
-              for (const ang of dirs) {
-                const cosA = Math.cos(ang);
-                const sinA = Math.sin(ang);
-                // Offset horizontally by half text width so text starts/ends outside the elbow instead of crossing center
-                const elbowX = target[0] + r * cosA;
-                const elbowY = target[1] + r * sinA;
-                let anchor: "start" | "end" | "middle" = "middle";
-                let bx = elbowX;
-                if (cosA < -0.25) {
-                  anchor = "end";
-                  bx = elbowX - bw * 0.5 - 3.5 * symS;
-                } else if (cosA > 0.25) {
-                  anchor = "start";
-                  bx = elbowX + bw * 0.5 + 3.5 * symS;
-                }
-                const by = elbowY;
-                // Avoid placing non-XY callout text right across the XY reference line unless it clears XY margin
-                const hitsXY = by - bh / 2 < 4.5 * symS && by + bh / 2 > -4.5 * symS;
-                if (hitsXY) continue;
-                const hitsGeomBox =
-                  bx + bw / 2 > overallGeomMinX - 2 * symS &&
-                  bx - bw / 2 < overallGeomMaxX + 2 * symS &&
-                  by + bh / 2 > overallGeomMinY - 2 * symS &&
-                  by - bh / 2 < overallGeomMaxY + 2 * symS;
-                if (checkSeg && hitsGeomBox) continue;
-
-                if (!collides(bx, by, bw, bh, "callout", false, checkSeg, target)) {
-                  chosenBoxCenter = [bx, by];
-                  chosenAnchor = anchor;
-                  found = true;
-                  break;
-                }
-              }
-              if (found) break;
-            }
-            if (found) break;
-          }
-
-          placedBoxes.push({ x: chosenBoxCenter[0], y: chosenBoxCenter[1], w: bw, h: bh });
-          const textX =
-            chosenAnchor === "start"
-              ? chosenBoxCenter[0] - bw * 0.5
-              : chosenAnchor === "end"
-              ? chosenBoxCenter[0] + bw * 0.5
-              : chosenBoxCenter[0];
-          const shelfX =
-            chosenAnchor === "start"
-              ? textX - 3.2 * symS
-              : chosenAnchor === "end"
-              ? textX + 3.2 * symS
-              : chosenBoxCenter[0];
-
-          calloutAnnotations.push({
-            idx: cIdx,
-            view: el.view,
-            target,
-            elbow: [shelfX, chosenBoxCenter[1]],
-            labelPos: [textX, chosenBoxCenter[1]],
-            text,
-            color,
-            step: el.step,
-            textAnchor: chosenAnchor,
-          });
-        });
-
-        // Resolve collisions among deferred canvas text labels (e.g., TL vs alpha/beta/theta/phi)
-        // so neighboring angle/length/view annotations never overlap one another or dimension lines.
-        const localTextShifts: [number, number][] = [
-          [0, 0],
-          [0, -3.2],
-          [0, 3.2],
-          [3.2, 0],
-          [-3.2, 0],
-          [3.2, -3.2],
-          [-3.2, -3.2],
-          [3.2, 3.2],
-          [-3.2, 3.2],
-          [0, -4.8],
-          [0, 4.8],
-        ];
-        const textShiftOffsets: [number, number][] = [
-          [0, 0],
-          [0, 6.2],
-          [0, -6.2],
-          [0, 10.5],
-          [0, -10.5],
-          [12, 0],
-          [-12, 0],
-          [10, 6.5],
-          [-10, 6.5],
-          [10, -6.5],
-          [-10, -6.5],
-          [0, 15.5],
-          [0, -15.5],
-          [18, 6.5],
-          [-18, 6.5],
-          [18, -6.5],
-          [-18, -6.5],
-          [0, 21.0],
-          [0, -21.0],
-          [24, 9.5],
-          [-24, 9.5],
-          [24, -9.5],
-          [-24, -9.5],
-          [0, 26.0],
-          [0, -26.0],
-        ];
-        for (const item of deferTextEls) {
-          const { el, tp, bw, bh, anchor, localShiftMax } = item;
-          const anchorOffsetX = anchor === "start" ? bw / 2 : anchor === "end" ? -bw / 2 : 0;
-          const activeShifts = localShiftMax !== undefined
-            ? localTextShifts.filter(([dx, dy]) => Math.hypot(dx, dy) <= localShiftMax + 0.05)
-            : textShiftOffsets;
-          const activeBw = localShiftMax !== undefined ? Math.max(4.4 * symS, item.txt.length * 2.1 * symS) : bw;
-          const activeBh = localShiftMax !== undefined ? 4.2 * symS : bh;
-          let chosenPos: [number, number] = [tp[0], tp[1]];
-          let resolved = false;
-          for (const checkSeg of [true, false]) {
-            for (const [dxBase, dyBase] of activeShifts) {
-              const candPos: [number, number] = [tp[0] + dxBase * symS, tp[1] + dyBase * symS];
-              const boxX = candPos[0] + anchorOffsetX;
-              const boxY = candPos[1];
-              const checkView = !showXY || Math.abs(tp[1]) < 5.5 * symS ? "reference" : el.view;
-              if (!collides(boxX, boxY, activeBw, activeBh, checkView, false, checkSeg)) {
-                chosenPos = candPos;
-                resolved = true;
-                break;
-              }
-            }
-            if (resolved) break;
-          }
-          if (!resolved) {
-            let fy = tp[1] + (deferTextEls.indexOf(item) % 2 === 0 ? 7.5 * symS : -7.5 * symS);
-            if (localShiftMax !== undefined) {
-              fy = tp[1];
-            } else if (showXY && (el.view === "front" || el.view === "top") && Math.abs(fy) < 6.0 * symS) {
-              fy = tp[1] < 0 ? Math.min(tp[1] - 6.5 * symS, -6.8 * symS) : Math.max(tp[1] + 6.5 * symS, 6.8 * symS);
-            }
-            chosenPos = [tp[0], fy];
-          }
-          placedTexts.set(el, chosenPos);
-          placedBoxes.push({ x: chosenPos[0] + anchorOffsetX, y: chosenPos[1], w: activeBw, h: activeBh });
-        }
-
-        // Compute exact bounding box + element AABBs over ALL rendered geometry + labels + dimension offsets
         let minX = Infinity;
         let maxX = -Infinity;
         let minY = Infinity;
         let maxY = -Infinity;
-
-        const geomBoxes: { x1: number; y1: number; x2: number; y2: number }[] = [];
-        const addGeomBox = (x1: number, y1: number, x2: number, y2: number) => {
-          const ax1 = Math.min(x1, x2);
-          const ay1 = Math.min(y1, y2);
-          const ax2 = Math.max(x1, x2);
-          const ay2 = Math.max(y1, y2);
-          geomBoxes.push({ x1: ax1, y1: ay1, x2: ax2, y2: ay2 });
-        };
 
         const expand = (x: number, y: number) => {
           if (x < minX) minX = x;
@@ -1111,6 +266,24 @@ export const Projection2DViewer = React.memo(
           if (y > maxY) maxY = y;
         };
 
+        const annotations: PlacedPointAnnotation[] = [];
+        const pointEls = allInView.filter((el) => el.kind === "point");
+        pointEls.forEach((el, idx) => {
+          const d = el.data as Record<string, unknown>;
+          const orig = d.pos as number[];
+          const pos = mapPt(orig, el.view);
+          const color = resolveWhite2DColor(d.color as string | undefined, undefined, el.view, inkMode);
+          expand(pos[0], pos[1]);
+          annotations.push({
+            idx,
+            origIdx: origIdxMap.get(el) ?? -1,
+            view: el.view,
+            pos,
+            color,
+            step: el.step,
+          });
+        });
+
         for (const el of allInView) {
           const d = el.data as Record<string, unknown>;
           if (el.kind === "line") {
@@ -1118,108 +291,16 @@ export const Projection2DViewer = React.memo(
             const e = mapPt(d.end as number[], el.view);
             expand(s[0], s[1]);
             expand(e[0], e[1]);
-            addGeomBox(s[0], s[1], e[0], e[1]);
-          } else if (el.kind === "dimension") {
-            const s = mapPt(d.start as number[], el.view);
-            const e = mapPt(d.end as number[], el.view);
-            const offset = (d.offset as number) || 14;
-            const dx = e[0] - s[0];
-            const dy = e[1] - s[1];
-            const len = Math.hypot(dx, dy) || 1;
-            const nx = (-dy / len) * (offset >= 0 ? 1 : -1);
-            const ny = (dx / len) * (offset >= 0 ? 1 : -1);
-            const absOff = Math.abs(offset);
-            const s2x = s[0] + nx * absOff;
-            const s2y = s[1] + ny * absOff;
-            const e2x = e[0] + nx * absOff;
-            const e2y = e[1] + ny * absOff;
-            expand(s[0], s[1]);
-            expand(e[0], e[1]);
-            expand(s2x, s2y);
-            expand(e2x, e2y);
-            addGeomBox(s[0], s[1], s2x, s2y);
-            addGeomBox(e[0], e[1], e2x, e2y);
-            addGeomBox(s2x, s2y, e2x, e2y);
-            const midX = (s[0] + e[0]) / 2 + nx * absOff;
-            const midY = (s[1] + e[1]) / 2 + ny * absOff;
-            const dimLbl = (d.label as string) || "";
-            const dimHalfW = Math.max(14, dimLbl.length * 2.2);
-            expand(midX - dimHalfW, midY - 7);
-            expand(midX + dimHalfW, midY + 6);
-            addGeomBox(midX - dimHalfW, midY - 7, midX + dimHalfW, midY + 6);
           } else if (el.kind === "polygon" || el.kind === "hatch_polygon") {
-            let pxMin = Infinity;
-            let pyMin = Infinity;
-            let pxMax = -Infinity;
-            let pyMax = -Infinity;
             for (const p of d.points as number[][]) {
               const mp = mapPt(p, el.view);
               expand(mp[0], mp[1]);
-              if (mp[0] < pxMin) pxMin = mp[0];
-              if (mp[1] < pyMin) pyMin = mp[1];
-              if (mp[0] > pxMax) pxMax = mp[0];
-              if (mp[1] > pyMax) pyMax = mp[1];
             }
-            if (Number.isFinite(pxMin)) addGeomBox(pxMin, pyMin, pxMax, pyMax);
           } else if (el.kind === "circle") {
             const c = mapPt((d.center as number[]) || [0, 0], el.view);
             const r = (d.radius as number) || 0;
             expand(c[0] - r, c[1] - r);
             expand(c[0] + r, c[1] + r);
-            addGeomBox(c[0] - r, c[1] - r, c[0] + r, c[1] + r);
-          } else if (el.kind === "text") {
-            const tp = placedTexts.get(el) ?? mapPt(d.pos as number[], el.view);
-            const txt = (d.text as string) || "";
-            const fullW = Math.max(10, txt.length * 3.4);
-            const halfW = fullW / 2;
-            const anchor = (d.textAnchor as string) || "middle";
-            if (anchor === "end") {
-              expand(tp[0] - fullW, tp[1] - 5);
-              expand(tp[0] + 2, tp[1] + 5);
-              addGeomBox(tp[0] - fullW, tp[1] - 5, tp[0] + 2, tp[1] + 5);
-            } else if (anchor === "start") {
-              expand(tp[0] - 2, tp[1] - 5);
-              expand(tp[0] + fullW, tp[1] + 5);
-              addGeomBox(tp[0] - 2, tp[1] - 5, tp[0] + fullW, tp[1] + 5);
-            } else {
-              expand(tp[0] - halfW, tp[1] - 5);
-              expand(tp[0] + halfW, tp[1] + 5);
-              addGeomBox(tp[0] - halfW, tp[1] - 5, tp[0] + halfW, tp[1] + 5);
-            }
-          }
-        }
-        for (const ann of annotations) {
-          expand(ann.pos[0], ann.pos[1]);
-          addGeomBox(ann.pos[0] - 2 * symS, ann.pos[1] - 2 * symS, ann.pos[0] + 2 * symS, ann.pos[1] + 2 * symS);
-          if (!ann.suppressInlineLabel && ann.label) {
-            const labelPad = Math.max(8 * symS, ann.label.length * 2.5 * symS);
-            expand(ann.labelPos[0] - labelPad, ann.labelPos[1] - 5 * symS);
-            expand(ann.labelPos[0] + labelPad, ann.labelPos[1] + 5 * symS);
-            addGeomBox(
-              ann.labelPos[0] - labelPad,
-              ann.labelPos[1] - 4.5 * symS,
-              ann.labelPos[0] + labelPad,
-              ann.labelPos[1] + 4.5 * symS
-            );
-          }
-        }
-        for (const callout of calloutAnnotations) {
-          expand(callout.target[0], callout.target[1]);
-          expand(callout.elbow[0], callout.elbow[1]);
-          addGeomBox(callout.target[0], callout.target[1], callout.elbow[0], callout.elbow[1]);
-          const fullW = Math.max(14 * symS, callout.text.length * 2.35 * symS);
-          if (callout.textAnchor === "start") {
-            expand(callout.labelPos[0] - 2 * symS, callout.labelPos[1] - 5 * symS);
-            expand(callout.labelPos[0] + fullW, callout.labelPos[1] + 5 * symS);
-            addGeomBox(callout.labelPos[0] - 2 * symS, callout.labelPos[1] - 5 * symS, callout.labelPos[0] + fullW, callout.labelPos[1] + 5 * symS);
-          } else if (callout.textAnchor === "end") {
-            expand(callout.labelPos[0] - fullW, callout.labelPos[1] - 5 * symS);
-            expand(callout.labelPos[0] + 2 * symS, callout.labelPos[1] + 5 * symS);
-            addGeomBox(callout.labelPos[0] - fullW, callout.labelPos[1] - 5 * symS, callout.labelPos[0] + 2 * symS, callout.labelPos[1] + 5 * symS);
-          } else {
-            expand(callout.labelPos[0] - fullW * 0.5, callout.labelPos[1] - 5 * symS);
-            expand(callout.labelPos[0] + fullW * 0.5, callout.labelPos[1] + 5 * symS);
-            addGeomBox(callout.labelPos[0] - fullW * 0.5, callout.labelPos[1] - 5 * symS, callout.labelPos[0] + fullW * 0.5, callout.labelPos[1] + 5 * symS);
           }
         }
 
@@ -1252,21 +333,19 @@ export const Projection2DViewer = React.memo(
           titleLow.includes("hyperbola");
         const boundsMm = solution.bounds_mm || 110;
 
-        // Generous margins and expansive professional drawing sheet proportions
+        // Generous margins and expansive professional drawing sheet proportions (zero label/annotation bloat)
         const padX = isExpandedGraphTopic
           ? Math.max(46, geomW * 0.28)
           : Math.max(32, geomW * 0.22);
-        let padTop = isScalesTopic
-          ? Math.max(42, geomH * 0.32 + 16)
-          : isExpandedGraphTopic
+        const padTop = isExpandedGraphTopic
           ? Math.max(36, geomH * 0.26)
           : showXY
-          ? Math.max(34, geomH * 0.26)
+          ? Math.max(28, geomH * 0.22)
           : Math.max(26, geomH * 0.2);
         const padBottom = isExpandedGraphTopic
           ? Math.max(32, geomH * 0.24)
           : showXY
-          ? Math.max(30, geomH * 0.24)
+          ? Math.max(28, geomH * 0.22)
           : Math.max(24, geomH * 0.18);
 
         const minSheetW = isExpandedGraphTopic
@@ -1285,165 +364,32 @@ export const Projection2DViewer = React.memo(
           : Math.max(205, boundsMm * 1.25);
 
         const naturalW = geomW + 2 * padX;
-        let naturalH = geomH + padTop + padBottom;
+        const naturalH = geomH + padTop + padBottom;
         const extraX = Math.max(0, minSheetW - naturalW) / 2;
-        let extraY = Math.max(0, minSheetH - naturalH) / 2;
+        const extraY = Math.max(0, minSheetH - naturalH) / 2;
 
-        const buildFrame = () => ({
+        const frame = {
           x: minX - padX - extraX,
           y: minY - padTop - extraY,
           w: naturalW + 2 * extraX,
           h: naturalH + 2 * extraY,
-        });
+        };
 
-        let frame = buildFrame();
-
-        // Compute universal empty-corner CONSTRUCTION DATA box for EVERY construction
-        let computedInfoBox: ConstructionInfoBoxLayout | null = null;
-        const infoCard = buildConstructionInfoRows(solution);
-        if (infoCard.rows.length > 0) {
-          const effFont = Number(Math.max(2.35, Math.min(2.85, frame.w * 0.0118)).toFixed(2));
-          const maxBoxW = Math.min(frame.w * 0.38, Math.max(54, 78 * symS));
-          const infoPadX = Number((2.5 * symS).toFixed(2));
-          const infoPadY = Number((1.9 * symS).toFixed(2));
-          const charW = effFont * 0.59;
-          const maxCharsPerLine = Math.max(20, Math.floor((maxBoxW - 2 * infoPadX) / charW));
-
-          const wrappedRows: ConstructionInfoRow[] = [];
-          for (const row of infoCard.rows) {
-            if (row.text.length <= maxCharsPerLine) {
-              wrappedRows.push(row);
-            } else {
-              const words = row.text.split(" ");
-              let curLine = "";
-              for (const w of words) {
-                const cand = curLine ? `${curLine} ${w}` : w;
-                if (cand.length > maxCharsPerLine && curLine) {
-                  wrappedRows.push({ text: curLine, bold: row.bold });
-                  curLine = `  ${w}`;
-                } else {
-                  curLine = cand;
-                }
-              }
-              if (curLine) {
-                wrappedRows.push({ text: curLine, bold: row.bold });
-              }
-            }
-          }
-
-          const infoHeaderH = Number((effFont + 2.0 * symS).toFixed(2));
-          const infoRowStep = Number((effFont * 1.32).toFixed(2));
-          const boxH = Number((infoPadY * 2 + infoHeaderH + wrappedRows.length * infoRowStep).toFixed(2));
-          const longestLine = Math.max(
-            infoCard.title.length,
-            ...wrappedRows.map((r) => r.text.length),
-            18
-          );
-          const boxW = Number(
-            Math.min(maxBoxW, Math.max(46 * symS, longestLine * charW + infoPadX * 2)).toFixed(2)
-          );
-
-          const marginX = 3.5 * symS;
-          const topHeaderBandY = isOrthographicTopic && showXY ? 13.5 * symS : 3.0 * symS;
-          const botHeaderBandY = isOrthographicTopic && showXY ? 11.5 * symS : 3.0 * symS;
-
-          const cornerBoxClear = (cx: number, cy: number): boolean => {
-            const cPad = 2.8 * symS;
-            const rx1 = cx - cPad;
-            const ry1 = cy - cPad;
-            const rx2 = cx + boxW + cPad;
-            const ry2 = cy + boxH + cPad;
-
-            if (showXY && ry1 <= 5.5 * symS && ry2 >= -5.5 * symS) {
-              return false;
-            }
-            if (activeView === "combined" && sideExists) {
-              const sideDividerX = computedSideOffsetX - 24;
-              if (rx1 <= sideDividerX + 6 * symS && rx2 >= sideDividerX - 6 * symS) {
-                return false;
-              }
-            }
-            for (const gb of geomBoxes) {
-              if (gb.x1 <= rx2 && gb.x2 >= rx1 && gb.y1 <= ry2 && gb.y2 >= ry1) {
-                return false;
-              }
-            }
-            for (const seg of obstacleSegments) {
-              if (segmentIntersectsRect(seg, rx1, ry1, rx2, ry2)) {
-                return false;
-              }
-            }
-            for (const pb of placedBoxes) {
-              if (
-                pb.x - pb.w * 0.5 <= rx2 &&
-                pb.x + pb.w * 0.5 >= rx1 &&
-                pb.y - pb.h * 0.5 <= ry2 &&
-                pb.y + pb.h * 0.5 >= ry1
-              ) {
-                return false;
-              }
-            }
-            return true;
-          };
-
-          const candidates: { x: number; y: number }[] = [
-            { x: frame.x + frame.w - boxW - marginX, y: frame.y + topHeaderBandY },
-          ];
-          if (!isScalesTopic) {
-            if (!examSheet) {
-              candidates.push({
-                x: frame.x + frame.w - boxW - marginX,
-                y: frame.y + frame.h - boxH - 3.2 * symS,
-              });
-            }
-            candidates.push({
-              x: frame.x + marginX,
-              y: frame.y + frame.h - boxH - botHeaderBandY,
-            });
-            candidates.push({
-              x: frame.x + marginX,
-              y: frame.y + topHeaderBandY,
-            });
-          }
-
-          let chosenCorner = isScalesTopic ? candidates[0] : candidates.find((c) => cornerBoxClear(c.x, c.y));
-          if (!chosenCorner) {
-            // Reserve clean top sheet margin so top-right sits strictly above ALL geometry
-            const requiredPadTop = topHeaderBandY + boxH + 4.5 * symS;
-            if (padTop < requiredPadTop) {
-              padTop = requiredPadTop;
-              naturalH = geomH + padTop + padBottom;
-              extraY = Math.max(0, minSheetH - naturalH) / 2;
-              frame = buildFrame();
-            }
-            chosenCorner = {
-              x: frame.x + frame.w - boxW - marginX,
-              y: frame.y + topHeaderBandY,
-            };
-          }
-
-          computedInfoBox = {
-            x: Number(chosenCorner.x.toFixed(2)),
-            y: Number(chosenCorner.y.toFixed(2)),
-            w: boxW,
-            h: boxH,
-            title: infoCard.title,
-            fontSize: effFont,
-            headerH: infoHeaderH,
-            rowStep: infoRowStep,
-            padX: infoPadX,
-            padY: infoPadY,
-            rows: wrappedRows,
-          };
-        }
-
-        // Viewport viewBox sits slightly outside the black border so the border strokes are 100% visible
+        const symS = Number(Math.max(1, Math.min(20, frame.w / 340)).toFixed(3));
         const outerPad = Math.max(4, Math.min(frame.w, frame.h) * 0.025);
 
         const visibleNonPoints = allInView.filter((el) => {
-          if (el.kind === "point" || el.kind === "callout") return false;
+          if (
+            el.kind === "point" ||
+            el.kind === "callout" ||
+            el.kind === "text" ||
+            el.kind === "dimension" ||
+            el.kind === "angle"
+          ) {
+            return false;
+          }
           const oIdx = origIdxMap.get(el) ?? -1;
-          if (!frameStateForCallouts.visibleElementIndices.has(oIdx)) return false;
+          if (!computedAnimState.visibleElementIndices.has(oIdx)) return false;
           if (el.kind === "line") {
             const dEl = el.data as Record<string, unknown>;
             const st = (dEl.style as string) || "solid";
@@ -1462,7 +408,7 @@ export const Projection2DViewer = React.memo(
         visibleNonPoints.forEach((el, i) => {
           const oIdx = origIdxMap.get(el) ?? -1;
           if (
-            frameStateForCallouts.activeElementIndices.has(oIdx) &&
+            computedAnimState.activeElementIndices.has(oIdx) &&
             (el.kind === "line" || el.kind === "polygon" || el.kind === "hatch_polygon")
           ) {
             animOrder.set(i, animCount++);
@@ -1481,20 +427,17 @@ export const Projection2DViewer = React.memo(
           sideOffsetX: computedSideOffsetX,
           nonPointElements: visibleNonPoints,
           placedAnnotations: annotations.filter((a) => {
-            if (!frameStateForCallouts.visibleElementIndices.has(a.origIdx)) return false;
+            if (!computedAnimState.visibleElementIndices.has(a.origIdx)) return false;
             if (!showAuxiliary && (a.color === "#059669" || a.color === "#34d399")) return false;
             return true;
           }),
-          placedCallouts: calloutAnnotations,
-          placedTexts,
           stepAnimMap: animOrder,
           stepAnimTotal: animCount,
           elOrigIdx: origIdxMap,
           animFrameState: computedAnimState,
           symScale: symS,
-          infoBoxData: computedInfoBox,
         };
-      }, [solution, activeView, currentStep, showXY, showProjectors, showConstruction, showAuxiliary, isOrthographicTopic, inkMode, examSheet]);
+      }, [solution, activeView, currentStep, showXY, showProjectors, showConstruction, showAuxiliary, inkMode]);
 
     if (!solution) {
       return (
@@ -1622,17 +565,6 @@ export const Projection2DViewer = React.memo(
             } as React.CSSProperties)
           : undefined;
 
-        const arrowMarkerForColor = (hex: string): string => {
-          const low = hex.toLowerCase();
-          if (low === "#0f172a") return "arrowBlack";
-          if (low === "#dc2626" || low === "#e11d48") return "arrowRed";
-          if (low === "#1d4ed8" || low === "#2563eb" || low === "#0369a1") return "arrowBlue";
-          if (low === "#047857" || low === "#059669") return "arrowGreen";
-          if (low === "#334155") return "arrowSlate";
-          return "arrow";
-        };
-        const markerName = arrowMarkerForColor(strokeColor);
-
         return (
           <line
             key={`l_${idx}_${animEpoch}`}
@@ -1643,8 +575,6 @@ export const Projection2DViewer = React.memo(
             stroke={strokeColor}
             strokeWidth={strokeWidth}
             strokeDasharray={strokeDasharray}
-            markerStart={d.arrowStart ? `url(#${markerName})` : undefined}
-            markerEnd={d.arrowEnd ? `url(#${markerName})` : undefined}
             pathLength={isCurrent && !isDashed ? 100 : undefined}
             style={animStyle}
             className={
@@ -1699,149 +629,11 @@ export const Projection2DViewer = React.memo(
         );
       }
 
-      if (el.kind === "text") {
-        const pos = placedTexts.get(el) ?? toSvg(d.pos as number[], el.view);
-        const text = (d.text as string) || "";
-        const fillColor = "#0F172A";
-        const baseFont =
-          typeof d.fontSize === "number"
-            ? Math.max(2.75, Math.min(3.75, d.fontSize * 0.41))
-            : 3.25;
-        const fontSize = Number((baseFont * symScale).toFixed(2));
-        const anchor = (d.textAnchor as "start" | "middle" | "end") || "middle";
-        return (
-          <text
-            key={`txt_${idx}`}
-            x={pos[0]}
-            y={pos[1]}
-            fill={fillColor}
-            stroke={fillColor}
-            strokeWidth={Number((0.13 * symScale).toFixed(3))}
-            strokeLinejoin="round"
-            paintOrder="stroke"
-            fontSize={fontSize}
-            fontFamily="monospace"
-            fontWeight="400"
-            textAnchor={anchor}
-            dominantBaseline="central"
-          >
-            {text}
-          </text>
-        );
-      }
-
-      if (el.kind === "dimension" && showDimensions) {
-        const start = toSvg(d.start as number[], el.view);
-        const end = toSvg(d.end as number[], el.view);
-        const offset = (d.offset as number) || 14;
-        const label = (d.label as string) || "";
-        const dx = end[0] - start[0];
-        const dy = end[1] - start[1];
-        const len = Math.hypot(dx, dy) || 1;
-        const nx = (-dy / len) * (offset >= 0 ? 1 : -1);
-        const ny = (dx / len) * (offset >= 0 ? 1 : -1);
-        const absOff = Math.abs(offset);
-        const s2: [number, number] = [start[0] + nx * absOff, start[1] + ny * absOff];
-        const e2: [number, number] = [end[0] + nx * absOff, end[1] + ny * absOff];
-        const mid: [number, number] = [(s2[0] + e2[0]) / 2, (s2[1] + e2[1]) / 2];
-
-        const customColor = d.color as string | undefined;
-        const dimColor =
-          inkMode === "bw"
-            ? "#0F172A"
-            : customColor
-            ? resolveWhite2DColor(customColor, "solid", el.view, inkMode)
-            : "#EA580C";
-        const extColor =
-          inkMode === "bw" ? "#475569" : customColor ? dimColor : "#EA580C";
-        const isSolidExt = d.extStyle === "solid" || (customColor && customColor.toLowerCase() === "#dc2626");
-        const hideExt = d.extStyle === "none";
-        const dimMarkerId =
-          dimColor.toLowerCase() === "#0f172a"
-            ? "arrowBlack"
-            : dimColor.toLowerCase() === "#dc2626"
-            ? "arrowRed"
-            : dimColor.toLowerCase() === "#1d4ed8"
-            ? "arrowBlue"
-            : dimColor.toLowerCase() === "#047857"
-            ? "arrowGreen"
-            : "arrow";
-
-        const isVerticalDim = Math.abs(s2[0] - e2[0]) < Math.abs(s2[1] - e2[1]) * 0.45;
-        const dimSide = s2[0] <= start[0] ? -1 : 1;
-        const dimTextX = isVerticalDim ? mid[0] + dimSide * 2.0 * symScale : mid[0];
-        const dimTextY = isVerticalDim ? mid[1] : mid[1] - 2.3 * symScale;
-        const dimAnchor: "start" | "middle" | "end" = isVerticalDim
-          ? dimSide < 0
-            ? "end"
-            : "start"
-          : "middle";
-
-        return (
-          <g key={`dim_${idx}`}>
-            {!hideExt && (
-              <>
-                <line
-                  x1={start[0]}
-                  y1={start[1]}
-                  x2={s2[0]}
-                  y2={s2[1]}
-                  stroke={extColor}
-                  strokeWidth={Number(((isSolidExt ? 0.22 : 0.14) * symScale).toFixed(3))}
-                  strokeDasharray={isSolidExt ? undefined : `${(1.4 * symScale).toFixed(2)} ${(1.4 * symScale).toFixed(2)}`}
-                />
-                <line
-                  x1={end[0]}
-                  y1={end[1]}
-                  x2={e2[0]}
-                  y2={e2[1]}
-                  stroke={extColor}
-                  strokeWidth={Number(((isSolidExt ? 0.22 : 0.14) * symScale).toFixed(3))}
-                  strokeDasharray={isSolidExt ? undefined : `${(1.4 * symScale).toFixed(2)} ${(1.4 * symScale).toFixed(2)}`}
-                />
-              </>
-            )}
-            <line
-              x1={s2[0]}
-              y1={s2[1]}
-              x2={e2[0]}
-              y2={e2[1]}
-              stroke={dimColor}
-              strokeWidth={Number(((customColor ? 0.28 : 0.20) * symScale).toFixed(3))}
-              markerStart={`url(#${dimMarkerId})`}
-              markerEnd={`url(#${dimMarkerId})`}
-            />
-            <text
-              x={dimTextX}
-              y={dimTextY}
-              fill="#0F172A"
-              stroke="#0F172A"
-              strokeWidth={Number((0.14 * symScale).toFixed(3))}
-              strokeLinejoin="round"
-              paintOrder="stroke"
-              fontSize={Number(((customColor ? 3.45 : 3.3) * symScale).toFixed(2))}
-              fontFamily="monospace"
-              fontWeight="400"
-              textAnchor={dimAnchor}
-              dominantBaseline={isVerticalDim ? "central" : "auto"}
-            >
-              {label}
-            </text>
-          </g>
-        );
-      }
-
       return null;
     };
 
-    const isFirstAngle = solution.projection_convention === "first_angle";
     const xyLeft = sheetFrame.x + 11 * symScale;
     const xyRight = sheetFrame.x + sheetFrame.w - 11 * symScale;
-
-    // Top-right ISO Projection Symbol center coordinates inside top header band
-    const symY = sheetFrame.y + 7.5 * symScale;
-    const symCircleX = sheetFrame.x + sheetFrame.w - 10 * symScale;
-    const symTrapX = sheetFrame.x + sheetFrame.w - 20 * symScale;
 
     const maxSheetDim = Math.max(sheetFrame.w, sheetFrame.h);
     const minorGridMm = maxSheetDim > 2000 ? 50 : maxSheetDim > 480 ? 10 : maxSheetDim > 260 ? 5 : 2;
@@ -2018,372 +810,36 @@ export const Projection2DViewer = React.memo(
             />
           )}
 
-          {/* XY Reference Line + Well-Separated Corner HP, VP & Projection Symbol */}
+          {/* XY Reference Line (Pure Geometrical Reference — Zero Labels or Symbols) */}
           {showXY && currentStep >= 1 && (
             <g>
               <line x1={xyLeft} y1={0} x2={xyRight} y2={0} stroke="#0F172A" strokeWidth={Number((0.48 * symScale).toFixed(3))} />
-              {showLabels && (
-                <>
-                  {/* X and Y endpoints clearly flanking XY line */}
-                  <text
-                    x={xyLeft - 3.2 * symScale}
-                    y={0}
-                    fill="#0F172A"
-                    stroke="#0F172A"
-                    strokeWidth={Number((0.14 * symScale).toFixed(3))}
-                    paintOrder="stroke"
-                    fontSize={Number((3.6 * symScale).toFixed(2))}
-                    fontFamily="monospace"
-                    fontWeight="400"
-                    textAnchor="end"
-                    dominantBaseline="central"
-                  >
-                    X
-                  </text>
-                  <text
-                    x={xyRight + 3.2 * symScale}
-                    y={0}
-                    fill="#0F172A"
-                    stroke="#0F172A"
-                    strokeWidth={Number((0.14 * symScale).toFixed(3))}
-                    paintOrder="stroke"
-                    fontSize={Number((3.6 * symScale).toFixed(2))}
-                    fontFamily="monospace"
-                    fontWeight="400"
-                    textAnchor="start"
-                    dominantBaseline="central"
-                  >
-                    Y
-                  </text>
-
-                  {/* Top-Left Corner: VP Label clearly separated above XY */}
-                  <text
-                    x={sheetFrame.x + 5.5 * symScale}
-                    y={sheetFrame.y + 7.5 * symScale}
-                    fill="#0F172A"
-                    stroke="#0F172A"
-                    strokeWidth={Number((0.12 * symScale).toFixed(3))}
-                    paintOrder="stroke"
-                    fontSize={Number((3.45 * symScale).toFixed(2))}
-                    fontFamily="monospace"
-                    fontWeight="400"
-                    textAnchor="start"
-                    dominantBaseline="central"
-                  >
-                    {isFirstAngle ? "VP – Front View (Above XY)" : "HP – Top View (Above XY)"}
-                  </text>
-
-                  {/* Bottom-Left Corner: HP Label clearly separated below XY */}
-                  <text
-                    x={sheetFrame.x + 5.5 * symScale}
-                    y={sheetFrame.y + sheetFrame.h - 6.5 * symScale}
-                    fill="#0F172A"
-                    stroke="#0F172A"
-                    strokeWidth={Number((0.12 * symScale).toFixed(3))}
-                    paintOrder="stroke"
-                    fontSize={Number((3.45 * symScale).toFixed(2))}
-                    fontFamily="monospace"
-                    fontWeight="400"
-                    textAnchor="start"
-                    dominantBaseline="central"
-                  >
-                    {isFirstAngle ? "HP – Top View (Below XY)" : "VP – Front View (Below XY)"}
-                  </text>
-
-                  {/* Top-Right Corner: First/Third-Angle Reference Label + ISO Symbol */}
-                  <g>
-                    <text
-                      x={symTrapX - 8 * symScale}
-                      y={symY}
-                      fill="#0F172A"
-                      stroke="#0F172A"
-                      strokeWidth={Number((0.12 * symScale).toFixed(3))}
-                      paintOrder="stroke"
-                      fontSize={Number((3.4 * symScale).toFixed(2))}
-                      fontFamily="monospace"
-                      fontWeight="400"
-                      textAnchor="end"
-                      dominantBaseline="central"
-                    >
-                      {isFirstAngle ? "First-Angle Projection" : "Third-Angle Projection"}
-                    </text>
-
-                    {/* ISO Projection Symbol: Frustum + Concentric Circles */}
-                    {isFirstAngle ? (
-                      <>
-                        {/* First-Angle: Frustum on left, concentric circles on right */}
-                        <polygon
-                          points={`${symTrapX - 4},${symY - 3.0} ${symTrapX + 3},${symY - 1.7} ${symTrapX + 3},${symY + 1.7} ${symTrapX - 4},${symY + 3.0}`}
-                          fill="none"
-                          stroke="#334155"
-                          strokeWidth={0.4}
-                        />
-                        <circle cx={symCircleX} cy={symY} r={3.0} fill="none" stroke="#334155" strokeWidth={0.4} />
-                        <circle cx={symCircleX} cy={symY} r={1.7} fill="none" stroke="#334155" strokeWidth={0.4} />
-                      </>
-                    ) : (
-                      <>
-                        {/* Third-Angle: Concentric circles on left, frustum on right */}
-                        <circle cx={symTrapX} cy={symY} r={3.0} fill="none" stroke="#334155" strokeWidth={0.4} />
-                        <circle cx={symTrapX} cy={symY} r={1.7} fill="none" stroke="#334155" strokeWidth={0.4} />
-                        <polygon
-                          points={`${symCircleX - 3},${symY - 1.7} ${symCircleX + 4},${symY - 3.0} ${symCircleX + 4},${symY + 3.0} ${symCircleX - 3},${symY + 1.7}`}
-                          fill="none"
-                          stroke="#334155"
-                          strokeWidth={0.4}
-                        />
-                      </>
-                    )}
-                    <line
-                      x1={symTrapX - 5.5}
-                      y1={symY}
-                      x2={symCircleX + 5.5}
-                      y2={symY}
-                      stroke="#64748B"
-                      strokeWidth={0.25}
-                      strokeDasharray="2.2 1.0 0.6 1.0"
-                    />
-                  </g>
-
-                  {activeView === "combined" && hasSide && (
-                    <g>
-                      <line
-                        x1={sideOffsetX - 24}
-                        y1={sheetFrame.y + 13}
-                        x2={sideOffsetX - 24}
-                        y2={sheetFrame.y + sheetFrame.h - 11}
-                        stroke="#64748B"
-                        strokeWidth={0.32}
-                        strokeDasharray="3.5 2.5"
-                      />
-                      <text
-                        x={sideOffsetX - 21}
-                        y={sheetFrame.y + 17}
-                        fill="#0F172A"
-                        stroke="#0F172A"
-                        strokeWidth={0.12}
-                        paintOrder="stroke"
-                        fontSize={3.45}
-                        fontFamily="monospace"
-                        fontWeight="400"
-                      >
-                        X1
-                      </text>
-                      <text
-                        x={sideOffsetX - 21}
-                        y={sheetFrame.y + sheetFrame.h - 12}
-                        fill="#0F172A"
-                        stroke="#0F172A"
-                        strokeWidth={0.12}
-                        paintOrder="stroke"
-                        fontSize={3.45}
-                        fontFamily="monospace"
-                        fontWeight="400"
-                      >
-                        Y1
-                      </text>
-                      <text
-                        x={sideOffsetX - 11}
-                        y={sheetFrame.y + 17}
-                        fill="#0F172A"
-                        stroke="#0F172A"
-                        strokeWidth={0.12}
-                        paintOrder="stroke"
-                        fontSize={3.45}
-                        fontFamily="monospace"
-                        fontWeight="400"
-                      >
-                        Side View (Profile)
-                      </text>
-                    </g>
-                  )}
-                </>
+              {activeView === "combined" && hasSide && (
+                <line
+                  x1={sideOffsetX - 24}
+                  y1={sheetFrame.y + 13}
+                  x2={sideOffsetX - 24}
+                  y2={sheetFrame.y + sheetFrame.h - 11}
+                  stroke="#64748B"
+                  strokeWidth={0.32}
+                  strokeDasharray="3.5 2.5"
+                />
               )}
             </g>
           )}
 
           {nonPointElements.map((el, i) => renderNonPointElement(el, i))}
 
-          {/* Point Numbering Placed Immediately Beside Points (No Leader Arrows) */}
-          {placedAnnotations.map((ann) => {
-            const root = normalizePointRoot(ann.label);
-            const isHighlighted =
-              selectedPoint !== null &&
-              (selectedPoint.label === ann.label || (root.length > 0 && selectedPoint.root === root));
-
-            const selectThis = (e: React.MouseEvent) => {
-              e.stopPropagation();
-              setSelectedPoint((prev) =>
-                prev?.label === ann.label && prev?.view === ann.view
-                  ? null
-                  : { label: ann.label, root, view: ann.view, coords: ann.origPos }
-              );
-            };
-
-            return (
-              <g
-                key={`ann_${ann.idx}_${ann.label}`}
-                onClick={selectThis}
-                className="cursor-pointer"
-              >
-                <circle
-                  cx={ann.pos[0]}
-                  cy={ann.pos[1]}
-                  r={Number(((isHighlighted ? 1.65 : 0.95) * symScale).toFixed(2))}
-                  fill={isHighlighted ? "#2563EB" : ann.color}
-                />
-                {isHighlighted && (
-                  <circle
-                    cx={ann.pos[0]}
-                    cy={ann.pos[1]}
-                    r={Number((3.0 * symScale).toFixed(2))}
-                    fill="none"
-                    stroke="#2563EB"
-                    strokeWidth={Number((0.45 * symScale).toFixed(3))}
-                  />
-                )}
-
-                {showLabels && !ann.suppressInlineLabel && ann.label && (
-                  <text
-                    x={
-                      ann.labelPos[0] +
-                      (ann.textAnchor === "start"
-                        ? 0.6 * symScale
-                        : ann.textAnchor === "end"
-                        ? -0.6 * symScale
-                        : 0)
-                    }
-                    y={ann.labelPos[1]}
-                    fill="#0F172A"
-                    stroke="#0F172A"
-                    strokeWidth={Number((0.15 * symScale).toFixed(3))}
-                    strokeLinejoin="round"
-                    paintOrder="stroke"
-                    fontSize={Number(((isHighlighted ? 3.85 : 3.25) * symScale).toFixed(2))}
-                    fontFamily="monospace"
-                    fontWeight="400"
-                    textAnchor={ann.textAnchor}
-                    dominantBaseline="central"
-                  >
-                    {ann.label}
-                  </text>
-                )}
-              </g>
-            );
-          })}
-
-          {/* Outside Engineering Leader Callouts (Thin Arrows, Auto-Repositioned Outside Geometry) */}
-          {showLabels &&
-            placedCallouts.map((c) => {
-              const dx = c.target[0] - c.elbow[0];
-              const dy = c.target[1] - c.elbow[1];
-              const len = Math.hypot(dx, dy) || 1;
-              const arrowEnd: [number, number] = [
-                c.target[0] - (dx / len) * 1.4 * symScale,
-                c.target[1] - (dy / len) * 1.4 * symScale,
-              ];
-              return (
-                <g key={`callout_${c.idx}_${c.text}`} pointerEvents="none">
-                  <polyline
-                    points={`${c.labelPos[0]},${c.labelPos[1]} ${c.elbow[0]},${c.elbow[1]} ${arrowEnd[0]},${arrowEnd[1]}`}
-                    fill="none"
-                    stroke={inkMode === "bw" ? "#334155" : "#475569"}
-                    strokeWidth={Number((0.26 * symScale).toFixed(3))}
-                    markerEnd={inkMode === "bw" ? "url(#leaderArrowBlack)" : "url(#leaderArrow)"}
-                  />
-                  <text
-                    x={
-                      c.labelPos[0] +
-                      (c.textAnchor === "start" ? 1.2 * symScale : c.textAnchor === "end" ? -1.2 * symScale : 0)
-                    }
-                    y={c.labelPos[1]}
-                    fill="#0F172A"
-                    stroke="#0F172A"
-                    strokeWidth={Number((0.12 * symScale).toFixed(3))}
-                    strokeLinejoin="round"
-                    paintOrder="stroke"
-                    fontSize={Number((3.15 * symScale).toFixed(2))}
-                    fontFamily="monospace"
-                    fontWeight="400"
-                    textAnchor={c.textAnchor}
-                    dominantBaseline="central"
-                  >
-                    {c.text}
-                  </text>
-                </g>
-              );
-            })}
-
-          {/* Universal Empty-Corner CONSTRUCTION DATA Information Box */}
-          {infoBoxData && currentStep >= 1 && showLabels && (
-            <g pointerEvents="none">
-              <defs>
-                <clipPath id="constructionDataBoxClip">
-                  <rect
-                    x={infoBoxData.x + 0.8}
-                    y={infoBoxData.y + 0.8}
-                    width={Math.max(8, infoBoxData.w - 1.6)}
-                    height={Math.max(8, infoBoxData.h - 1.6)}
-                    rx={1.2}
-                  />
-                </clipPath>
-              </defs>
-              <rect
-                x={infoBoxData.x}
-                y={infoBoxData.y}
-                width={infoBoxData.w}
-                height={infoBoxData.h}
-                rx={1.4}
-                fill="#FFFFFF"
-                fillOpacity={0.97}
-                stroke="#334155"
-                strokeWidth={Number((0.42 * symScale).toFixed(3))}
-              />
-              <g clipPath="url(#constructionDataBoxClip)">
-                <text
-                  x={infoBoxData.x + infoBoxData.padX}
-                  y={infoBoxData.y + infoBoxData.padY}
-                  fill="#0F172A"
-                  stroke="#0F172A"
-                  strokeWidth={Number((0.1 * symScale).toFixed(3))}
-                  paintOrder="stroke"
-                  fontSize={Number((infoBoxData.fontSize * 0.94).toFixed(2))}
-                  fontFamily="monospace"
-                  fontWeight="400"
-                  textAnchor="start"
-                  dominantBaseline="hanging"
-                >
-                  {infoBoxData.title}
-                </text>
-                <line
-                  x1={infoBoxData.x + infoBoxData.padX}
-                  y1={infoBoxData.y + infoBoxData.padY + infoBoxData.headerH - 1.0 * symScale}
-                  x2={infoBoxData.x + infoBoxData.w - infoBoxData.padX}
-                  y2={infoBoxData.y + infoBoxData.padY + infoBoxData.headerH - 1.0 * symScale}
-                  stroke="#CBD5E1"
-                  strokeWidth={Number((0.26 * symScale).toFixed(3))}
-                />
-                {infoBoxData.rows.map((row, rIdx) => (
-                  <text
-                    key={`const_info_${rIdx}`}
-                    x={infoBoxData.x + infoBoxData.padX}
-                    y={infoBoxData.y + infoBoxData.padY + infoBoxData.headerH + rIdx * infoBoxData.rowStep}
-                    fill="#0F172A"
-                    stroke="#0F172A"
-                    strokeWidth={Number(((row.bold ? 0.1 : 0.05) * symScale).toFixed(3))}
-                    paintOrder="stroke"
-                    fontSize={infoBoxData.fontSize}
-                    fontFamily="monospace"
-                    fontWeight="400"
-                    textAnchor="start"
-                    dominantBaseline="hanging"
-                  >
-                    {row.text}
-                  </text>
-                ))}
-              </g>
-            </g>
-          )}
+          {/* Unlabeled Construction Point Dots */}
+          {placedAnnotations.map((ann) => (
+            <circle
+              key={`ann_${ann.idx}`}
+              cx={ann.pos[0]}
+              cy={ann.pos[1]}
+              r={Number((0.95 * symScale).toFixed(2))}
+              fill={ann.color}
+            />
+          ))}
 
           {/* Thin, Professional Black Rectangular Workspace Border Around 2D Sheet */}
           <rect
@@ -2397,98 +853,24 @@ export const Projection2DViewer = React.memo(
             vectorEffect="non-scaling-stroke"
           />
 
-          {/* Section 10 Examination Sheet Inner Margin & Compact Bottom-Right Title Block */}
+          {/* Examination Sheet Inner Margin (Unlabeled Frame Only) */}
           {examSheet && (() => {
             const mIn = Math.max(2.5, Math.min(4.5, sheetFrame.w * 0.015));
-            const tbW = Math.min(sheetFrame.w * 0.48, Math.max(58, 72 * symScale));
-            const tbH = Math.min(sheetFrame.h * 0.16, Math.max(12, 15 * symScale));
-            const tbX = sheetFrame.x + sheetFrame.w - mIn - tbW;
-            const tbY = sheetFrame.y + sheetFrame.h - mIn - tbH;
-            const fSz = Number(Math.max(2.0, Math.min(2.8, 2.35 * symScale)).toFixed(2));
-            const rfCalc = solution.calculations.find((c) => c.label.toLowerCase().includes("scale"));
-            const scaleTxt = rfCalc ? rfCalc.value : "1:1";
-            const stBadge = solution.explanation?.verification_report?.final_verification_report?.status || (solution.validated ? "VERIFIED" : "ERROR");
             return (
-              <g pointerEvents="none">
-                <rect
-                  x={sheetFrame.x + mIn}
-                  y={sheetFrame.y + mIn}
-                  width={Math.max(10, sheetFrame.w - 2 * mIn)}
-                  height={Math.max(10, sheetFrame.h - 2 * mIn)}
-                  fill="none"
-                  stroke="#0F172A"
-                  strokeWidth={0.65}
-                  vectorEffect="non-scaling-stroke"
-                />
-                <rect
-                  x={tbX}
-                  y={tbY}
-                  width={tbW}
-                  height={tbH}
-                  fill="#FFFFFF"
-                  fillOpacity={0.96}
-                  stroke="#0F172A"
-                  strokeWidth={0.8}
-                  vectorEffect="non-scaling-stroke"
-                />
-                <line x1={tbX} y1={tbY + tbH * 0.5} x2={tbX + tbW} y2={tbY + tbH * 0.5} stroke="#0F172A" strokeWidth={0.45} vectorEffect="non-scaling-stroke" />
-                <line x1={tbX + tbW * 0.55} y1={tbY + tbH * 0.5} x2={tbX + tbW * 0.55} y2={tbY + tbH} stroke="#0F172A" strokeWidth={0.45} vectorEffect="non-scaling-stroke" />
-                <text
-                  x={tbX + 1.8 * symScale}
-                  y={tbY + tbH * 0.27}
-                  fill="#0F172A"
-                  fontSize={fSz}
-                  fontFamily="monospace"
-                  dominantBaseline="central"
-                >
-                  {`JEETU DRAFTING STUDIO | ${(solution.title || "").slice(0, 28)}`}
-                </text>
-                <text
-                  x={tbX + 1.8 * symScale}
-                  y={tbY + tbH * 0.75}
-                  fill="#0F172A"
-                  fontSize={fSz}
-                  fontFamily="monospace"
-                  dominantBaseline="central"
-                >
-                  {`SCALE ${scaleTxt} | MM | ${isFirstAngle ? "1ST ANGLE" : "3RD ANGLE"}`}
-                </text>
-                <text
-                  x={tbX + tbW * 0.58}
-                  y={tbY + tbH * 0.75}
-                  fill="#0F172A"
-                  fontSize={fSz}
-                  fontFamily="monospace"
-                  dominantBaseline="central"
-                >
-                  {`STATUS: ${stBadge}`}
-                </text>
-              </g>
+              <rect
+                x={sheetFrame.x + mIn}
+                y={sheetFrame.y + mIn}
+                width={Math.max(10, sheetFrame.w - 2 * mIn)}
+                height={Math.max(10, sheetFrame.h - 2 * mIn)}
+                fill="none"
+                stroke="#0F172A"
+                strokeWidth={0.65}
+                vectorEffect="non-scaling-stroke"
+              />
             );
           })()}
         </svg>
         </div>
-
-        {/* Dedicated Non-Overlapping Point Inspector Bar (Zero Canvas Overlay) */}
-        {selectedPoint && (
-          <div
-            className="shrink-0 border-t border-[#93C5FD] bg-[#EFF6FF] px-2.5 py-1 text-[10.5px] sm:text-[11px] font-mono text-[#1D4ED8] flex items-center justify-between gap-2"
-            onPointerDown={(e) => e.stopPropagation()}
-          >
-            <span className="truncate">
-              Selected Point <strong>{selectedPoint.label}</strong> ({selectedPoint.view.toUpperCase()}): (
-              {selectedPoint.coords[0].toFixed(1)}, {selectedPoint.coords[1].toFixed(1)}) mm
-            </span>
-            <button
-              type="button"
-              onClick={() => setSelectedPoint(null)}
-              className="text-[#475569] hover:text-[#0F172A] shrink-0 px-1.5 py-0.5 rounded hover:bg-[#DBEAFE]"
-              aria-label="Close Point Inspector"
-            >
-              ×
-            </button>
-          </div>
-        )}
 
         {/* Dedicated Non-Overlapping CAD Footer: Part 5 Color Legend + Toggles + Zoom/Pan/Fit */}
         <div
