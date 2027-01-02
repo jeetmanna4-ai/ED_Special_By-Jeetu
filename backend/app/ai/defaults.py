@@ -32,7 +32,7 @@ GENERAL_DEFAULTS: Dict[str, Any] = {
     "divisions": 12,
     "background": "white",
     "initial_view_mode": "2d",
-    "animation_speed": 0.5,
+    "animation_speed": 1.0,
     "projection_convention": "first_angle",
 }
 

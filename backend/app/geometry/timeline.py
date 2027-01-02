@@ -737,7 +737,7 @@ def compile_atomic_timeline(solution: GeometrySolution) -> ConstructionTimeline:
         title=solution.title,
         total_frames=len(events),
         macro_steps=len(solution.steps or []),
-        default_speed=0.5,
+        default_speed=1.0,
         point_labels=point_labels,
         parameters=dict(solution.explanation.get("parameter_provenance") or {}),
     )

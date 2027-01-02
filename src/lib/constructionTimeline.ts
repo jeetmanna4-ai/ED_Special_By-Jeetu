@@ -9,8 +9,8 @@ import type {
   GeometrySolution,
 } from "@/types/geometry";
 
-export const DEFAULT_PLAYBACK_SPEED = 0.5;
-export const PLAYBACK_SPEED_OPTIONS = [0.25, 0.5, 0.75, 1, 1.5, 2] as const;
+export const DEFAULT_PLAYBACK_SPEED = 1;
+export const PLAYBACK_SPEED_OPTIONS = [1, 1.5, 2] as const;
 
 export interface AnimationFrameState {
   currentFrame: number;
@@ -204,8 +204,8 @@ export class AnimationController {
 
 export class PlaybackController {
   static getIntervalMs(speed: number, hasAtomicTimeline: boolean): number {
-    const safeSpeed = Math.max(0.25, speed || DEFAULT_PLAYBACK_SPEED);
-    // Calibrated so 0.5x = 1.36s per atomic operation (~1x = 0.68s) vs 2.4s macro
+    const safeSpeed = Math.max(1, speed || DEFAULT_PLAYBACK_SPEED);
+    // Calibrated for crisp 1x construction speed (1x = 0.68s per atomic operation, 2.4s macro)
     const baseMs = hasAtomicTimeline ? 680 : 2400;
     return Math.round(baseMs / safeSpeed);
   }

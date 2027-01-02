@@ -207,7 +207,7 @@ class ConstructionDefinition(BaseModel):
     title: str
     total_frames: int
     macro_steps: int
-    default_speed: float = 0.5
+    default_speed: float = 1.0
     point_labels: List[str] = Field(default_factory=list)
     parameters: Dict[str, Any] = Field(default_factory=dict)
 

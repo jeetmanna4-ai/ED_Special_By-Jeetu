@@ -992,7 +992,11 @@ def _parse_ed_text_impl(text: str) -> tuple[Any, ...]:
         ), explicit, derived_reasons
 
     low = normalize_ed_text(raw)
-    convention = "third_angle" if "third angle" in low or "third-angle" in low else "first_angle"
+    convention = (
+        "third_angle"
+        if any(k in low for k in ("third angle", "third-angle", "ansi", "usa", "canada"))
+        else "first_angle"
+    )
 
     # 0Z. Detect Mechanisms, Gears, Fasteners, Oblique, Auxiliary, Perspective, and Intersections
     if any(k in low for k in ["hexagonal nut", "hex nut", "hexagonal bolt", "hex bolt", "screw thread", "metric thread", "v-thread", "v thread", "riveted joint", "lap joint", "rivet joint"]) or bool(re.search(r"\bunwin\b", low)):

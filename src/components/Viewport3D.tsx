@@ -410,7 +410,7 @@ const AnimatedStepLine3D = React.memo(function AnimatedStepLine3D({
     if (!isCurrentStep) {
       return () => clearTimeout(startTimer);
     }
-    const ms = Math.round(900 / Math.max(0.25, playbackSpeed));
+    const ms = Math.round(900 / Math.max(1, playbackSpeed || 1));
     const endTimer = setTimeout(() => setFlashRed(false), ms);
     return () => {
       clearTimeout(startTimer);
@@ -595,24 +595,15 @@ const RollingCurveWheel3D = React.memo(function RollingCurveWheel3D({
 
   useFrame((_, delta) => {
     const dt = Math.min(delta, 0.05);
-    const justStartedPlay = !prevPlayingRef.current && isPlaying;
-    const justStartedRoll = !prevRollBtnRef.current && rollingEnabled;
-    const justPausedPlay = prevPlayingRef.current && !isPlaying;
+    const safeSpeed = Math.max(1, playbackSpeed || 1);
     prevPlayingRef.current = isPlaying;
     prevRollBtnRef.current = rollingEnabled;
 
-    if ((justStartedPlay || justStartedRoll) && phaseRef.current >= 0.998) {
-      phaseRef.current = 0;
-    }
-
-    if (currentStep <= 1 && !rollingEnabled && !isPlaying) {
-      phaseRef.current = 0;
-    } else if (prevStepRef.current !== currentStep && !isPlaying) {
+    if (rollingEnabled || isPlaying) {
+      // Continuous, unbroken 1x loop playback on the 3D sheet
+      phaseRef.current = (phaseRef.current + dt * 0.16 * safeSpeed) % 1;
+    } else if (prevStepRef.current !== currentStep) {
       phaseRef.current = Math.max(0, Math.min(1, (currentStep - 1) / Math.max(1, totalFrames - 1)));
-    } else if (isPlaying) {
-      phaseRef.current = Math.min(1, phaseRef.current + dt * 0.16 * Math.max(0.25, playbackSpeed));
-    } else if (rollingEnabled && !justPausedPlay) {
-      phaseRef.current = Math.min(1, phaseRef.current + dt * 0.16 * Math.max(0.25, playbackSpeed));
     }
     prevStepRef.current = currentStep;
 
@@ -939,7 +930,7 @@ export const Viewport3D = React.memo(
     const rollingTelemetryRef = useRef<HTMLDivElement | null>(null);
 
     const [cursorTiltEnabled, setCursorTiltEnabled] = useState(true);
-    const [rollingEnabled, setRollingEnabled] = useState(false);
+    const [rollingEnabled, setRollingEnabled] = useState(true);
     const [hoverInfo, setHoverInfo] = useState<string | null>(null);
     const [hoveredPointId, setHoveredPointId] = useState<string | null>(null);
     const [fitRequest, setFitRequest] = useState<{ preset: PresetAngle; seq: number }>({
@@ -1508,9 +1499,9 @@ export const Viewport3D = React.memo(
                   ? "bg-[#EFF6FF] border-[#93C5FD] text-[#1D4ED8]"
                   : "border-transparent text-[#475569] hover:text-[#0F172A]"
               }`}
-              title="Play or Pause No-Slip 3D Rolling Motion (1 Revolution)"
+              title="Continuous 3D Loop Playback (1x Speed)"
             >
-              {rollingEnabled ? "Pause 3D" : "Roll 3D"}
+              {rollingEnabled ? "3D Loop" : "Paused"}
             </button>
           )}
         </div>

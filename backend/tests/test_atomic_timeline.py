@@ -32,7 +32,7 @@ def test_atomic_timeline_coverage_all_fourteen_topics():
         sol = dispatch_geometry_solver(topic, params)
         assert sol.timeline is not None, f"Missing timeline for {topic}"
         tl = sol.timeline
-        assert tl.definition.default_speed == 0.5
+        assert tl.definition.default_speed == 1.0
         assert tl.definition.total_frames == len(tl.events)
         assert tl.definition.total_frames >= len(sol.steps)
         assert [e.frame for e in tl.events] == list(range(1, len(tl.events) + 1))

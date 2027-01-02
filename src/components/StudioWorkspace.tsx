@@ -460,8 +460,8 @@ export function StudioWorkspace({
         if (typeof opts?.restoreStep === "number" && opts.restoreStep >= 1) {
           setCurrentStep(Math.min(totalFrames, opts.restoreStep));
         } else {
-          // Never display completed construction prematurely before steps animate
-          setCurrentStep(1);
+          // Immediately render complete final construction on both 2D & 3D sheets upon solving
+          setCurrentStep(totalFrames);
         }
         if (!opts?.preserveSpeed && typeof opts?.restoreStep !== "number") {
           setSpeed(DEFAULT_PLAYBACK_SPEED);
@@ -2418,28 +2418,13 @@ export function StudioWorkspace({
                 <select
                   aria-label="Playback Speed"
                   value={speed}
-                  onChange={(e) => setSpeed(Number(e.target.value))}
+                  onChange={(e) => setSpeed(Math.max(1, Number(e.target.value) || 1))}
                   className="min-h-[30px] rounded-md bg-white border border-[#E2E8F0] px-1.5 py-1 text-[11px] font-mono text-[#0F172A]"
                 >
-                  <option value={0.25}>0.25x</option>
-                  <option value={0.5}>0.5x</option>
-                  <option value={0.75}>0.75x</option>
                   <option value={1}>1x</option>
                   <option value={1.5}>1.5x</option>
                   <option value={2}>2x</option>
                 </select>
-                <button
-                  type="button"
-                  onClick={() => setSpeed((s) => (s <= 0.5 ? 1 : 0.5))}
-                  className={`min-h-[30px] px-2 py-1 rounded-md border text-[11px] font-mono transition-colors ${
-                    speed <= 0.5
-                      ? "bg-[#EFF6FF] border-[#93C5FD] text-[#1D4ED8] font-semibold"
-                      : "bg-white border-[#E2E8F0] text-[#475569] hover:text-[#0F172A]"
-                  }`}
-                  title="Toggle Slow Motion (0.5x)"
-                >
-                  Slow-Mo
-                </button>
                 <button
                   type="button"
                   onClick={() => setStepByStep((m) => !m)}
