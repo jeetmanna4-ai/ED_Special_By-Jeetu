@@ -400,12 +400,12 @@ def solve_solid_projection(
         projections_2d.append(Projection2DElement(kind="point", view="side", data={"pos": [0.0, 0.0], "label": "p\u2081''", "color": "#fbbf24"}, step=9))
 
         # Step 10: Dimensions
-        projections_2d.append(Projection2DElement(kind="dimension", view="top", data={"start": s1_pts[0], "end": s1_pts[6], "label": f"Ø{base_size:.0f} mm", "offset": -R_cone - 14}, step=10))
+        projections_2d.append(Projection2DElement(kind="dimension", view="top", data={"start": s1_pts[0], "end": s1_pts[6], "label": f"d = {base_size:g} mm", "offset": -R_cone - 14}, step=10))
         projections_2d.append(Projection2DElement(kind="dimension", view="front", data={"start": [s1_cx, 0.0], "end": s1_apex, "label": f"Axis {height:.0f} mm", "offset": -R_cone - 14}, step=10))
 
         steps = [
             ConstructionStep(step=1, title="Draw XY Reference Line", description="Draw the XY reference line separating VP (above) and HP (below)."),
-            ConstructionStep(step=2, title="Draw Stage 1 Base Circle & 12 Divisions", description=f"Below XY, draw base circle Ø{base_size:.0f} mm centered at o(p) and divide into 12 equal 30° sectors."),
+            ConstructionStep(step=2, title="Draw Stage 1 Base Circle & 12 Divisions", description=f"Below XY, draw base circle d = {base_size:g} mm centered at o(p) and divide into 12 equal 30° sectors."),
             ConstructionStep(step=3, title="Label Circle Points 1..12 & o(p)", description="Mark all 12 points 1..12 around the circle and center o(p)."),
             ConstructionStep(step=4, title="Draw Stage 1 Vertical Projectors", description="Project all 12 points and center o(p) vertically upward to XY."),
             ConstructionStep(step=5, title="Complete Stage 1 Front View", description=f"Mark apex p' at height {height:.0f} mm above o' and draw triangle 1'-p'-7' with dash-dot axis o'-p'."),
@@ -413,7 +413,7 @@ def solve_solid_projection(
             ConstructionStep(step=7, title="Draw Stage 2 Vertical Projectors", description="Drop vertical projectors downward from p1' and all base divisions of Stage 2 Front View."),
             ConstructionStep(step=8, title="Draw Horizontal Projectors from Stage 1 TV", description="Project horizontal lines rightward from points 1..12 of Stage 1 Top View."),
             ConstructionStep(step=9, title="Complete Stage 2 Top View (Ellipse + Tangents)", description="Join intersection points 1_1..12_1 into a smooth ellipse, draw outer tangent generators, and show hidden resting generator p1-1_1 dashed."),
-            ConstructionStep(step=10, title="Add Dimensions & Final Labels", description=f"Annotate base diameter Ø{base_size:.0f} mm and axis length {height:.0f} mm."),
+            ConstructionStep(step=10, title="Add Dimensions & Final Labels", description=f"Annotate base diameter d = {base_size:g} mm and axis length {height:.0f} mm."),
         ]
 
         return GeometrySolution(
@@ -433,7 +433,7 @@ def solve_solid_projection(
                 CalculationResult(label="Resting Condition", value="Generator on HP, Axis || VP", unit=""),
             ],
             explanation={
-                "interpretation": f"Draw Front View and Top View of a cone (Ø{base_size:.0f} mm, axis {height:.0f} mm) resting on HP on one of its generators with its axis parallel to VP.",
+                "interpretation": f"Draw Front View and Top View of a cone (d = {base_size:g} mm, axis {height:.0f} mm) resting on HP on one of its generators with its axis parallel to VP.",
                 "given": f"Base diameter = {base_size:.0f} mm, Axis = {height:.0f} mm, Resting on generator on HP.",
                 "required": "2-Stage 12-Division Change-of-Position Front View and Top View.",
                 "concept": "Place cone upright on HP (Stage 1: 12-division circle in TV + triangle in FV), tilt FV so generator p1'-11' lies on XY (Stage 2 FV), and project intersections into Stage 2 TV.",
@@ -606,7 +606,7 @@ def solve_solid_projection(
             return "o"
         return str(idx + 1) if is_circular_family else chr(97 + (idx % 26))
 
-    base_dim_lbl = f"Ø{base_size:.0f} mm" if is_circular_family else f"{base_size:.0f} mm"
+    base_dim_lbl = f"d = {base_size:g} mm" if is_circular_family else f"{base_size:g} mm"
 
     if is_inclined:
         # STAGE 1: Simple Upright Position on HP (left side of sheet, x_s1 = -75)

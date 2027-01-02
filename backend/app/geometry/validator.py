@@ -89,8 +89,7 @@ def validate_geometry_solution(
         seen_center_pts: List[str] = []
         tan_line = None
         norm_line = None
-        has_tangent_lbl = False
-        has_normal_lbl = False
+        tn_pts: Dict[str, List[float]] = {}
         for el in sol.projections_2d:
             d = el.data or {}
             if el.kind == "point" and d.get("label"):
@@ -100,6 +99,10 @@ def validate_geometry_solution(
                 elif lbl.startswith("C") and lbl[1:].isdigit():
                     seen_center_pts.append(lbl)
                 by_lbl[lbl] = list(d["pos"])
+                if lbl in ("T", "T\u2082", "M", "P", "N"):
+                    tn_pts[lbl] = list(d["pos"])
+                if d.get("tn_mid_label") == "P":
+                    tn_pts["P"] = list(d["pos"])
             elif el.kind == "line":
                 c_low = str(d.get("color", "")).lower()
                 st = str(d.get("style", ""))
@@ -107,12 +110,8 @@ def validate_geometry_solution(
                     norm_line = d
                 elif st == "solid" and c_low in ("#d97706", "#fbbf24", "#f59e0b"):
                     tan_line = d
-            elif el.kind == "text":
-                t_up = str(d.get("text", "")).strip().upper()
-                if t_up == "TANGENT" or t_up.startswith("T (T"):
-                    has_tangent_lbl = True
-                elif t_up == "NORMAL" or t_up.startswith("N (N"):
-                    has_normal_lbl = True
+        has_tangent_lbl = ("T" in tn_pts and "T\u2082" in tn_pts)
+        has_normal_lbl = ("M" in tn_pts and "P" in tn_pts and "N" in tn_pts)
 
         if seen_curve_pts and len(seen_curve_pts) != len(set(seen_curve_pts)):
             errors.append(f"Duplicate curve point labels detected: {seen_curve_pts}")
@@ -209,11 +208,11 @@ def validate_geometry_solution(
                 laws_verified.append(f"Cycloid compass invariance ||Pk - Ck|| = {d0:.2f} mm, directing-line inclination {surf_ang_deg:g}° & initial position ({init_pos}) verified")
 
             raw_th = raw_params.get("tangent_height_mm")
-            if raw_th is not None and "M" in by_lbl and abs(float(raw_params.get("surface_angle_deg") or 0.0)) < 1e-3:
+            if raw_th is not None and "P" in tn_pts and abs(float(raw_params.get("surface_angle_deg") or 0.0)) < 1e-3:
                 exp_h = float(raw_th) * scale_factor
-                got_h = by_lbl["M"][1] - (-r)
-                _record_err(got_h - exp_h, 0.2, f"Cycloid tangent height above base mismatch at M")
-                laws_verified.append(f"Tangent/Normal height h = {got_h:.2f} mm above base verified")
+                got_h = tn_pts["P"][1] - (-r)
+                _record_err(got_h - exp_h, 0.2, "Cycloid tangent height above base mismatch at P")
+                laws_verified.append(f"Tangent/Normal height h = {got_h:.2f} mm above base verified at P")
 
         elif "epicycloid" in ctype or "hypocycloid" in ctype:
             big_r = max(6.0, float(raw_params.get("directing_radius") or 75.0) * scale_factor)
@@ -307,8 +306,19 @@ def validate_geometry_solution(
                     laws_verified.append(f"Highest-point P{n_div_c // 2} Tangent || directing line & Normal ⟂ directing line verified")
         elif raw_params.get("show_tangent_normal") is True:
             errors.append("Tangent and Normal requested on curve, but Tangent/Normal lines were not generated")
-        if raw_params.get("show_tangent_normal") is True and (not has_tangent_lbl or not has_normal_lbl):
-            errors.append("Tangent/Normal lines missing explicit TANGENT and NORMAL labels")
+        if raw_params.get("show_tangent_normal") is True:
+            if not has_tangent_lbl:
+                errors.append("Tangent line missing required endpoints T and T\u2082")
+            if not has_normal_lbl:
+                errors.append("Normal line missing required collinear points M, P, and N")
+            if tan_line and has_tangent_lbl:
+                _record_err(math.hypot(tn_pts["T"][0] - tan_line["start"][0], tn_pts["T"][1] - tan_line["start"][1]), 0.25, "Tangent endpoint T misaligned")
+                _record_err(math.hypot(tn_pts["T\u2082"][0] - tan_line["end"][0], tn_pts["T\u2082"][1] - tan_line["end"][1]), 0.25, "Tangent endpoint T\u2082 misaligned")
+            if norm_line and has_normal_lbl:
+                ns_n, ne_n = norm_line["start"], norm_line["end"]
+                _record_err(math.hypot(tn_pts["M"][0] - ns_n[0], tn_pts["M"][1] - ns_n[1]), 0.25, "Normal endpoint M misaligned")
+                _record_err(math.hypot(tn_pts["N"][0] - ne_n[0], tn_pts["N"][1] - ne_n[1]), 0.25, "Normal endpoint N misaligned")
+                _record_err(point_to_line_distance(tn_pts["P"], ns_n, ne_n), 0.25, "Normal middle point P lies off the normal line")
 
     elif topic == "scales":
         unit_mm = {
@@ -358,25 +368,20 @@ def validate_geometry_solution(
         elif any("eccentricity" in k for k in calcs):
             laws_verified.append("Conic eccentricity equation verified")
 
-        # Verify Conic Tangent & Normal orthogonality & labels whenever generated/requested
+        # Verify Conic Tangent & Normal orthogonality & labels (T/T₂ and M/P/N) whenever generated/requested
         conic_tan = next((el.data for el in sol.projections_2d if el.kind == "line" and el.data.get("style") == "solid" and str(el.data.get("color", "")).lower() in ("#d97706", "#fbbf24", "#f59e0b")), None)
         conic_norm = next((el.data for el in sol.projections_2d if el.kind == "line" and el.data.get("style") == "dash_dot" and str(el.data.get("color", "")).lower() in ("#7c3aed", "#a78bfa")), None)
-        conic_has_tlbl = any(
-            el.kind == "text"
-            and (
-                str(el.data.get("text", "")).strip().upper() == "TANGENT"
-                or str(el.data.get("text", "")).strip().startswith("T (T")
-            )
-            for el in sol.projections_2d
-        )
-        conic_has_nlbl = any(
-            el.kind == "text"
-            and (
-                str(el.data.get("text", "")).strip().upper() == "NORMAL"
-                or str(el.data.get("text", "")).strip().startswith("N (N")
-            )
-            for el in sol.projections_2d
-        )
+        conic_tn_pts: Dict[str, List[float]] = {}
+        for el in sol.projections_2d:
+            if el.kind == "point" and el.view == "front":
+                d = el.data or {}
+                lbl = str(d.get("label") or "")
+                if lbl in ("T", "T\u2082", "M", "P", "N"):
+                    conic_tn_pts[lbl] = list(d["pos"])
+                if d.get("tn_mid_label") == "P":
+                    conic_tn_pts["P"] = list(d["pos"])
+        conic_has_tlbl = ("T" in conic_tn_pts and "T\u2082" in conic_tn_pts)
+        conic_has_nlbl = ("M" in conic_tn_pts and "P" in conic_tn_pts and "N" in conic_tn_pts)
         if conic_tan and conic_norm:
             cts, cte = conic_tan["start"], conic_tan["end"]
             cns, cne = conic_norm["start"], conic_norm["end"]
@@ -386,10 +391,12 @@ def validate_geometry_solution(
             if cmag > 1e-6:
                 _record_err(abs(ctvx * cnvx + ctvy * cnvy) / cmag, 1e-3, "Conic Tangent and Normal are not perpendicular")
                 laws_verified.append("Conic Tangent perpendicularity (T ⟂ N) verified")
+            if conic_has_nlbl:
+                _record_err(point_to_line_distance(conic_tn_pts["P"], cns, cne), 0.25, "Conic normal middle point P lies off the normal line")
         elif raw_params.get("show_tangent_normal") is True:
             errors.append("Tangent and Normal requested on conic, but Tangent/Normal lines were not generated")
         if raw_params.get("show_tangent_normal") is True and (not conic_has_tlbl or not conic_has_nlbl):
-            errors.append("Conic Tangent/Normal missing explicit TANGENT and NORMAL labels")
+            errors.append("Conic Tangent/Normal missing required T, T\u2082 and M, P, N points")
 
     elif topic == "points":
         pts_3d = {pt.id: pt.position for pt in sol.points}
@@ -501,22 +508,17 @@ def validate_geometry_solution(
     if tn_requested and topic in ("curves", "conics"):
         has_t_line = any(el.kind == "line" and el.data.get("style") == "solid" and str(el.data.get("color", "")).lower() in ("#d97706", "#fbbf24", "#f59e0b") for el in sol.projections_2d)
         has_n_line = any(el.kind == "line" and el.data.get("style") == "dash_dot" and str(el.data.get("color", "")).lower() in ("#7c3aed", "#a78bfa") for el in sol.projections_2d)
-        has_tlbl = any(
-            el.kind == "text"
-            and (
-                str(el.data.get("text", "")).strip().upper() == "TANGENT"
-                or str(el.data.get("text", "")).strip().startswith("T (T")
-            )
+        pt_lbls = {
+            str(el.data.get("label") or "")
             for el in sol.projections_2d
-        )
-        has_nlbl = any(
-            el.kind == "text"
-            and (
-                str(el.data.get("text", "")).strip().upper() == "NORMAL"
-                or str(el.data.get("text", "")).strip().startswith("N (N")
-            )
+            if el.kind == "point" and el.view == "front"
+        } | {
+            str(el.data.get("tn_mid_label") or "")
             for el in sol.projections_2d
-        )
+            if el.kind == "point" and el.view == "front" and el.data.get("tn_mid_label")
+        }
+        has_tlbl = ("T" in pt_lbls and "T\u2082" in pt_lbls)
+        has_nlbl = ("M" in pt_lbls and "P" in pt_lbls and "N" in pt_lbls)
         tn_lines_ok = has_t_line and has_n_line and has_tlbl and has_nlbl
 
     seen_view_labels: Dict[tuple, List[float]] = {}

@@ -396,13 +396,13 @@ def solve_engineering_curve(
             Projection2DElement(
                 kind="dimension",
                 view="front",
-                data={"start": [base_x0, -r], "end": [base_x1, -r], "label": f"L = πD = {circ:.2f} mm", "offset": dim_drop},
+                data={"start": [base_x0, -r], "end": [base_x1, -r], "label": f"L = πd = {circ:.2f} mm", "offset": dim_drop},
                 step=1,
             ),
             Projection2DElement(
                 kind="dimension",
                 view="front",
-                data={"start": [round(x_shift, 3), -r], "end": [round(x_shift, 3), r], "label": f"Ø{2 * r:g} mm", "offset": -(r + 10.5 * u_scale)},
+                data={"start": [round(x_shift, 3), -r], "end": [round(x_shift, 3), r], "label": f"d = {2 * r:g} mm", "offset": -(r + 10.5 * u_scale)},
                 step=1,
             ),
         ])
@@ -552,7 +552,7 @@ def solve_engineering_curve(
                 norm_vec = norm_vec_loc
                 contact_pt_arg = (ix, iy)
             if show_pt_m or matched_k is not None:
-                # Drop construction vertical from rolling center Cm to contact N on base line
+                # Drop construction vertical from rolling center Cm to contact point on base line
                 projections_2d.extend([
                     Projection2DElement(kind="line", view="front", data={"start": [round(cx_m, 3), 0.0], "end": [round(ix, 3), round(iy, 3)], "style": "projector", "color": "#2563EB"}, step=4),
                     Projection2DElement(kind="point", view="front", data={"pos": [round(cx_m, 3), 0.0], "label": "Cm", "color": "#EA580C", "suppressLeader": True}, step=4),
@@ -660,54 +660,54 @@ def solve_engineering_curve(
                 steps.append(
                     ConstructionStep(
                         step=4,
-                        title=f"Construct Normal & Tangent at Point {tan_pt_lbl}",
+                        title=f"Construct Normal (M–P–N) & Tangent (T–T₂) at {tan_pt_lbl}",
                         description=(
-                            f"Drop perpendicular from rolling center Cm to instantaneous contact N on the directing line; "
-                            f"join N-{tan_pt_lbl} for Normal and erect perpendicular T-T' (90°) for Tangent at {tan_pt_lbl}."
+                            f"Drop perpendicular from rolling center Cm to instantaneous contact endpoint M on the directing line; "
+                            f"draw normal M–P–N through curve point P (at {tan_pt_lbl}) and erect perpendicular tangent T–T₂ (90°)."
                         ),
-                        formula=f"dP/dθ ⟂ Normal; N-{tan_pt_lbl} ⟂ T-T' (90°)",
-                        why_required=f"Constructs the exact mathematical tangent and normal at {tan_pt_lbl}.",
-                        angle_deg="90° (NORMAL ⟂ TANGENT)",
-                        from_point="N",
-                        to_point=tan_pt_lbl,
+                        formula=f"dP/dθ ⟂ Normal; M–P–N ⟂ T–T₂ (90°)",
+                        why_required=f"Constructs the exact mathematical tangent T–T₂ and normal M–P–N at {tan_pt_lbl}.",
+                        angle_deg="90° (M–P–N ⟂ T–T₂)",
+                        from_point="M",
+                        to_point="N",
                     )
                 )
             elif height_resolved_mm is not None:
                 calculations.append(
-                    CalculationResult(label="Tangent Point Height Above Base", value=f"{height_resolved_mm:.2f}", unit="mm", formula="y_M - (-r) = h")
+                    CalculationResult(label="Tangent Point Height Above Base", value=f"{height_resolved_mm:.2f}", unit="mm", formula="y_P - (-r) = h")
                 )
                 steps.append(
                     ConstructionStep(
                         step=4,
-                        title=f"Construct Normal & Tangent at Height {height_resolved_mm:g} mm Above Base",
+                        title=f"Construct Normal (M–P–N) & Tangent (T–T₂) at Height {height_resolved_mm:g} mm Above Base",
                         description=(
-                            f"Draw horizontal level line at height h = {height_resolved_mm:g} mm above the base line to locate point M on the cycloid. "
-                            f"With compass radius {d_pt:g} mm centered at M, cut center locus at Cm; drop perpendicular from Cm to base at contact point N -> join N-M for Normal and draw perpendicular T-T' for Tangent."
+                            f"Draw horizontal level line at height h = {height_resolved_mm:g} mm above the base line to locate curve point P. "
+                            f"With compass radius {d_pt:g} mm centered at P, cut center locus at Cm; drop perpendicular from Cm to base endpoint M -> draw normal M–P–N and perpendicular tangent T–T₂."
                         ),
-                        formula=f"y_M = {height_resolved_mm:g} mm above base; Cm-N ⟂ base; T-T' ⟂ N-M",
-                        why_required="Applies exact instantaneous contact center N directly beneath rolling center Cm at specified curve height h.",
-                        angle_deg="90° (N-M ⟂ T-T')",
+                        formula=f"y_P = {height_resolved_mm:g} mm above base; Cm-M ⟂ base; T–T₂ ⟂ M–P–N",
+                        why_required="Applies exact instantaneous contact point M directly beneath rolling center Cm at specified curve height h.",
+                        angle_deg="90° (M–P–N ⟂ T–T₂)",
                         length_mm=f"h = {height_resolved_mm:g} mm",
-                        from_point="N",
-                        to_point="M",
+                        from_point="M",
+                        to_point="N",
                     )
                 )
             else:
                 steps.append(
                     ConstructionStep(
                         step=4,
-                        title="Construct Normal & Tangent at Curve Point M",
-                        description="Drop instantaneous contact center N on the base line vertically below rolling center Cm at M; join N-M for Normal and draw perpendicular T-T' for Tangent.",
-                        formula="Instantaneous center N lies on base line below Cm",
+                        title="Construct Normal (M–P–N) & Tangent (T–T₂) at Curve Point P",
+                        description="Drop instantaneous contact endpoint M on the base line vertically below rolling center Cm; draw normal M–P–N through P and erect perpendicular tangent T–T₂.",
+                        formula="Instantaneous contact endpoint M lies on base line below Cm",
                         why_required="Proves exact instantaneous rotation geometry.",
-                        angle_deg="90° (N-M ⟂ T-T')",
-                        from_point="N",
-                        to_point="M",
+                        angle_deg="90° (M–P–N ⟂ T–T₂)",
+                        from_point="M",
+                        to_point="N",
                     )
                 )
-        given_text = f"Curve: {sub_label}; Rolling radius r = {r:g} mm; Tracing point offset d = {d_pt:g} mm; Initial position = {pos_desc}; Revolutions = {turns_val:g}; Divisions = {n_div}; Direction = {rolling_direction}."
+        given_text = f"Curve: {sub_label}; Rolling radius r = {r:g} mm (d = {2 * r:g} mm); Tracing point offset CP = {d_pt:g} mm; Initial position = {pos_desc}; Revolutions = {turns_val:g}; Divisions = {n_div}; Direction = {rolling_direction}."
         concept_text = f"As a circle of radius r rolls without slipping along a straight datum line with P initially at {pos_desc}, P traces x = r·t + d·cos(φ0 − t), y_center = d·sin(φ0 − t)."
-        intermediate_info = f"Acute-angle {n_div}-division construction on base line, vertical risers to C1..C{n_div}, horizontal loci, compass arcs centered at C_k radius {d_pt:g} mm" + (", plus contact normal N-M." if show_tangent_normal else ".")
+        intermediate_info = f"Acute-angle {n_div}-division construction on base line, vertical risers to C1..C{n_div}, horizontal loci, compass arcs centered at C_k radius {d_pt:g} mm" + (", plus normal M–P–N and tangent T–T₂." if show_tangent_normal else ".")
         common_mistake = "Assuming tracing point always starts at bottom contact even when question puts P at top or horizontal diameter end, or skipping acute-angle base division & compass arcs."
 
     # 2. EPICYCLOID / PROLATE EPICYCLOID / CURTATE EPICYCLOID / HYPOCYCLOID / PROLATE & CURTATE HYPOCYCLOID
@@ -978,23 +978,23 @@ def solve_engineering_curve(
         ]
         if show_tangent_normal:
             desc_epi_tn = (
-                f"Locate instantaneous contact center N on the directing circle below C{tangent_point_index}; join N-P{tangent_point_index} for Normal and draw perpendicular T-T' for Tangent at P{tangent_point_index}."
+                f"Locate instantaneous contact endpoint M on the directing circle below C{tangent_point_index}; draw normal M–P–N through P (at P{tangent_point_index}) and perpendicular tangent T–T₂."
                 if tangent_point_index is not None
                 else (
-                    f"With O as center and radius {epi_dist_resolved:g} mm, cut the curve at point M; strike arc radius r={r:g} mm from M to center locus, project to O for contact N, join N-M (Normal) and draw T-T' ⟂ N-M (Tangent)."
+                    f"With O as center and radius {epi_dist_resolved:g} mm, cut the curve at point P; strike arc radius r = {r:g} mm from P to center locus, project to O for endpoint M -> draw normal M–P–N and tangent T–T₂ ⟂ M–P–N."
                     if epi_dist_resolved is not None
-                    else "With M as center and radius r (or rolling contact), cut rolling-center arc to locate contact normal N on directing circle; join N-M for Normal and perpendicular T-T' for Tangent."
+                    else "Locate instantaneous contact endpoint M on the directing circle, draw normal M–P–N through curve point P, and erect perpendicular tangent T–T₂."
                 )
             )
             steps.append(
                 ConstructionStep(
                     step=4,
-                    title=f"Construct Normal & Tangent at {epi_tan_lbl}" if tangent_point_index is not None else "Construct Normal & Tangent at Curve Point M",
+                    title=f"Construct Normal (M–P–N) & Tangent (T–T₂) at {epi_tan_lbl}" if tangent_point_index is not None else "Construct Normal (M–P–N) & Tangent (T–T₂) at Curve Point P",
                     description=desc_epi_tn,
                     why_required="Applies the instantaneous center of rotation theorem.",
-                    angle_deg="90° (NORMAL ⟂ TANGENT)",
-                    from_point="N",
-                    to_point=epi_tan_lbl,
+                    angle_deg="90° (M–P–N ⟂ T–T₂)",
+                    from_point="M",
+                    to_point="N",
                 )
             )
         given_text = f"Curve: {curve_pretty} ({rolling_side}); Generating radius r = {r:g} mm; Directing radius R = {R:g} mm; Point offset d = {d_pt:g} mm; Turns = {turns_val:g}; Divisions = {n_div}."
@@ -1019,6 +1019,7 @@ def solve_engineering_curve(
         _emit_circle_lines(projections_2d, 0.0, 0.0, r, step=1, style="solid", color="#475569")
         projections_2d.append(Projection2DElement(kind="point", view="front", data={"pos": [0.0, 0.0], "label": "O", "color": "#fbbf24"}, step=1))
         projections_2d.append(Projection2DElement(kind="point", view="front", data={"pos": [round(r, 3), 0.0], "label": "P0", "color": "#34d399"}, step=1))
+        projections_2d.append(Projection2DElement(kind="dimension", view="front", data={"start": [-r, 0.0], "end": [r, 0.0], "label": f"d = {2 * r:g} mm", "offset": 0.01}, step=1))
         projections_2d.append(Projection2DElement(kind="line", view="front", data={"start": [r, 0.0], "end": [r, -circ], "style": "construction", "color": "#64748b"}, step=1))
 
         for k in range(1, n_div + 1):
@@ -1077,23 +1078,23 @@ def solve_engineering_curve(
             CalculationResult(label="Circle Divisions", value=f"{n_div}", unit="parts"),
             CalculationResult(label="Unwound String Length", value=f"{circ:.2f}", unit="mm", formula=f"{turns_val:g} × 2πr"),
         ]
-        title = f"Involute of Circle (R = {r:g} mm)"
+        title = f"Involute of Circle (d = {2 * r:g} mm, r = {r:g} mm)"
         steps = [
-            ConstructionStep(step=1, title=f"Draw Base Circle (R = {r:g} mm) & Unwound Line", description=f"Draw base circle of radius {r:g} mm and unwind tangent base line of length {circ:.2f} mm.", formula=f"L = {circ:.2f} mm", length_mm=f"{circ:.2f} mm", from_point="O", to_point="0"),
+            ConstructionStep(step=1, title=f"Draw Base Circle (d = {2 * r:g} mm) & Unwound Line", description=f"Draw base circle of diameter d = {2 * r:g} mm (r = {r:g} mm) and unwind tangent base line of length L = πd = {circ:.2f} mm.", formula=f"L = {circ:.2f} mm", length_mm=f"{circ:.2f} mm", from_point="O", to_point="0"),
             ConstructionStep(step=2, title=f"Divide Circle & Line into {n_div} Parts & Erect Tangents", description=f"Divide base circle and string into {n_div} equal parts; draw tangent rays at 1..{n_div} of lengths k*(L/{n_div}).", length_mm=f"L/{n_div} = {circ / n_div:.2f} mm/step", angle_deg=f"{360.0 / n_div:g}°"),
             ConstructionStep(step=3, title=f"Plot P1..P{n_div} & Join Smooth Involute", description=f"Connect P1..P{n_div} cleanly with a bold French curve.", from_point="0", to_point=f"P{n_div}"),
         ]
         if show_tangent_normal:
             desc_inv_tn = (
-                f"From point P{tangent_point_index} draw tangent to base circle at N (Normal N-P{tangent_point_index}) and perpendicular T-T' (Tangent)."
+                f"From point P (at P{tangent_point_index}) draw tangent to base circle at endpoint M; draw normal M–P–N and perpendicular tangent T–T₂ (90°)."
                 if tangent_point_index is not None
                 else (
-                    f"With O as center and radius {inv_dist_resolved:g} mm strike arc cutting involute at M; join O-M, bisect O-M to draw semicircle cutting base circle at N -> join N-M (Normal) and draw perpendicular T-T' (Tangent)."
+                    f"With O as center and radius {inv_dist_resolved:g} mm strike arc cutting involute at curve point P; join O-P, bisect O-P to draw semicircle cutting base circle at endpoint M -> draw normal M–P–N and perpendicular tangent T–T₂."
                     if inv_dist_resolved is not None
-                    else "Draw tangent from M directly touching the base circle at N (this tangent line IS the Normal M-N); draw T-T' perpendicular to M-N."
+                    else "Draw tangent from curve point P touching the base circle at endpoint M; draw normal M–P–N and erect perpendicular tangent T–T₂ (90°)."
                 )
             )
-            steps.append(ConstructionStep(step=4, title=f"Construct Normal & Tangent at {inv_tan_lbl}", description=desc_inv_tn, angle_deg="90° (NORMAL ⟂ TANGENT)", from_point="N", to_point=inv_tan_lbl))
+            steps.append(ConstructionStep(step=4, title="Construct Normal (M–P–N) & Tangent (T–T₂) at P", description=desc_inv_tn, angle_deg="90° (M–P–N ⟂ T–T₂)", from_point="M", to_point="N"))
         given_text = f"Involute of a circular disk/cylinder of radius r = {r:g} mm ({turns_val:g} turn)."
         concept_text = "As a taut string of length L = 2πr unwinds from a circle without slipping, each unwound point P lies along the tangent at unwrapped arc angle t: x = r(cos t + t sin t), y = r(sin t - t cos t)."
         intermediate_info = "12 radial rays O-1..12, perpendicular tangent segments of lengths k*(2πr/12), base contact normal M-N."
@@ -1182,7 +1183,7 @@ def solve_engineering_curve(
             ConstructionStep(step=3, title="Swing Consecutive Circular Arcs Centered at Corners 1..n", description="Using each corner k as center and radius k×s, strike circular arcs joining seamlessly from P1 to Pn."),
         ]
         if show_tangent_normal:
-            steps.append(ConstructionStep(step=4, title="Draw Normal & Tangent at Curve Point M", description="Join M to the active corner pivot for Normal M-N and erect perpendicular Tangent T-T'."))
+            steps.append(ConstructionStep(step=4, title="Draw Normal (M–P–N) & Tangent (T–T₂) at Curve Point P", description="Draw normal M–P–N through the active corner pivot M and curve point P, and erect perpendicular tangent T–T₂ (90°)."))
         else:
             tangent_normal_step = 3
         given_text = f"Involute of a {poly_names.get(n, f'{n}-sided regular polygon')} of side length s = {s_len:g} mm."
@@ -1285,7 +1286,7 @@ def solve_engineering_curve(
             ConstructionStep(step=3, title=f"Plot & Join Smooth {pretty}", description="Join pole/starting vector through P1..P12 cleanly using a French curve."),
         ]
         if show_tangent_normal:
-            steps.append(ConstructionStep(step=4, title="Construct Normal & Tangent Using Polar Subnormal", description="Draw polar subnormal O-N perpendicular to radius vector O-M; join N-M for Normal and erect perpendicular T-T' for Tangent."))
+            steps.append(ConstructionStep(step=4, title="Construct Normal (M–P–N) & Tangent (T–T₂) Using Polar Subnormal", description="Draw polar subnormal O-M perpendicular to radius vector O-P; draw normal M–P–N through curve point P and erect perpendicular tangent T–T₂ (90°)."))
         else:
             tangent_normal_step = 3
         given_text = f"{pretty} with base radius parameter r = {r:g} mm over {turns_val:g} convolution(s)."

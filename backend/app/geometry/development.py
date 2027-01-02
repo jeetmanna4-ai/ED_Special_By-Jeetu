@@ -96,7 +96,7 @@ def solve_development(
         projections_2d.append(Projection2DElement(kind="point", view="top", data={"pos": tv_2d_pts[vi], "label": f"tv_{v_lbl}", "color": "#047857"}, step=2))
         projections_2d.append(Projection2DElement(kind="point", view="front", data={"pos": fv_2d_pts[vi], "label": f"tv_{v_lbl}'", "color": "#BE185D"}, step=3))
     projections_2d.append(Projection2DElement(kind="dimension", view="front", data={"start": [max_fx, 0.0], "end": [max_fx, height], "label": f"{height:.0f} mm", "offset": 16}, step=3))
-    projections_2d.append(Projection2DElement(kind="dimension", view="top", data={"start": [min_fx, min_ty], "end": [max_fx, min_ty], "label": f"Ø{base_size:.0f} mm" if ("cone" in st or "cylinder" in st) else f"{base_size:.0f} mm", "offset": 14}, step=4))
+    projections_2d.append(Projection2DElement(kind="dimension", view="top", data={"start": [min_fx, min_ty], "end": [max_fx, min_ty], "label": f"d = {base_size:g} mm" if ("cone" in st or "cylinder" in st) else f"{base_size:g} mm", "offset": 14}, step=4))
 
     dev_polygons_3d: List[GeometryPolygon] = []
     calculations: List[CalculationResult] = []
@@ -218,7 +218,7 @@ def solve_development(
             z_top = min(height, max(5.0, cut_height_z + x_loc * tan_a)) if abs(cut_angle_deg) > 1e-3 else height
             pts_dev.append([round(u, 3), round(z_top, 3)])
         projections_2d.append(Projection2DElement(kind="polygon", view="development", data={"points": pts_dev, "color": "#a78bfa", "fill": "rgba(167,139,250,0.16)"}, step=5))
-        projections_2d.append(Projection2DElement(kind="dimension", view="development", data={"start": [0.0, 0.0], "end": [round(circ, 3), 0.0], "label": f"πD = {circ:.1f} mm", "offset": 14}, step=5))
+        projections_2d.append(Projection2DElement(kind="dimension", view="development", data={"start": [0.0, 0.0], "end": [round(circ, 3), 0.0], "label": f"L = πd = {circ:.1f} mm", "offset": 14}, step=5))
         projections_2d.append(Projection2DElement(kind="dimension", view="development", data={"start": [round(circ, 3), 0.0], "end": [round(circ, 3), height], "label": f"{height:.0f} mm", "offset": 14}, step=5))
         projections_2d.append(Projection2DElement(kind="point", view="development", data={"pos": [0.0, 0.0], "label": "1", "color": "#6D28D9"}, step=5))
         projections_2d.append(Projection2DElement(kind="point", view="development", data={"pos": [round(circ, 3), 0.0], "label": "1'", "color": "#6D28D9"}, step=5))

@@ -981,6 +981,7 @@ interface Viewport3DProps {
   visibility: ViewportVisibility;
   cameraMode: "perspective" | "orthographic";
   fitTrigger?: string;
+  showAllPointLabels?: boolean;
 }
 
 export const Viewport3D = React.memo(
@@ -993,6 +994,7 @@ export const Viewport3D = React.memo(
       visibility,
       cameraMode,
       fitTrigger,
+      showAllPointLabels = false,
     },
     ref
   ) {
@@ -1416,8 +1418,21 @@ export const Viewport3D = React.memo(
                         const isPtSelected = selectedPoint?.id === pt.id;
                         const ptRadius = Math.min(pt.radius * 0.92, bounds * 0.022);
                         const hitRadius = Math.max(ptRadius * 2.1, bounds * 0.045);
+                        const isMandatoryTN =
+                          (assigned.tnKind === "tangent" && (pt.label === "T" || pt.label === "T\u2082")) ||
+                          (assigned.tnKind === "normal" &&
+                            (pt.label === "M" || pt.label === "P" || pt.label === "N"));
+                        const showLabel3D = Boolean(showAllPointLabels || isMandatoryTN);
                         return (
                           <group key={pt.id} position={pos}>
+                            {showLabel3D && (
+                              <Label3D
+                                position={[0, ptRadius + labelScale * 0.72, 0]}
+                                text={pt.label}
+                                color="#0F172A"
+                                fontSize={labelScale * (isMandatoryTN ? 0.95 : 0.8)}
+                              />
+                            )}
                             <mesh
                               onPointerOver={(e) => {
                                 e.stopPropagation();

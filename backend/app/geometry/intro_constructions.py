@@ -199,14 +199,14 @@ def solve_intro_construction(
             Projection2DElement(kind="point", view="front", data={"pos": c1, "label": "O1", "color": "#38bdf8"}, step=1),
             Projection2DElement(kind="point", view="front", data={"pos": c2, "label": "O2", "color": "#38bdf8"}, step=1),
             Projection2DElement(kind="line", view="front", data={"start": t1, "end": t2, "style": "solid", "color": "#fbbf24", "tn_role": "tangent"}, step=3),
-            Projection2DElement(kind="point", view="front", data={"pos": t1, "label": "T1", "color": "#fbbf24", "tn_role": "tangent"}, step=2),
-            Projection2DElement(kind="point", view="front", data={"pos": t2, "label": "T2", "color": "#fbbf24", "tn_role": "tangent"}, step=2),
+            Projection2DElement(kind="point", view="front", data={"pos": t1, "label": "T", "color": "#fbbf24", "tn_role": "tangent"}, step=2),
+            Projection2DElement(kind="point", view="front", data={"pos": t2, "label": "T\u2082", "color": "#fbbf24", "tn_role": "tangent"}, step=2),
         ]
         points = [
             GeometryPoint(id="o1", label="O1", position=[c1[0], 0.0, c1[1]], color="#38bdf8", radius=1.5, step=1, role="auxiliary"),
             GeometryPoint(id="o2", label="O2", position=[c2[0], 0.0, c2[1]], color="#38bdf8", radius=1.5, step=1, role="auxiliary"),
-            GeometryPoint(id="pt_tangent_1", label="T1", position=[t1[0], 0.0, t1[1]], color="#fbbf24", radius=1.6, step=2, role="auxiliary"),
-            GeometryPoint(id="pt_tangent_2", label="T2", position=[t2[0], 0.0, t2[1]], color="#fbbf24", radius=1.6, step=2, role="auxiliary"),
+            GeometryPoint(id="pt_tangent_1", label="T", position=[t1[0], 0.0, t1[1]], color="#fbbf24", radius=1.6, step=2, role="auxiliary"),
+            GeometryPoint(id="pt_tangent_2", label="T\u2082", position=[t2[0], 0.0, t2[1]], color="#fbbf24", radius=1.6, step=2, role="auxiliary"),
         ]
         polygons = [
             GeometryPolygon(id="c1", vertices=[[p[0], 0.0, p[1]] for p in circ1], color="#38bdf8", opacity=0.2, step=1),
@@ -216,13 +216,13 @@ def solve_intro_construction(
             GeometryLine(id="tan", start=[t1[0], 0.0, t1[1]], end=[t2[0], 0.0, t2[1]], color="#fbbf24", thickness=2.5, step=3),
         ]
         steps = [
-            ConstructionStep(step=1, title="Draw Circles & Centerline", description=f"Draw circles of radii R1={radius1} mm and R2={radius2} mm at center distance {d:.1f} mm."),
-            ConstructionStep(step=2, title="Locate Tangent Points T1 & T2", description="Construct auxiliary circle of radius |R1 - R2| and project normals to find T1 and T2."),
-            ConstructionStep(step=3, title="Draw Common External Tangent", description="Join T1 and T2 with a continuous thick line."),
+            ConstructionStep(step=1, title="Draw Circles & Centerline", description=f"Draw circles of radii r1 = {radius1:g} mm and r2 = {radius2:g} mm at center distance {d:.1f} mm."),
+            ConstructionStep(step=2, title="Locate Tangent Points T & T\u2082", description="Construct auxiliary circle of radius |r1 - r2| and project normals to find tangent endpoints T and T\u2082."),
+            ConstructionStep(step=3, title="Draw Common External Tangent T\u2013T\u2082", description="Join T and T\u2082 with a continuous thick line."),
         ]
         calculations = [
             CalculationResult(label="Center Distance", value=f"{d:.2f}", unit="mm"),
-            CalculationResult(label="Tangent Length T1-T2", value=f"{math.hypot(t2[0]-t1[0], t2[1]-t1[1]):.2f}", unit="mm"),
+            CalculationResult(label="Tangent Length T-T\u2082", value=f"{math.hypot(t2[0]-t1[0], t2[1]-t1[1]):.2f}", unit="mm"),
         ]
         title = "Common External Tangent to Two Circles"
 
@@ -240,7 +240,7 @@ def solve_intro_construction(
             Projection2DElement(kind="line", view="front", data={"start": A, "end": C, "style": "construction", "color": "#64748b"}, step=2),
             Projection2DElement(kind="angle", view="front", data={"vertex": A, "radius": 14.0, "startDeg": 0.0, "endDeg": 32.0, "label": "∠32°", "color": "#64748b"}, step=2),
             Projection2DElement(kind="point", view="front", data={"pos": C, "label": "C", "color": "#94a3b8"}, step=2),
-            Projection2DElement(kind="dimension", view="front", data={"start": A, "end": B, "label": f"{length:.0f}", "offset": -16}, step=1),
+            Projection2DElement(kind="dimension", view="front", data={"start": A, "end": B, "label": f"L = {length:g} mm", "offset": -16}, step=1),
         ]
         lines = [
             GeometryLine(id="AB", start=[A[0], 0.0, 0.0], end=[B[0], 0.0, 0.0], color="#38bdf8", thickness=2.5, step=1),
@@ -281,12 +281,13 @@ def solve_intro_construction(
             px, py = round(r * math.cos(ang), 3), round(r * math.sin(ang), 3)
             projections_2d.append(Projection2DElement(kind="line", view="front", data={"start": [0.0, 0.0], "end": [px, py], "style": "construction", "color": "#38bdf8"}, step=2))
             projections_2d.append(Projection2DElement(kind="point", view="front", data={"pos": [px, py], "label": str(k + 1), "color": "#fbbf24"}, step=2))
+        projections_2d.append(Projection2DElement(kind="dimension", view="front", data={"start": [-r, 0.0], "end": [r, 0.0], "label": f"d = {length:g} mm", "offset": -(r + 12)}, step=1))
         steps = [
-            ConstructionStep(step=1, title=f"Draw Circle Ø{length:.0f} mm & Centerlines", description="Draw the circle with horizontal and vertical centerlines."),
+            ConstructionStep(step=1, title=f"Draw Circle d = {length:g} mm & Centerlines", description="Draw the circle with horizontal and vertical centerlines."),
             ConstructionStep(step=2, title=f"Divide Circle into {n_parts} Equal Parts", description=f"Using 30°–60° set square (or 45° for 8 parts), draw radial lines every {360 // n_parts}° and number 1..{n_parts}."),
         ]
         calculations = [
-            CalculationResult(label="Diameter (D)", value=f"{length:.2f}", unit="mm"),
+            CalculationResult(label="Diameter (d)", value=f"{length:.2f}", unit="mm"),
             CalculationResult(label="Sector Angle", value=f"{360.0 / n_parts:.1f}", unit="°"),
         ]
         title = f"Divide Circle into {n_parts} Equal Parts"
@@ -487,26 +488,26 @@ def solve_intro_construction(
             Projection2DElement(kind="point", view="front", data={"pos": c1, "label": "O1", "color": "#38bdf8"}, step=1),
             Projection2DElement(kind="point", view="front", data={"pos": c2, "label": "O2", "color": "#38bdf8"}, step=1),
             Projection2DElement(kind="line", view="front", data={"start": t1, "end": t2, "style": "solid", "color": "#fbbf24", "tn_role": "tangent"}, step=3),
-            Projection2DElement(kind="point", view="front", data={"pos": t1, "label": "T1", "color": "#fbbf24", "tn_role": "tangent"}, step=2),
-            Projection2DElement(kind="point", view="front", data={"pos": t2, "label": "T2", "color": "#fbbf24", "tn_role": "tangent"}, step=2),
+            Projection2DElement(kind="point", view="front", data={"pos": t1, "label": "T", "color": "#fbbf24", "tn_role": "tangent"}, step=2),
+            Projection2DElement(kind="point", view="front", data={"pos": t2, "label": "T\u2082", "color": "#fbbf24", "tn_role": "tangent"}, step=2),
         ]
         points = [
             GeometryPoint(id="o1", label="O1", position=[c1[0], 0.0, c1[1]], color="#38bdf8", radius=1.5, step=1, role="auxiliary"),
             GeometryPoint(id="o2", label="O2", position=[c2[0], 0.0, c2[1]], color="#38bdf8", radius=1.5, step=1, role="auxiliary"),
-            GeometryPoint(id="pt_tangent_1", label="T1", position=[t1[0], 0.0, t1[1]], color="#fbbf24", radius=1.6, step=2, role="auxiliary"),
-            GeometryPoint(id="pt_tangent_2", label="T2", position=[t2[0], 0.0, t2[1]], color="#fbbf24", radius=1.6, step=2, role="auxiliary"),
+            GeometryPoint(id="pt_tangent_1", label="T", position=[t1[0], 0.0, t1[1]], color="#fbbf24", radius=1.6, step=2, role="auxiliary"),
+            GeometryPoint(id="pt_tangent_2", label="T\u2082", position=[t2[0], 0.0, t2[1]], color="#fbbf24", radius=1.6, step=2, role="auxiliary"),
         ]
         lines = [
             GeometryLine(id="itan", start=[t1[0], 0.0, t1[1]], end=[t2[0], 0.0, t2[1]], color="#fbbf24", thickness=2.5, step=3),
         ]
         steps = [
-            ConstructionStep(step=1, title="Draw Circles & Centre Line", description=f"Draw circles R1={radius1} mm and R2={radius2} mm spaced {d:.1f} mm apart."),
-            ConstructionStep(step=2, title="Locate Transverse Tangent Points", description="Draw auxiliary circle of radius (R1 + R2) to determine tangent normal angle."),
-            ConstructionStep(step=3, title="Draw Common Internal Tangent", description="Join T1 and T2 across the centre line."),
+            ConstructionStep(step=1, title="Draw Circles & Centre Line", description=f"Draw circles r1 = {radius1:g} mm and r2 = {radius2:g} mm spaced {d:.1f} mm apart."),
+            ConstructionStep(step=2, title="Locate Transverse Tangent Points T & T\u2082", description="Draw auxiliary circle of radius (r1 + r2) to determine tangent normal angle."),
+            ConstructionStep(step=3, title="Draw Common Internal Tangent T\u2013T\u2082", description="Join T and T\u2082 across the centre line."),
         ]
         calculations = [
             CalculationResult(label="Center Distance", value=f"{d:.2f}", unit="mm"),
-            CalculationResult(label="Tangent Length T1-T2", value=f"{math.hypot(t2[0]-t1[0], t2[1]-t1[1]):.2f}", unit="mm"),
+            CalculationResult(label="Tangent Length T-T\u2082", value=f"{math.hypot(t2[0]-t1[0], t2[1]-t1[1]):.2f}", unit="mm"),
         ]
         title = "Common Internal Tangent To Two Circles"
 

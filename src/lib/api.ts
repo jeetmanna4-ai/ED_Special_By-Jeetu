@@ -313,6 +313,7 @@ export async function chatWithEngineeringModel(
     parameters: Record<string, unknown>;
     current_step: number;
     solution_summary: Partial<GeometrySolution>;
+    history?: { role: "user" | "assistant"; text: string }[];
   },
   signal?: AbortSignal
 ) {

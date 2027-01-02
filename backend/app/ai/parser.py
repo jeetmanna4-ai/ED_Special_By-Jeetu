@@ -625,7 +625,8 @@ def normalize_ed_text(text: str) -> str:
     while re.search(r"(?<=\d),(?=\d{2,3}\b)", s):
         s = re.sub(r"(?<=\d),(?=\d{2,3}\b)", "", s)
     # Symbols and unicode operators
-    s = s.replace("ø", " diameter ").replace("°", " deg ").replace("×", " x ")
+    s = s.replace("ø", " diameter ").replace("ϕ", " diameter ").replace("°", " deg ").replace("×", " x ")
+    s = re.sub(r"(\d+(?:\.\d+)?)\s*(mm|cm|dm|km|deg)\b", r"\1 \2", s)
     # Correct common ED typos before unit/keyword regex matching
     s = _autocorrect_ed_spelling(s)
     # Area & volume unit shorthands (only when followed by measurement units, preserving geometric shape "square")
@@ -2111,11 +2112,13 @@ def _parse_ed_text_impl(text: str) -> tuple[Any, ...]:
                     r"(\d+(?:\.\d+)?)\s*(mm|cm|dm|m)\b\s*(?:diameter|dia\.?)\s*(?:generating|rolling|moving)\s*(?:circle|coin|disc|disk|wheel|roller)",
                     r"(?<!directing\s)(?<!another\s)(?<!second\s)(?<!larger\s)(?<!fixed\s)(?<!base\s)\b(?:circle|coin|disc|disk|wheel|roller)\s*(?:of\s*)?\b(?:diameter\b|dia\.?|d\b)\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm|dm|m)?\b",
                     r"(?<!directing\s)(?<!another\s)(?<!second\s)(?<!larger\s)(?<!fixed\s)(?<!base\s)\b(?:circle|coin|disc|disk|wheel|roller)\s*(?:of\s*)?(\d+(?:\.\d+)?)\s*(mm|cm|dm|m)?\b\s*(?:diameter|dia\.?)",
+                    r"(?:circle|cycloid|involute|disc|disk|wheel|roller)\b[^.\n]{0,20}?\bd\s*(?:of|is|=|:)\s*(\d+(?:\.\d+)?)\s*(mm|cm|dm|m)?\b",
                 ]
                 if not is_epi_or_hypo:
                     gen_d_pats.append(r"(?:base|polygon)?\s*(?:circle\s*)?\b(?:diameter\b|dia\.?|side\b)\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm|dm|m)?\b")
                     gen_d_pats.append(r"(\d+(?:\.\d+)?)\s*(mm|cm|dm|m)\b\s*(?:base|polygon)?\s*(?:circle\s*)?(?:diameter|side)")
                     gen_d_pats.append(r"(\d+(?:\.\d+)?)\s*(mm|cm|dm|m)\b\s*(?:square|pentagon|hexagon|triangle|polygon)\b")
+                    gen_d_pats.append(r"(?<!offset\s)(?<!cp\s)\bd\s*=\s*(\d+(?:\.\d+)?)\s*(mm|cm|dm|m)?\b")
                 dia = _extract_dimension_mm(low, gen_d_pats)
                 if dia is not None:
                     rad = dia if c_type == "involute_polygon" else dia / 2.0
@@ -2477,6 +2480,7 @@ def _parse_ed_text_impl(text: str) -> tuple[Any, ...]:
         base_v = _extract_dimension_mm(low, [
             r"(?:base\s*(?:side|size|edge|diameter)?|edge\s+of\s+(?:the\s+)?base|side|size|edge|diameter)\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?",
             r"(\d+(?:\.\d+)?)\s*(mm|cm)\s*(?:base\s*)?(?:side|edge|diameter|base)\b",
+            r"\bd\s*=\s*(\d+(?:\.\d+)?)\s*(mm|cm)?\b",
         ])
         if base_v is None and solid_type in ("cone", "cylinder", "sphere"):
             rad_v = _extract_dimension_mm(low, [
@@ -2680,6 +2684,7 @@ def _parse_ed_text_impl(text: str) -> tuple[Any, ...]:
         base_v = _extract_dimension_mm(low, [
             r"(?:base\s*(?:side|size|edge|diameter)?|edge\s+of\s+(?:the\s+)?base|diameter(?:\s+of\s+(?:the\s+)?base)?|side|size|edge)\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?",
             r"(\d+(?:\.\d+)?)\s*(mm|cm)\s*(?:base\s*)?(?:side|size|diameter|edge)",
+            r"\bd\s*=\s*(\d+(?:\.\d+)?)\s*(mm|cm)?\b",
         ])
         if base_v is None and detected_solid in ("cone", "cylinder", "sphere"):
             rad_v = _extract_dimension_mm(low, [
@@ -2804,6 +2809,7 @@ def _parse_ed_text_impl(text: str) -> tuple[Any, ...]:
         size_v = _extract_dimension_mm(low, [
             r"(?:side|edge|diameter|length)\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?",
             r"(\d+(?:\.\d+)?)\s*(mm|cm)\s*(?:side|edge|diameter|long)",
+            r"\bd\s*=\s*(\d+(?:\.\d+)?)\s*(mm|cm)?\b",
         ])
         width_v = _extract_dimension_mm(low, [r"width\s*(?:of|is|=|:)?\s*(\d+(?:\.\d+)?)\s*(mm|cm)?"])
         if norm_shape == "rectangle" and (size_v is None or width_v is None):

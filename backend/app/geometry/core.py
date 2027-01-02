@@ -147,25 +147,38 @@ def emit_tangent_and_normal(
     norm_len: float = 28.0,
     tan_len: float = 30.0,
     pt_contact: Optional[Tuple[float, float]] = None,
-    normal_label: str = "M",
+    normal_label: str = "P",
     show_point_marker: bool = True,
     id_prefix: str = "crv",
     aux_rays: Optional[List[Tuple[Tuple[float, float], Tuple[float, float]]]] = None,
-    contact_label: str = "N",
+    contact_label: str = "M",
 ) -> None:
     """
-    Construct exact perpendicular Tangent and Normal lines passing through `pt_m`,
-    complete with a 90-degree corner marker, clear TANGENT/NORMAL text labels,
-    optional contact center N and auxiliary construction rays, and 3D synchronization.
+    Construct exact perpendicular Tangent and Normal lines passing through `pt_m`:
+    - Tangent line carries exact endpoint labels `T` and `T₂`.
+    - Normal line carries three strictly collinear points `M` (first endpoint),
+      `P` (middle intersection point on curve), and `N` (second endpoint),
+      with a 90-degree square marker and 3D synchronization.
     """
     nx, ny = float(normal_vec[0]), float(normal_vec[1])
     n_mag = math.hypot(nx, ny)
     if n_mag < 1e-6:
         return
     unx, uny = nx / n_mag, ny / n_mag
+    mx, my = float(pt_m[0]), float(pt_m[1])
+
+    # Ensure pt_contact (when given) lies on the `-un` side so normal runs M -> P -> N
+    d_contact = 0.0
+    if pt_contact is not None:
+        dx_c = mx - float(pt_contact[0])
+        dy_c = my - float(pt_contact[1])
+        d_contact = dx_c * unx + dy_c * uny
+        if d_contact < 0.0:
+            unx, uny = -unx, -uny
+            d_contact = -d_contact
+
     # Unit tangent strictly perpendicular to normal
     utx, uty = -uny, unx
-    mx, my = float(pt_m[0]), float(pt_m[1])
 
     if aux_rays:
         for r_idx, (ra, rb) in enumerate(aux_rays):
@@ -192,105 +205,93 @@ def emit_tangent_and_normal(
             )
 
     if pt_contact is not None:
-        ext_pad = max(4.5, min(norm_len * 0.25, 35.0))
-        n_start = [round(float(pt_contact[0]) - unx * ext_pad, 3), round(float(pt_contact[1]) - uny * ext_pad, 3)]
-        n_end = [round(mx + unx * norm_len * 0.78, 3), round(my + uny * norm_len * 0.78, 3)]
-        projections_2d.append(
-            Projection2DElement(
-                kind="point",
-                view="front",
-                data={"pos": [round(float(pt_contact[0]), 3), round(float(pt_contact[1]), 3)], "label": contact_label, "color": "#a78bfa", "tn_role": "contact"},
-                step=step,
-            )
-        )
+        if d_contact >= max(8.0, norm_len * 0.45):
+            n_start = [round(float(pt_contact[0]), 3), round(float(pt_contact[1]), 3)]
+        else:
+            back_len = max(norm_len * 0.72, d_contact + 6.0)
+            n_start = [round(mx - unx * back_len, 3), round(my - uny * back_len, 3)]
+        n_end = [round(mx + unx * max(norm_len * 0.85, 16.0), 3), round(my + uny * max(norm_len * 0.85, 16.0), 3)]
     else:
-        n_start = [round(mx - unx * norm_len * 0.7, 3), round(my - uny * norm_len * 0.7, 3)]
+        n_start = [round(mx - unx * norm_len, 3), round(my - uny * norm_len, 3)]
         n_end = [round(mx + unx * norm_len, 3), round(my + uny * norm_len, 3)]
 
     t_start = [round(mx - utx * tan_len, 3), round(my - uty * tan_len, 3)]
     t_end = [round(mx + utx * tan_len, 3), round(my + uty * tan_len, 3)]
 
-    # 90-degree perpendicularity bracket at intersection pt_m
+    # 90-degree perpendicularity bracket at intersection pt_m (P)
     sq = max(2.2, min(5.2, min(norm_len, tan_len) * 0.16))
     sq1 = [round(mx + utx * sq, 3), round(my + uty * sq, 3)]
     sq2 = [round(mx + (utx + unx) * sq, 3), round(my + (uty + uny) * sq, 3)]
     sq3 = [round(mx + unx * sq, 3), round(my + uny * sq, 3)]
 
-    if show_point_marker:
+    # Attach exact middle normal point P at (mx, my), reusing coincident curve point without stacking duplicate markers
+    mid_pos = [round(mx, 3), round(my, 3)]
+    coincident_el = next(
+        (
+            el
+            for el in projections_2d
+            if el.kind == "point"
+            and el.view == "front"
+            and isinstance((el.data or {}).get("pos"), (list, tuple))
+            and math.hypot(float(el.data["pos"][0]) - mx, float(el.data["pos"][1]) - my) <= 0.15
+        ),
+        None,
+    )
+    if show_point_marker and coincident_el is None:
         projections_2d.append(
             Projection2DElement(
                 kind="point",
                 view="front",
-                data={"pos": [round(mx, 3), round(my, 3)], "label": normal_label, "color": "#f59e0b", "tn_role": "contact"},
+                data={"pos": mid_pos, "label": "P", "color": "#f59e0b", "tn_role": "normal", "tn_mid_label": "P"},
                 step=step,
             )
         )
-        points_3d.append(
-            GeometryPoint(
-                id="pt_M",
-                label=normal_label,
-                position=[round(mx, 3), 0.0, round(my, 3)],
-                color="#f59e0b",
-                radius=1.6,
+    elif coincident_el is not None:
+        coincident_el.data["tn_mid_role"] = "normal"
+        coincident_el.data["tn_mid_label"] = "P"
+    else:
+        projections_2d.append(
+            Projection2DElement(
+                kind="point",
+                view="front",
+                data={"pos": mid_pos, "label": "P", "color": "#f59e0b", "tn_role": "normal", "tn_mid_label": "P"},
                 step=step,
-                role="auxiliary",
             )
         )
 
-    t_lbl_pos = [
-        round(mx + utx * (tan_len * 0.62) + unx * (sq * 1.4), 3),
-        round(my + uty * (tan_len * 0.62) + uny * (sq * 1.4), 3),
-    ]
-    n_lbl_pos = [
-        round(n_end[0] - utx * (sq * 1.5) + unx * (sq * 0.8), 3),
-        round(n_end[1] - uty * (sq * 1.5) + uny * (sq * 0.8), 3),
-    ]
+    points_3d.append(
+        GeometryPoint(
+            id=f"{id_prefix}_pt_normal_mid",
+            label="P",
+            position=[round(mx, 3), 0.0, round(my, 3)],
+            color="#f59e0b",
+            radius=1.6,
+            step=step,
+            role="auxiliary",
+        )
+    )
 
     projections_2d.extend([
         Projection2DElement(kind="line", view="front", data={"start": t_start, "end": t_end, "style": "solid", "color": "#d97706", "tn_role": "tangent"}, step=step),
-        Projection2DElement(kind="point", view="front", data={"pos": t_start, "label": "T\u2081", "color": "#0F172A", "tn_role": "tangent"}, step=step),
-        Projection2DElement(kind="point", view="front", data={"pos": t_end, "label": "T\u2082", "color": "#0F172A", "tn_role": "tangent"}, step=step),
-        Projection2DElement(
-            kind="text",
-            view="front",
-            data={"pos": t_lbl_pos, "text": "T (T\u2081\u2013T\u2082)", "color": "#0F172A", "fontSize": 5.2, "textAnchor": "middle", "localShiftMax": 5.0, "tn_role": "tangent"},
-            step=step,
-        ),
+        Projection2DElement(kind="point", view="front", data={"pos": t_start, "label": "T", "color": "#d97706", "tn_role": "tangent"}, step=step),
+        Projection2DElement(kind="point", view="front", data={"pos": t_end, "label": "T\u2082", "color": "#d97706", "tn_role": "tangent"}, step=step),
         Projection2DElement(kind="line", view="front", data={"start": n_start, "end": n_end, "style": "dash_dot", "color": "#7c3aed", "tn_role": "normal"}, step=step),
         Projection2DElement(kind="line", view="front", data={"start": sq1, "end": sq2, "style": "construction", "color": "#0F172A", "tn_role": "normal"}, step=step),
         Projection2DElement(kind="line", view="front", data={"start": sq2, "end": sq3, "style": "construction", "color": "#0F172A", "tn_role": "normal"}, step=step),
-        Projection2DElement(kind="point", view="front", data={"pos": n_start, "label": "N\u2081", "color": "#0F172A", "tn_role": "normal"}, step=step),
-        Projection2DElement(kind="point", view="front", data={"pos": n_end, "label": "N\u2082", "color": "#0F172A", "tn_role": "normal"}, step=step),
-        Projection2DElement(
-            kind="text",
-            view="front",
-            data={"pos": n_lbl_pos, "text": "N (N\u2081\u2013N\u2082)", "color": "#0F172A", "fontSize": 5.2, "textAnchor": "middle", "localShiftMax": 5.0, "tn_role": "normal"},
-            step=step,
-        ),
+        Projection2DElement(kind="point", view="front", data={"pos": n_start, "label": "M", "color": "#7c3aed", "tn_role": "normal"}, step=step),
+        Projection2DElement(kind="point", view="front", data={"pos": n_end, "label": "N", "color": "#7c3aed", "tn_role": "normal"}, step=step),
     ])
 
     points_3d.extend([
-        GeometryPoint(id=f"{id_prefix}_pt_tangent_1", label="T\u2081", position=[t_start[0], 0.0, t_start[1]], color="#d97706", radius=1.55, step=step, role="auxiliary"),
+        GeometryPoint(id=f"{id_prefix}_pt_tangent_1", label="T", position=[t_start[0], 0.0, t_start[1]], color="#d97706", radius=1.55, step=step, role="auxiliary"),
         GeometryPoint(id=f"{id_prefix}_pt_tangent_2", label="T\u2082", position=[t_end[0], 0.0, t_end[1]], color="#d97706", radius=1.55, step=step, role="auxiliary"),
-        GeometryPoint(id=f"{id_prefix}_pt_normal_1", label="N\u2081", position=[n_start[0], 0.0, n_start[1]], color="#7c3aed", radius=1.55, step=step, role="auxiliary"),
-        GeometryPoint(id=f"{id_prefix}_pt_normal_2", label="N\u2082", position=[n_end[0], 0.0, n_end[1]], color="#7c3aed", radius=1.55, step=step, role="auxiliary"),
+        GeometryPoint(id=f"{id_prefix}_pt_normal_1", label="M", position=[n_start[0], 0.0, n_start[1]], color="#7c3aed", radius=1.55, step=step, role="auxiliary"),
+        GeometryPoint(id=f"{id_prefix}_pt_normal_2", label="N", position=[n_end[0], 0.0, n_end[1]], color="#7c3aed", radius=1.55, step=step, role="auxiliary"),
     ])
-    if pt_contact is not None:
-        points_3d.append(
-            GeometryPoint(
-                id=f"{id_prefix}_pt_normal_contact",
-                label=contact_label,
-                position=[round(float(pt_contact[0]), 3), 0.0, round(float(pt_contact[1]), 3)],
-                color="#a78bfa",
-                radius=1.6,
-                step=step,
-                role="auxiliary",
-            )
-        )
 
     lines_3d.extend([
-        GeometryLine(id=f"{id_prefix}_normal", start=[n_start[0], 0.0, n_start[1]], end=[n_end[0], 0.0, n_end[1]], color="#7c3aed", line_type="dash_dot", thickness=1.4, label="N (N\u2081\u2013N\u2082)", step=step),
-        GeometryLine(id=f"{id_prefix}_tangent", start=[t_start[0], 0.0, t_start[1]], end=[t_end[0], 0.0, t_end[1]], color="#d97706", line_type="solid", thickness=1.6, label="T (T\u2081\u2013T\u2082)", step=step),
+        GeometryLine(id=f"{id_prefix}_normal", start=[n_start[0], 0.0, n_start[1]], end=[n_end[0], 0.0, n_end[1]], color="#7c3aed", line_type="dash_dot", thickness=1.4, label="M\u2013P\u2013N", step=step),
+        GeometryLine(id=f"{id_prefix}_tangent", start=[t_start[0], 0.0, t_start[1]], end=[t_end[0], 0.0, t_end[1]], color="#d97706", line_type="solid", thickness=1.6, label="T\u2013T\u2082", step=step),
         GeometryLine(id=f"tn_sq1_{id_prefix}", start=[sq1[0], 0.0, sq1[1]], end=[sq2[0], 0.0, sq2[1]], color="#0F172A", line_type="construction", thickness=0.9, step=step),
         GeometryLine(id=f"tn_sq2_{id_prefix}", start=[sq2[0], 0.0, sq2[1]], end=[sq3[0], 0.0, sq3[1]], color="#0F172A", line_type="construction", thickness=0.9, step=step),
     ])

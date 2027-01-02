@@ -370,6 +370,7 @@ export function StudioWorkspace({
   const [fullscreen3D, setFullscreen3D] = useState(false);
   const [examMode, setExamMode] = useState(false);
   const [showWhyStep, setShowWhyStep] = useState(false);
+  const [showAllPointLabels, setShowAllPointLabels] = useState(false);
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
   const [viewMode, setViewMode] = useState<"2d" | "3d" | "split">(initialViewMode);
 
@@ -1042,6 +1043,9 @@ export function StudioWorkspace({
         explanation: solution.explanation,
         steps: solution.steps,
       };
+      const historySlice = chatMessages
+        .slice(-8)
+        .map(({ role, text }) => ({ role, text: text.slice(0, 800) }));
       const res = await chatWithEngineeringModel(
         {
           message: userMsg,
@@ -1049,6 +1053,7 @@ export function StudioWorkspace({
           parameters: params,
           current_step: currentStep,
           solution_summary: compactSummary,
+          history: historySlice,
         },
         chatAc.signal
       );
@@ -1572,6 +1577,19 @@ export function StudioWorkspace({
               {label}
             </button>
           ))}
+          <button
+            type="button"
+            onClick={() => setShowAllPointLabels((v) => !v)}
+            data-testid="toggle-all-point-labelling"
+            className={`min-h-[24px] px-2.5 py-0.5 rounded border font-mono text-[10px] font-semibold shrink-0 transition-colors ${
+              showAllPointLabels
+                ? "bg-[#1D4ED8] text-white border-[#1D4ED8] shadow-2xs"
+                : "bg-white text-[#0F172A] border-[#CBD5E1] hover:border-[#2563EB] hover:text-[#1D4ED8]"
+            }`}
+            title="Show or Hide All Construction Point Labels Across 2D & 3D"
+          >
+            {showAllPointLabels ? "HIDE ALL POINT LABELLING" : "SHOW ALL POINT LABELLING"}
+          </button>
         </div>
       </div>
 
@@ -2062,7 +2080,7 @@ export function StudioWorkspace({
                           Dia / Pitch (mm)
                         </label>
                         <div className="w-full rounded-md bg-[#F8FAFC] border border-[#E2E8F0] px-2 py-2 sm:py-1.5 text-[11px] font-mono text-[#0F172A] truncate">
-                          Ø{(Number(params.radius ?? 25) * 2).toFixed(0)} · L={(2 * Math.PI * Number(params.radius ?? 25) * Number(params.turns ?? 1)).toFixed(1)}
+                          d = {(Number(params.radius ?? 25) * 2).toFixed(0)} mm · L = {(2 * Math.PI * Number(params.radius ?? 25) * Number(params.turns ?? 1)).toFixed(1)} mm
                         </div>
                       </div>
                     </>
@@ -2538,6 +2556,7 @@ export function StudioWorkspace({
                         activeView={view2D}
                         showDimensions={visibility.dimensions}
                         showLabels={visibility.labels}
+                        showAllPointLabels={showAllPointLabels}
                         showProjectors={visibility.projectors}
                         sheetTheme="white"
                         fitTrigger={`${viewMode}_${view2D}_${cameraMode}_${questionId}`}
@@ -2566,6 +2585,7 @@ export function StudioWorkspace({
                       playbackSpeed={speed}
                       visibility={visibility}
                       cameraMode={cameraMode}
+                      showAllPointLabels={showAllPointLabels}
                       fitTrigger={`${viewMode}_${cameraMode}_${questionId}`}
                     />
                   </div>
@@ -2625,6 +2645,7 @@ export function StudioWorkspace({
                       activeView={view2D}
                       showDimensions={visibility.dimensions}
                       showLabels={visibility.labels}
+                      showAllPointLabels={showAllPointLabels}
                       showProjectors={visibility.projectors}
                       sheetTheme="white"
                       fitTrigger={`${viewMode}_${view2D}_${cameraMode}_${questionId}`}
@@ -2651,6 +2672,7 @@ export function StudioWorkspace({
                         playbackSpeed={speed}
                         visibility={visibility}
                         cameraMode={cameraMode}
+                        showAllPointLabels={showAllPointLabels}
                         fitTrigger={`${viewMode}_${cameraMode}_${questionId}_mob`}
                       />
                     </div>
@@ -2677,6 +2699,7 @@ export function StudioWorkspace({
                     playbackSpeed={speed}
                     visibility={visibility}
                     cameraMode={cameraMode}
+                    showAllPointLabels={showAllPointLabels}
                     fitTrigger={`${viewMode}_${cameraMode}_${questionId}`}
                   />
                 </div>
@@ -2699,6 +2722,7 @@ export function StudioWorkspace({
                         activeView={view2D}
                         showDimensions={visibility.dimensions}
                         showLabels={visibility.labels}
+                        showAllPointLabels={showAllPointLabels}
                         showProjectors={visibility.projectors}
                         sheetTheme="white"
                         fitTrigger={`${viewMode}_${view2D}_${cameraMode}_${questionId}_mob`}
@@ -2948,6 +2972,7 @@ export function StudioWorkspace({
                     activeView={view2D}
                     showDimensions={visibility.dimensions}
                     showLabels={visibility.labels}
+                    showAllPointLabels={showAllPointLabels}
                     showProjectors={visibility.projectors}
                     sheetTheme="white"
                     fitTrigger={`${viewMode}_${view2D}_${cameraMode}_${questionId}`}
@@ -2961,6 +2986,7 @@ export function StudioWorkspace({
                     playbackSpeed={speed}
                     visibility={visibility}
                     cameraMode={cameraMode}
+                    showAllPointLabels={showAllPointLabels}
                     fitTrigger={`${viewMode}_${cameraMode}_${questionId}`}
                   />
                 )}

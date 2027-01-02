@@ -114,10 +114,11 @@ def solve_conic_section(
                 projections_2d.append(Projection2DElement(kind="line", view="front", data={"start": [round(px_min, 3), round(py_min, 3)], "end": p_el, "style": "projector", "color": "#34d399"}, step=6))
                 projections_2d.append(Projection2DElement(kind="point", view="front", data={"pos": p_el, "label": f"P{k+1}", "color": "#34d399"}, step=7))
         elif method == "rectangle":
-            # Rectangle PQRS method (PDF Q4): 4 divisions on AO/OB and AP/AQ/BR/BS
+            # Rectangle enclosing method (PDF Q4): 4 divisions on AO/OB and vertical sides
             rect = [[-a, -b], [a, -b], [a, b], [-a, b]]
             projections_2d.append(Projection2DElement(kind="polygon", view="front", data={"points": rect, "color": "#475569", "fill": "none"}, step=4))
-            for lbl, pos in [("P", [-a, b]), ("Q", [a, b]), ("R", [a, -b]), ("S", [-a, -b])]:
+            rect_lbls = [("E", [-a, b]), ("G", [a, b]), ("H", [a, -b]), ("J", [-a, -b])] if wants_tn else [("P", [-a, b]), ("Q", [a, b]), ("R", [a, -b]), ("S", [-a, -b])]
+            for lbl, pos in rect_lbls:
                 projections_2d.append(Projection2DElement(kind="point", view="front", data={"pos": pos, "label": lbl, "color": "#94a3b8"}, step=4))
             divs = 4
             for sx in (-1.0, 1.0):
@@ -138,18 +139,19 @@ def solve_conic_section(
                         if sx < 0 and sy > 0:
                             projections_2d.append(Projection2DElement(kind="point", view="front", data={"pos": [ix, iy], "label": f"P{k}", "color": "#34d399"}, step=7))
         elif method == "trammel":
-            # Ellipse Trammel Method: Rigid trammel bar P-M-N of lengths PM = a and PN = b sliding on CD & AB
+            # Ellipse Trammel Method: Rigid trammel bar sliding on CD & AB
             t_sample = math.radians(38.0)
             px_s, py_s = round(a * math.cos(t_sample), 3), round(b * math.sin(t_sample), 3)
             mx_bar = round((a - b) * math.cos(t_sample), 3)
             my_bar = 0.0
             nx_bar = 0.0
             ny_bar = round(-(a - b) * math.sin(t_sample), 3)
+            tram_n, tram_m, tram_p = ("L", "K", "Q") if wants_tn else ("N", "M", "P")
             projections_2d.extend([
                 Projection2DElement(kind="line", view="front", data={"start": [nx_bar, ny_bar], "end": [px_s, py_s], "style": "solid", "color": "#d97706"}, step=5),
-                Projection2DElement(kind="point", view="front", data={"pos": [nx_bar, ny_bar], "label": "N", "color": "#f59e0b"}, step=5),
-                Projection2DElement(kind="point", view="front", data={"pos": [mx_bar, my_bar], "label": "M", "color": "#f59e0b"}, step=5),
-                Projection2DElement(kind="point", view="front", data={"pos": [px_s, py_s], "label": "P", "color": "#34d399"}, step=5),
+                Projection2DElement(kind="point", view="front", data={"pos": [nx_bar, ny_bar], "label": tram_n, "color": "#f59e0b"}, step=5),
+                Projection2DElement(kind="point", view="front", data={"pos": [mx_bar, my_bar], "label": tram_m, "color": "#f59e0b"}, step=5),
+                Projection2DElement(kind="point", view="front", data={"pos": [px_s, py_s], "label": tram_p, "color": "#34d399"}, step=5),
             ])
             for k in range(1, 12):
                 ang_k = k * (math.pi / 6.0)
@@ -228,10 +230,11 @@ def solve_conic_section(
                         step=7,
                     ))
         elif method == "tangent_method":
-            # Tangent Envelope around enclosing rectangle PQRS: exact tangents (x cos t)/a + (y sin t)/b = 1
+            # Tangent Envelope around enclosing rectangle: exact tangents (x cos t)/a + (y sin t)/b = 1
             rect = [[-a, -b], [a, -b], [a, b], [-a, b]]
             projections_2d.append(Projection2DElement(kind="polygon", view="front", data={"points": rect, "color": "#475569", "fill": "none"}, step=4))
-            for lbl, pos in [("P", [-a, b]), ("Q", [a, b]), ("R", [a, -b]), ("S", [-a, -b])]:
+            trect_lbls = [("E", [-a, b]), ("G", [a, b]), ("H", [a, -b]), ("J", [-a, -b])] if wants_tn else [("P", [-a, b]), ("Q", [a, b]), ("R", [a, -b]), ("S", [-a, -b])]
+            for lbl, pos in trect_lbls:
                 projections_2d.append(Projection2DElement(kind="point", view="front", data={"pos": pos, "label": lbl, "color": "#94a3b8"}, step=4))
             clip_x, clip_y = a * 1.18, b * 1.18
             for k in range(1, 16):
@@ -333,8 +336,8 @@ def solve_conic_section(
                 id_prefix="conic_el",
                 aux_rays=[(f1_pt, (tx_pt, ty_pt)), (f2_pt, (tx_pt, ty_pt))],
             )
-            el_tan_step_title = f"Construct Normal, Tangent at {el_pt_lbl} & Dimensions"
-            el_tan_step_desc = f"Join {el_pt_lbl} to foci F1 and F2; bisect angle F1-{el_pt_lbl}-F2 to draw NORMAL and erect perpendicular TANGENT (90°), then dimension axes."
+            el_tan_step_title = "Construct Normal (M–P–N), Tangent (T–T₂) & Dimensions"
+            el_tan_step_desc = "Join curve point P to foci F1 and F2; bisect angle F1-P-F2 to draw NORMAL M–P–N and erect perpendicular TANGENT T–T₂ (90°), then dimension axes."
 
         if method == "arcs_of_circles":
             steps = [
@@ -465,8 +468,8 @@ def solve_conic_section(
                 Projection2DElement(kind="line", view="front", data={"start": [-hw, y_base], "end": [0.0, y_apex], "style": "construction", "color": "#475569"}, step=2),
                 Projection2DElement(kind="line", view="front", data={"start": [0.0, y_apex], "end": [hw, y_base], "style": "construction", "color": "#475569"}, step=2),
                 Projection2DElement(kind="point", view="front", data={"pos": [0.0, y_apex], "label": "C", "color": "#f59e0b"}, step=2),
-                Projection2DElement(kind="dimension", view="front", data={"start": [0.0, y_base], "end": [0.0, y_vert], "label": f"OV = {height:.0f}", "offset": hw + 14}, step=2),
-                Projection2DElement(kind="dimension", view="front", data={"start": [0.0, y_vert], "end": [0.0, y_apex], "label": f"VC = {height:.0f}", "offset": hw + 14}, step=2),
+                Projection2DElement(kind="dimension", view="front", data={"start": [0.0, y_base], "end": [0.0, y_vert], "label": f"OV = {height:g} mm", "offset": hw + 14}, step=2),
+                Projection2DElement(kind="dimension", view="front", data={"start": [0.0, y_vert], "end": [0.0, y_apex], "label": f"VC = {height:g} mm", "offset": hw + 14}, step=2),
             ])
             # Step 3 & 4: Divide AC (A->C: 1..7) and CB (C->B: 1'..7') into N equal parts, join k-k'
             for k in range(1, n_div):
@@ -505,8 +508,8 @@ def solve_conic_section(
                 steps.append(
                     ConstructionStep(
                         step=6,
-                        title="Construct Tangent & Normal at Curve Point M",
-                        description="Project M horizontally onto axis OV, measure equal distance above vertex V to locate subtangent T_sub; join T_sub-M for TANGENT and erect perpendicular NORMAL (90°).",
+                        title="Construct Tangent (T–T₂) & Normal (M–P–N) at Curve Point P",
+                        description="Project P horizontally onto axis OV, measure equal distance above vertex V to subtangent T_sub; draw tangent T–T₂ through T_sub and P, and erect perpendicular normal M–P–N (90°).",
                     )
                 )
             calculations = [
@@ -532,7 +535,7 @@ def solve_conic_section(
                 Projection2DElement(kind="line", view="front", data={"start": [-hw, y_vert], "end": [hw, y_vert], "style": "construction", "color": "#475569"}, step=1),
                 Projection2DElement(kind="point", view="front", data={"pos": [-hw, y_vert], "label": "D", "color": "#0F172A"}, step=1),
                 Projection2DElement(kind="point", view="front", data={"pos": [hw, y_vert], "label": "C", "color": "#0F172A"}, step=1),
-                Projection2DElement(kind="dimension", view="front", data={"start": [-hw, y_base], "end": [hw, y_base], "label": f"{base_width:.0f}", "offset": -12}, step=1),
+                Projection2DElement(kind="dimension", view="front", data={"start": [-hw, y_base], "end": [hw, y_base], "label": f"{base_width:g} mm", "offset": -12}, step=1),
             ])
             if method == "focus_directrix":
                 # Authentic Focus-Directrix Parabola centered cleanly on sheet from true focus_directrix_dist (DF)
@@ -608,7 +611,7 @@ def solve_conic_section(
                         ConstructionStep(step=1, title=f"Draw Directrix DD' & Axis Through D", description=f"Draw vertical directrix DD' and horizontal principal axis perpendicular to DD' at D."),
                         ConstructionStep(step=2, title=f"Mark Focus F ({d_fd:.1f} mm) & Vertex V Midpoint", description=f"Locate F at DF = {d_fd:.1f} mm from directrix; bisect DF at Vertex V so VF = VD = {p_foc:.2f} mm (e = 1.0)."),
                         ConstructionStep(step=3, title="Draw Vertical Ordinates & Strike Arcs From F", description="Mark ordinates at x_k > V; with F as center and radius = x_k - dir_x, cut ordinate above and below axis at P1..P6."),
-                        ConstructionStep(step=4, title=f"Plot Parabola, TANGENT & NORMAL at {par_m_lbl}", description=f"Join all points smoothly; join F-{par_m_lbl} and draw perpendicular F-T_dir to directrix -> join T_dir-{par_m_lbl} (TANGENT) and erect NORMAL (90°)."),
+                        ConstructionStep(step=4, title="Plot Parabola, Tangent (T–T₂) & Normal (M–P–N) at Curve Point P", description="Join all points smoothly; join F-P and draw perpendicular F-T_dir to directrix -> draw tangent T–T₂ along T_dir-P and erect perpendicular normal M–P–N (90°)."),
                     ]
                 else:
                     steps = [
@@ -671,8 +674,8 @@ def solve_conic_section(
                     steps.append(
                         ConstructionStep(
                             step=5,
-                            title=f"Construct TANGENT & NORMAL at Point P{idx_r}",
-                            description=f"Project P{idx_r} horizontally to axis OV, mark equal subtangent distance above V to T_sub; join T_sub-P{idx_r} (TANGENT) and erect perpendicular NORMAL (90°).",
+                            title=f"Construct Tangent (T–T₂) & Normal (M–P–N) at P (P{idx_r})",
+                            description=f"Project P (at P{idx_r}) horizontally to axis OV, mark equal subtangent distance above V to T_sub; draw tangent T–T₂ and erect perpendicular normal M–P–N (90°).",
                         )
                     )
                 calculations = [
@@ -730,8 +733,8 @@ def solve_conic_section(
                 steps.append(
                     ConstructionStep(
                         step=4,
-                        title="Construct TANGENT & NORMAL at Point m",
-                        description="Mark double-intercepts (2x_m, 0) on OX and (0, 2y_m) on OY and join through m for TANGENT; erect perpendicular at m for NORMAL (90°).",
+                        title="Construct Tangent (T–T₂) & Normal (M–P–N) at Point m (P)",
+                        description="Mark double-intercepts (2x_m, 0) on OX and (0, 2y_m) on OY and draw tangent T–T₂ through P (m); erect perpendicular normal M–P–N (90°).",
                     )
                 )
             calculations = [
@@ -801,7 +804,7 @@ def solve_conic_section(
                 steps = [
                     ConstructionStep(step=1, title="Draw Directrix & Axis", description="Draw vertical directrix DD' and perpendicular axis through D."),
                     ConstructionStep(step=2, title="Mark Focus F, Vertex V & Eccentricity Line", description=f"Mark F at {d:.1f} mm from directrix; locate V such that VF/VD = e = {e:.2f}, and draw inclined eccentricity ray."),
-                    ConstructionStep(step=3, title=f"Plot Hyperbola Points P1..P6 & Construct TANGENT/NORMAL at {hyp_lbl}", description=f"Swing compass arcs from F to plot P1..P6, draw the hyperbola, and draw F-T_dir ⟂ F-{hyp_lbl} to the directrix -> join T_dir-{hyp_lbl} (TANGENT) and erect NORMAL (90°)."),
+                    ConstructionStep(step=3, title="Plot Hyperbola Points P1..P6 & Construct Tangent (T–T₂) / Normal (M–P–N)", description="Swing compass arcs from F to plot P1..P6, draw the hyperbola, and draw F-T_dir perpendicular to F-P to the directrix -> draw tangent T–T₂ and erect normal M–P–N (90°)."),
                 ]
                 title = f"Hyperbola (Tangent Construction, e = {e:.2f})" if method == "tangent_method" else f"Hyperbola (Focus-Directrix, e = {e:.2f})"
             else:

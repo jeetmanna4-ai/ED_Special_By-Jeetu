@@ -371,7 +371,7 @@ def solve_fastener_joint(
         ]
         calculations = [
             CalculationResult(label="Thread Pitch (P)", value=f"{P:.2f}", unit="mm"),
-            CalculationResult(label="Thread Angle", value="60.0", unit="deg"),
+            CalculationResult(label="Thread Angle", value="60.0", unit="°"),
             CalculationResult(label="Fundamental Height (H=0.866P)", value=f"{H_tri:.2f}", unit="mm"),
             CalculationResult(label="Working Depth (d=0.6134P)", value=f"{depth_d:.2f}", unit="mm"),
         ]

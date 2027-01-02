@@ -196,7 +196,7 @@ def test_tangent_normal_emits_distinct_3d_points():
     assert any("pt_tangent" in i for i in ids_3d)
     assert any("pt_normal" in i for i in ids_3d)
     lbls_3d = {pt.label for pt in sol_cyc.points}
-    assert "T\u2081" in lbls_3d and "N\u2081" in lbls_3d
+    assert {"T", "T\u2082", "M", "P", "N"}.issubset(lbls_3d)
 
     sol_el = dispatch_geometry_solver(
         "conics",

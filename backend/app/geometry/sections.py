@@ -206,7 +206,7 @@ def solve_section_of_solid(
     max_fx = max(p[0] for p in fv_2d_pts)
     min_ty = min(p[1] for p in tv_2d_pts)
     projections_2d.append(Projection2DElement(kind="dimension", view="front", data={"start": [max_fx, 0.0], "end": [max_fx, height], "label": f"{height:.0f} mm", "offset": 16}, step=6))
-    projections_2d.append(Projection2DElement(kind="dimension", view="top", data={"start": [min_fx, min_ty], "end": [max_fx, min_ty], "label": f"{base_size:.0f} mm", "offset": 14}, step=6))
+    projections_2d.append(Projection2DElement(kind="dimension", view="top", data={"start": [min_fx, min_ty], "end": [max_fx, min_ty], "label": f"d = {base_size:g} mm" if ("cone" in solid_type.lower() or "cylinder" in solid_type.lower()) else f"{base_size:g} mm", "offset": 14}, step=6))
 
     bounds = max(100.0, height + 40.0, base_size + vp_clearance + 35.0)
 

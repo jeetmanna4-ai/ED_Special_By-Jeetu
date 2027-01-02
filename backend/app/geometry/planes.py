@@ -194,7 +194,7 @@ def solve_plane_projection(
             data={
                 "start": [0.0, s1_min_y],
                 "end": [s1_w, s1_min_y],
-                "label": f"Ø{size:.0f} mm" if shape == "circle" else f"{size:.0f} mm",
+                "label": f"d = {size:g} mm" if shape == "circle" else f"{size:g} mm",
                 "offset": 18,
             },
             step=3,

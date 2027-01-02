@@ -20,6 +20,7 @@ interface Projection2DViewerProps {
   activeView?: "combined" | "front" | "top" | "side" | "true_shape" | "development";
   showDimensions?: boolean;
   showLabels?: boolean;
+  showAllPointLabels?: boolean;
   showProjectors?: boolean;
   sheetTheme?: "dark" | "white";
   fitTrigger?: string;
@@ -33,6 +34,7 @@ interface PlacedPointAnnotation {
   origPos: [number, number];
   labelPos: [number, number];
   label: string;
+  isTangentOrNormal: boolean;
   color: string;
   canonicalId: string;
   colorName: string;
@@ -177,10 +179,10 @@ function buildConstructionInfoRows(
   if (normalLine || tangentLine) {
     lineIdRows.push({ text: "LINE IDENTIFICATION", sectionHeader: true, bold: true });
     if (normalLine) {
-      lineIdRows.push({ text: "Dash-Dot Line – NORMAL (90°)", bold: true });
+      lineIdRows.push({ text: "Dash-Dot (M\u2013P\u2013N) \u2013 NORMAL", bold: true });
     }
     if (tangentLine) {
-      lineIdRows.push({ text: "Solid Line – TANGENT", bold: true });
+      lineIdRows.push({ text: "Solid (T\u2013T\u2082) \u2013 TANGENT", bold: true });
     }
   }
 
@@ -291,8 +293,8 @@ function buildConstructionInfoRows(
 
   // Supplement with core solved dimensions (never invented — sourced straight from solution.calculations)
   const calcMatches: [RegExp, string, string, boolean?][] = [
-    [/diameter|base size \/ diameter/i, "diameter", "D", true],
-    [/rolling circle radius|generating circle radius|base circle radius|^radius$/i, "radius", "R", false],
+    [/diameter|base size \/ diameter/i, "diameter", "d", true],
+    [/rolling circle radius|generating circle radius|base circle radius|^radius$/i, "radius", "r", false],
     [/directing circle radius/i, "radius2", "R₂ (Directing)", false],
     [/true length/i, "length", "Length", true],
     [/axis height|^height$/i, "height", "Height", false],
@@ -419,6 +421,7 @@ export const Projection2DViewer = React.memo(
       activeView = "combined",
       showDimensions = true,
       showLabels = true,
+      showAllPointLabels = false,
       showProjectors = true,
       fitTrigger,
     },
@@ -859,13 +862,75 @@ export const Projection2DViewer = React.memo(
           const pMapped = mapPt(pd.pos as number[], ptEl.view);
           placedBoxes.push({ x: pMapped[0], y: pMapped[1], w: 3.4 * symS, h: 3.4 * symS });
         }
+
+        const tnLineDirs: { kind: "tangent" | "normal"; start: [number, number]; end: [number, number]; ux: number; uy: number }[] = [];
+        for (const el of allInView) {
+          if (el.kind !== "line") continue;
+          const ld = el.data as Record<string, unknown>;
+          const role = String(ld.tn_role || "").toLowerCase();
+          if (role !== "tangent" && role !== "normal") continue;
+          const s = mapPt(ld.start as number[], el.view);
+          const e = mapPt(ld.end as number[], el.view);
+          const len = Math.hypot(e[0] - s[0], e[1] - s[1]) || 1;
+          tnLineDirs.push({ kind: role, start: s, end: e, ux: (e[0] - s[0]) / len, uy: (e[1] - s[1]) / len });
+        }
+
+        interface PointLabelTask {
+          annIdx: number;
+          origIdx: number;
+          view: string;
+          pos: [number, number];
+          lbl: string;
+          isTN: boolean;
+          priority: number;
+          offsets: [number, number][];
+        }
+        const pointLabelTasks: PointLabelTask[] = [];
+        const baseRadialShifts: [number, number][] = [
+          [0, -4.8],
+          [0, 5.0],
+          [5.0, -3.8],
+          [-5.0, -3.8],
+          [5.0, 4.0],
+          [-5.0, 4.0],
+          [7.2, 0],
+          [-7.2, 0],
+          [8.6, -6.4],
+          [-8.6, -6.4],
+          [8.6, 6.4],
+          [-8.6, 6.4],
+          [0, -9.2],
+          [0, 9.2],
+          [12.0, -4.8],
+          [-12.0, -4.8],
+          [12.0, 4.8],
+          [-12.0, 4.8],
+          [15.0, -9.8],
+          [-15.0, -9.8],
+          [15.0, 9.8],
+          [-15.0, 9.8],
+        ];
+
+        const frameStateForCallouts = AnimationController.computeFrameState(solution, currentStep);
+
         pointEls.forEach((el, idx) => {
           const d = el.data as Record<string, unknown>;
           const orig = d.pos as number[];
           const pos = mapPt(orig, el.view);
-          const label = (d.label as string) || "";
-          const assigned = pointColorRegistry.getFor2DPoint(el.view, label, [orig[0], orig[1]]);
+          const rawLabel = String(d.label || "").trim();
+          const label = rawLabel === "T1" ? "T" : rawLabel === "T2" ? "T\u2082" : rawLabel;
+          const tnRole = typeof d.tn_role === "string" ? d.tn_role.toLowerCase() : "";
+          const tnMidLabel = typeof d.tn_mid_label === "string" ? d.tn_mid_label.trim() : "";
+          const isTangentEnd = tnRole === "tangent" && (label === "T" || label === "T\u2082");
+          const isNormalTriad = (tnRole === "normal" && (label === "M" || label === "P" || label === "N")) || tnMidLabel === "P";
+          const isTN = isTangentEnd || isNormalTriad;
+          const displayLabel = isNormalTriad
+            ? (!showAllPointLabels ? (tnMidLabel === "P" ? "P" : label) : (tnMidLabel === "P" && label !== "P" ? `${label} (P)` : label))
+            : label;
+          const shouldShowLabel = Boolean(displayLabel && (isTN || showAllPointLabels));
+          const assigned = pointColorRegistry.getFor2DPoint(el.view, rawLabel, [orig[0], orig[1]]);
 
+          const annIdx = annotations.length;
           annotations.push({
             idx,
             origIdx: origIdxMap.get(el) ?? -1,
@@ -873,7 +938,8 @@ export const Projection2DViewer = React.memo(
             pos,
             origPos: [orig[0], orig[1]],
             labelPos: pos,
-            label,
+            label: displayLabel || label,
+            isTangentOrNormal: isTN,
             color: assigned.hex,
             canonicalId: assigned.canonicalId,
             colorName: assigned.colorName,
@@ -881,14 +947,78 @@ export const Projection2DViewer = React.memo(
             overlapTier: 0,
             step: el.step,
             textAnchor: "middle",
-            suppressInlineLabel: true,
+            suppressInlineLabel: !shouldShowLabel,
             suppressLeader: true,
           });
+
+          if (shouldShowLabel && frameStateForCallouts.visibleElementIndices.has(origIdxMap.get(el) ?? -1)) {
+            let customOffsets = baseRadialShifts;
+            if (isTN) {
+              const ln = tnLineDirs.find((item) => item.kind === (isTangentEnd ? "tangent" : "normal"));
+              if (ln) {
+                const { ux, uy } = ln;
+                const nx = -uy;
+                const ny = ux;
+                const isStartPt = Math.hypot(pos[0] - ln.start[0], pos[1] - ln.start[1]) < 1.2;
+                const isEndPt = Math.hypot(pos[0] - ln.end[0], pos[1] - ln.end[1]) < 1.2;
+                if (isStartPt || isEndPt) {
+                  const sgn = isEndPt ? 1 : -1;
+                  customOffsets = [
+                    [sgn * ux * 4.8 + nx * 3.2, sgn * uy * 4.8 + ny * 3.2],
+                    [sgn * ux * 4.8 - nx * 3.2, sgn * uy * 4.8 - ny * 3.2],
+                    [nx * 5.2, ny * 5.2],
+                    [-nx * 5.2, -ny * 5.2],
+                    [sgn * ux * 6.4, sgn * uy * 6.4],
+                    ...baseRadialShifts,
+                  ];
+                } else {
+                  customOffsets = [
+                    [(ux + nx) * 4.2, (uy + ny) * 4.2],
+                    [(ux - nx) * 4.2, (uy - ny) * 4.2],
+                    [(-ux + nx) * 4.2, (-uy + ny) * 4.2],
+                    [(-ux - nx) * 4.2, (-uy - ny) * 4.2],
+                    ...baseRadialShifts,
+                  ];
+                }
+              }
+            }
+            pointLabelTasks.push({
+              annIdx,
+              origIdx: origIdxMap.get(el) ?? -1,
+              view: el.view,
+              pos,
+              lbl: displayLabel,
+              isTN,
+              priority: isTN ? 0 : 1,
+              offsets: customOffsets,
+            });
+          }
         });
 
-        // All point/reference identification uses the unique corner colour legend + CONSTRUCTION DATA box;
-        // suppress callout text arrows from the actual engineering drawing geometry.
-        const frameStateForCallouts = AnimationController.computeFrameState(solution, currentStep);
+        pointLabelTasks.sort((a, b) => a.priority - b.priority);
+        for (const task of pointLabelTasks) {
+          const fontSz = (task.isTN ? 2.85 : 2.35) * symS;
+          const lblW = Math.max(4.4 * symS, task.lbl.length * fontSz * 0.68);
+          const lblH = Math.max(4.0 * symS, fontSz * 1.45);
+          let chosen: [number, number] | null = null;
+          for (const checkSeg of [true, false]) {
+            for (const [dxBase, dyBase] of task.offsets) {
+              const candX = task.pos[0] + dxBase * symS;
+              const candY = task.pos[1] + dyBase * symS;
+              if (!collides(candX, candY, lblW, lblH, task.view, false, checkSeg, checkSeg ? task.pos : undefined)) {
+                chosen = [candX, candY];
+                break;
+              }
+            }
+            if (chosen) break;
+          }
+          if (!chosen) {
+            chosen = [task.pos[0] + 5.2 * symS, task.pos[1] - 4.8 * symS];
+          }
+          annotations[task.annIdx].labelPos = chosen;
+          annotations[task.annIdx].suppressLeader = Math.hypot(chosen[0] - task.pos[0], chosen[1] - task.pos[1]) < 3.0 * symS;
+          placedBoxes.push({ x: chosen[0], y: chosen[1], w: lblW, h: lblH });
+        }
 
         // Resolve collisions among deferred canvas text labels (e.g., TL vs alpha/beta/theta/phi)
         // so neighboring angle/length/view annotations never overlap one another or dimension lines.
@@ -1097,6 +1227,13 @@ export const Projection2DViewer = React.memo(
         for (const ann of annotations) {
           expand(ann.pos[0], ann.pos[1]);
           addGeomBox(ann.pos[0] - 2 * symS, ann.pos[1] - 2 * symS, ann.pos[0] + 2 * symS, ann.pos[1] + 2 * symS);
+          if (!ann.suppressInlineLabel && frameStateForCallouts.visibleElementIndices.has(ann.origIdx)) {
+            const halfW = Math.max(2.8 * symS, ann.label.length * 1.45 * symS);
+            const halfH = 2.6 * symS;
+            expand(ann.labelPos[0] - halfW, ann.labelPos[1] - halfH);
+            expand(ann.labelPos[0] + halfW, ann.labelPos[1] + halfH);
+            addGeomBox(ann.labelPos[0] - halfW, ann.labelPos[1] - halfH, ann.labelPos[0] + halfW, ann.labelPos[1] + halfH);
+          }
         }
 
         if (!Number.isFinite(minX)) {
@@ -1129,6 +1266,7 @@ export const Projection2DViewer = React.memo(
         const boundsMm = solution.bounds_mm || 110;
 
         // Generous margins and expansive professional drawing sheet proportions
+        const examMarginEst = examSheet ? Math.max(2.8, Math.min(4.8, estSheetW * 0.015)) : 0;
         const padX = isExpandedGraphTopic
           ? Math.max(46, geomW * 0.28)
           : Math.max(32, geomW * 0.22);
@@ -1139,11 +1277,15 @@ export const Projection2DViewer = React.memo(
           : showXY
           ? Math.max(34, geomH * 0.26)
           : Math.max(26, geomH * 0.2);
-        const padBottom = isExpandedGraphTopic
+        let padBottom = isExpandedGraphTopic
           ? Math.max(32, geomH * 0.24)
           : showXY
           ? Math.max(30, geomH * 0.24)
           : Math.max(24, geomH * 0.18);
+        if (examSheet) {
+          padTop = Math.max(padTop, examMarginEst + (isOrthographicTopic && showXY ? 16 * symS : 8 * symS));
+          padBottom = Math.max(padBottom, examMarginEst + Math.max(20, 22 * symS));
+        }
 
         const minSheetW = isExpandedGraphTopic
           ? Math.max(320, boundsMm * 1.9)
@@ -1174,6 +1316,39 @@ export const Projection2DViewer = React.memo(
         });
 
         let frame = buildFrame();
+
+        // Reserve Exam Sheet Inner Margin & Bottom-Right Title Block so geometry and boxes NEVER overflow or clip
+        let examMIn = examSheet ? Math.max(2.8, Math.min(4.8, frame.w * 0.015)) : 0;
+        const getExamTitleBlock = (f: { x: number; y: number; w: number; h: number }) => {
+          const mInCur = Math.max(2.8, Math.min(4.8, f.w * 0.015));
+          const tbW = Math.min(f.w * 0.44, Math.max(64, 78 * symS));
+          const tbH = Math.min(f.h * 0.14, Math.max(13, 15.5 * symS));
+          return {
+            mIn: mInCur,
+            w: tbW,
+            h: tbH,
+            x: f.x + f.w - mInCur - tbW,
+            y: f.y + f.h - mInCur - tbH,
+          };
+        };
+        if (examSheet) {
+          let tb = getExamTitleBlock(frame);
+          if (maxY + 4.5 * symS > tb.y && maxX + 4.5 * symS > tb.x) {
+            padBottom = Math.max(padBottom, maxY - (minY + geomH) + tb.h + tb.mIn + 7.5 * symS);
+            naturalH = geomH + padTop + padBottom;
+            extraY = Math.max(0, minSheetH - naturalH) / 2;
+            frame = buildFrame();
+            tb = getExamTitleBlock(frame);
+          }
+          examMIn = tb.mIn;
+          addGeomBox(tb.x - 1.5 * symS, tb.y - 1.5 * symS, frame.x + frame.w, frame.y + frame.h);
+          placedBoxes.push({
+            x: tb.x + tb.w * 0.5,
+            y: tb.y + tb.h * 0.5,
+            w: tb.w + 3 * symS,
+            h: tb.h + 3 * symS,
+          });
+        }
 
         // Filter visible circular point markers for the active view & timeline frame,
         // and assign concentric target rings to any distinct points projecting onto the same coordinate.
@@ -1207,9 +1382,9 @@ export const Projection2DViewer = React.memo(
           visibleCanonicalIds
         );
 
-        const marginX = 3.5 * symS;
-        const topHeaderBandY = isOrthographicTopic && showXY ? 13.5 * symS : 3.2 * symS;
-        const botHeaderBandY = isOrthographicTopic && showXY ? 11.5 * symS : 3.2 * symS;
+        const marginX = examSheet ? examMIn + 3.2 * symS : 3.5 * symS;
+        const topHeaderBandY = (examSheet ? examMIn : 0) + (isOrthographicTopic && showXY ? 13.5 * symS : 3.2 * symS);
+        const botHeaderBandY = (examSheet ? examMIn : 0) + (isOrthographicTopic && showXY ? 11.5 * symS : 3.2 * symS);
 
         const rectClearOnSheet = (
           cx: number,
@@ -1218,6 +1393,14 @@ export const Projection2DViewer = React.memo(
           bh: number,
           checkSideDivider = true
         ): boolean => {
+          if (
+            cx < frame.x + marginX - 0.5 ||
+            cx + bw > frame.x + frame.w - marginX + 0.5 ||
+            cy < frame.y + topHeaderBandY - 0.5 ||
+            cy + bh > frame.y + frame.h - botHeaderBandY + 0.5
+          ) {
+            return false;
+          }
           const cPad = 2.8 * symS;
           const rx1 = cx - cPad;
           const ry1 = cy - cPad;
@@ -1472,6 +1655,17 @@ export const Projection2DViewer = React.memo(
               x: frame.x + marginX,
               y: frame.y + topHeaderBandY,
             };
+            if (computedLegendBox && chosenCorner.y < computedLegendBox.y + computedLegendBox.h + 2 && chosenCorner.y + boxH + 2 > computedLegendBox.y) {
+              if (chosenCorner.x + boxW + 4 * symS > computedLegendBox.x) {
+                const needExtraW = chosenCorner.x + boxW + 4 * symS - computedLegendBox.x;
+                extraRight += needExtraW;
+                frame = buildFrame();
+                computedLegendBox = {
+                  ...computedLegendBox,
+                  x: Number((computedLegendBox.x + needExtraW).toFixed(2)),
+                };
+              }
+            }
           }
 
           computedInfoBox = {
@@ -1549,7 +1743,7 @@ export const Projection2DViewer = React.memo(
           infoBoxData: computedInfoBox,
           legendBoxData: computedLegendBox,
         };
-      }, [solution, activeView, currentStep, showXY, showProjectors, showConstruction, showAuxiliary, isOrthographicTopic, examSheet]);
+      }, [solution, activeView, currentStep, showXY, showProjectors, showConstruction, showAuxiliary, isOrthographicTopic, examSheet, showAllPointLabels]);
 
     if (!solution) {
       return (
@@ -1952,13 +2146,17 @@ export const Projection2DViewer = React.memo(
     };
 
     const isFirstAngle = solution.projection_convention === "first_angle";
-    const xyLeft = sheetFrame.x + 11 * symScale;
-    const xyRight = sheetFrame.x + sheetFrame.w - 11 * symScale;
+    const mInView = examSheet ? Math.max(2.8, Math.min(4.8, sheetFrame.w * 0.015)) : 0;
+    const tbWView = Math.min(sheetFrame.w * 0.44, Math.max(64, 78 * symScale));
+    const tbHView = Math.min(sheetFrame.h * 0.14, Math.max(13, 15.5 * symScale));
+    const tbYView = sheetFrame.y + sheetFrame.h - mInView - tbHView;
+    const xyLeft = sheetFrame.x + (examSheet ? mInView + 6.5 * symScale : 11 * symScale);
+    const xyRight = sheetFrame.x + sheetFrame.w - (examSheet ? mInView + 6.5 * symScale : 11 * symScale);
 
-    // Top-right ISO Projection Symbol center coordinates inside top header band
-    const symY = sheetFrame.y + 7.5 * symScale;
-    const symCircleX = sheetFrame.x + sheetFrame.w - 10 * symScale;
-    const symTrapX = sheetFrame.x + sheetFrame.w - 20 * symScale;
+    // Top-right ISO Projection Symbol center coordinates inside top header band (always inside exam margin)
+    const symY = sheetFrame.y + (examSheet ? mInView + 5.2 * symScale : 7.5 * symScale);
+    const symCircleX = sheetFrame.x + sheetFrame.w - (examSheet ? mInView + 6.5 * symScale : 10 * symScale);
+    const symTrapX = sheetFrame.x + sheetFrame.w - (examSheet ? mInView + 16.5 * symScale : 20 * symScale);
 
     const maxSheetDim = Math.max(sheetFrame.w, sheetFrame.h);
     const minorGridMm = maxSheetDim > 2000 ? 50 : maxSheetDim > 480 ? 10 : maxSheetDim > 260 ? 5 : 2;
@@ -2143,8 +2341,8 @@ export const Projection2DViewer = React.memo(
                 <>
                   {/* Top-Left Corner: VP Label clearly separated above reference line */}
                   <text
-                    x={sheetFrame.x + 5.5 * symScale}
-                    y={sheetFrame.y + 7.5 * symScale}
+                    x={sheetFrame.x + (examSheet ? mInView + 4.0 * symScale : 5.5 * symScale)}
+                    y={symY}
                     fill="#0F172A"
                     stroke="#0F172A"
                     strokeWidth={Number((0.12 * symScale).toFixed(3))}
@@ -2160,8 +2358,8 @@ export const Projection2DViewer = React.memo(
 
                   {/* Bottom-Left Corner: HP Label clearly separated below reference line */}
                   <text
-                    x={sheetFrame.x + 5.5 * symScale}
-                    y={sheetFrame.y + sheetFrame.h - 6.5 * symScale}
+                    x={sheetFrame.x + (examSheet ? mInView + 4.0 * symScale : 5.5 * symScale)}
+                    y={sheetFrame.y + sheetFrame.h - (examSheet ? mInView + 5.2 * symScale : 6.5 * symScale)}
                     fill="#0F172A"
                     stroke="#0F172A"
                     strokeWidth={Number((0.12 * symScale).toFixed(3))}
@@ -2234,16 +2432,16 @@ export const Projection2DViewer = React.memo(
                     <g>
                       <line
                         x1={sideOffsetX - 24}
-                        y1={legendBoxData && legendBoxData.x < sideOffsetX - 18 ? legendBoxData.y + legendBoxData.h + 4 : sheetFrame.y + 13}
+                        y1={legendBoxData && legendBoxData.x < sideOffsetX - 18 ? legendBoxData.y + legendBoxData.h + 4 : sheetFrame.y + mInView + 13}
                         x2={sideOffsetX - 24}
-                        y2={sheetFrame.y + sheetFrame.h - 11}
+                        y2={examSheet ? Math.min(sheetFrame.y + sheetFrame.h - mInView - 11, tbYView - 3) : sheetFrame.y + sheetFrame.h - 11}
                         stroke="#64748B"
                         strokeWidth={0.32}
                         strokeDasharray="3.5 2.5"
                       />
                       <text
                         x={sideOffsetX - 18}
-                        y={sheetFrame.y + sheetFrame.h - 6.5 * symScale}
+                        y={examSheet ? Math.min(sheetFrame.y + sheetFrame.h - mInView - 5.2 * symScale, tbYView - 4.5 * symScale) : sheetFrame.y + sheetFrame.h - 6.5 * symScale}
                         fill="#0F172A"
                         stroke="#0F172A"
                         strokeWidth={0.12}
@@ -2337,6 +2535,46 @@ export const Projection2DViewer = React.memo(
                     stroke="#0F172A"
                     strokeWidth={Number((0.42 * symScale).toFixed(3))}
                   />
+                )}
+                {!ann.suppressInlineLabel && ann.label && (
+                  <g pointerEvents="none">
+                    {!ann.suppressLeader && (() => {
+                      const dxL = ann.labelPos[0] - ann.pos[0];
+                      const dyL = ann.labelPos[1] - ann.pos[1];
+                      const distL = Math.hypot(dxL, dyL) || 1;
+                      const uxL = dxL / distL;
+                      const uyL = dyL / distL;
+                      const startOffset = (ann.overlapTier > 0 ? ringR : baseR) + 0.35 * symScale;
+                      const endOffset = 1.65 * symScale;
+                      if (distL <= startOffset + endOffset) return null;
+                      return (
+                        <line
+                          x1={Number((ann.pos[0] + uxL * startOffset).toFixed(2))}
+                          y1={Number((ann.pos[1] + uyL * startOffset).toFixed(2))}
+                          x2={Number((ann.labelPos[0] - uxL * endOffset).toFixed(2))}
+                          y2={Number((ann.labelPos[1] - uyL * endOffset).toFixed(2))}
+                          stroke="#475569"
+                          strokeWidth={Number((0.26 * symScale).toFixed(3))}
+                        />
+                      );
+                    })()}
+                    <text
+                      x={Number(ann.labelPos[0].toFixed(2))}
+                      y={Number(ann.labelPos[1].toFixed(2))}
+                      fill="#0F172A"
+                      stroke="#FFFFFF"
+                      strokeWidth={Number((0.68 * symScale).toFixed(3))}
+                      strokeLinejoin="round"
+                      paintOrder="stroke"
+                      fontSize={Number(((ann.isTangentOrNormal ? 2.9 : 2.35) * symScale).toFixed(2))}
+                      fontFamily="monospace"
+                      fontWeight={ann.isTangentOrNormal ? "700" : "600"}
+                      textAnchor="middle"
+                      dominantBaseline="central"
+                    >
+                      {ann.label}
+                    </text>
+                  </g>
                 )}
               </g>
             );
@@ -2468,7 +2706,7 @@ export const Projection2DViewer = React.memo(
                         textAnchor="middle"
                         dominantBaseline="central"
                       >
-                        {entry.tnKind ? ":" : "="}
+                        =
                       </text>
                       <text
                         x={colX + legendBoxData.pointOffset}
@@ -2640,19 +2878,30 @@ export const Projection2DViewer = React.memo(
             vectorEffect="non-scaling-stroke"
           />
 
-          {/* Section 10 Examination Sheet Inner Margin & Compact Bottom-Right Title Block */}
+          {/* Section 10 Examination Sheet Inner Margin & Clipped Bottom-Right Title Block */}
           {examSheet && (() => {
-            const mIn = Math.max(2.5, Math.min(4.5, sheetFrame.w * 0.015));
-            const tbW = Math.min(sheetFrame.w * 0.48, Math.max(58, 72 * symScale));
-            const tbH = Math.min(sheetFrame.h * 0.16, Math.max(12, 15 * symScale));
+            const mIn = mInView;
+            const tbW = tbWView;
+            const tbH = tbHView;
             const tbX = sheetFrame.x + sheetFrame.w - mIn - tbW;
             const tbY = sheetFrame.y + sheetFrame.h - mIn - tbH;
-            const fSz = Number(Math.max(2.0, Math.min(2.8, 2.35 * symScale)).toFixed(2));
+            const fSz = Number(Math.max(1.95, Math.min(2.65, 2.25 * symScale)).toFixed(2));
+            const maxTitleChars = Math.max(10, Math.floor((tbW - 3.6 * symScale) / (fSz * 0.62) - 24));
+            const rawTitle = (solution.title || "").trim();
+            const shortTitle =
+              rawTitle.length > maxTitleChars
+                ? `${rawTitle.slice(0, Math.max(6, maxTitleChars - 1))}…`
+                : rawTitle;
             const rfCalc = solution.calculations.find((c) => c.label.toLowerCase().includes("scale"));
-            const scaleTxt = rfCalc ? rfCalc.value : "1:1";
+            const scaleTxt = (rfCalc ? rfCalc.value : "1:1").slice(0, 10);
             const stBadge = solution.explanation?.verification_report?.final_verification_report?.status || (solution.validated ? "VERIFIED" : "ERROR");
             return (
               <g pointerEvents="none">
+                <defs>
+                  <clipPath id="examTitleBlockClip">
+                    <rect x={tbX + 0.5} y={tbY + 0.5} width={Math.max(4, tbW - 1.0)} height={Math.max(4, tbH - 1.0)} />
+                  </clipPath>
+                </defs>
                 <rect
                   x={sheetFrame.x + mIn}
                   y={sheetFrame.y + mIn}
@@ -2669,43 +2918,45 @@ export const Projection2DViewer = React.memo(
                   width={tbW}
                   height={tbH}
                   fill="#FFFFFF"
-                  fillOpacity={0.96}
+                  fillOpacity={0.97}
                   stroke="#0F172A"
                   strokeWidth={0.8}
                   vectorEffect="non-scaling-stroke"
                 />
                 <line x1={tbX} y1={tbY + tbH * 0.5} x2={tbX + tbW} y2={tbY + tbH * 0.5} stroke="#0F172A" strokeWidth={0.45} vectorEffect="non-scaling-stroke" />
-                <line x1={tbX + tbW * 0.55} y1={tbY + tbH * 0.5} x2={tbX + tbW * 0.55} y2={tbY + tbH} stroke="#0F172A" strokeWidth={0.45} vectorEffect="non-scaling-stroke" />
-                <text
-                  x={tbX + 1.8 * symScale}
-                  y={tbY + tbH * 0.27}
-                  fill="#0F172A"
-                  fontSize={fSz}
-                  fontFamily="monospace"
-                  dominantBaseline="central"
-                >
-                  {`JEETU DRAFTING STUDIO | ${(solution.title || "").slice(0, 28)}`}
-                </text>
-                <text
-                  x={tbX + 1.8 * symScale}
-                  y={tbY + tbH * 0.75}
-                  fill="#0F172A"
-                  fontSize={fSz}
-                  fontFamily="monospace"
-                  dominantBaseline="central"
-                >
-                  {`SCALE ${scaleTxt} | MM | ${isFirstAngle ? "1ST ANGLE" : "3RD ANGLE"}`}
-                </text>
-                <text
-                  x={tbX + tbW * 0.58}
-                  y={tbY + tbH * 0.75}
-                  fill="#0F172A"
-                  fontSize={fSz}
-                  fontFamily="monospace"
-                  dominantBaseline="central"
-                >
-                  {`STATUS: ${stBadge}`}
-                </text>
+                <line x1={tbX + tbW * 0.58} y1={tbY + tbH * 0.5} x2={tbX + tbW * 0.58} y2={tbY + tbH} stroke="#0F172A" strokeWidth={0.45} vectorEffect="non-scaling-stroke" />
+                <g clipPath="url(#examTitleBlockClip)">
+                  <text
+                    x={tbX + 1.8 * symScale}
+                    y={tbY + tbH * 0.27}
+                    fill="#0F172A"
+                    fontSize={fSz}
+                    fontFamily="monospace"
+                    dominantBaseline="central"
+                  >
+                    {`JEETU DRAFTING STUDIO | ${shortTitle}`}
+                  </text>
+                  <text
+                    x={tbX + 1.8 * symScale}
+                    y={tbY + tbH * 0.75}
+                    fill="#0F172A"
+                    fontSize={fSz}
+                    fontFamily="monospace"
+                    dominantBaseline="central"
+                  >
+                    {`SCALE ${scaleTxt} | MM | ${isFirstAngle ? "1ST ANG" : "3RD ANG"}`}
+                  </text>
+                  <text
+                    x={tbX + tbW * 0.61}
+                    y={tbY + tbH * 0.75}
+                    fill="#0F172A"
+                    fontSize={fSz}
+                    fontFamily="monospace"
+                    dominantBaseline="central"
+                  >
+                    {`STATUS: ${stBadge}`}
+                  </text>
+                </g>
               </g>
             );
           })()}

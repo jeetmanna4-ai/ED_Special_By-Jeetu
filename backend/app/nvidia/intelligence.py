@@ -1183,6 +1183,7 @@ class NvidiaEngineeringIntelligence:
         parameters: Dict[str, Any],
         current_step: int,
         solution_summary: Dict[str, Any],
+        history: Optional[List[Dict[str, str]]] = None,
     ) -> ChatResponse:
         """
         Contextual Engineering Graphics Assistant beside the 2D/3D canvas.
@@ -1225,21 +1226,21 @@ class NvidiaEngineeringIntelligence:
 
         if nim_client.is_configured:
             system_prompt = (
-                "You are a seasoned Engineering Drawing & Descriptive Geometry instructor inside Jeetu Drafting Studio. "
-                "Explain engineering concepts and constructions directly to a student sitting at a drafting board.\n\n"
+                "You are a polite, patient, and expert Engineering Drawing & Descriptive Geometry instructor inside Jeetu Drafting Studio. "
+                "Explain engineering concepts and constructions warmly and clearly to a student sitting at a drafting board.\n\n"
                 "Style & Quality Rules:\n"
-                "- Write naturally like an experienced human engineering teacher. Never start with robotic filler such as "
-                "'Certainly!', 'Sure!', 'Of course!', or 'As an AI...'. Begin immediately with the substantive explanation.\n"
-                "- Explain the underlying spatial geometry and reasoning rather than giving terse textbook definitions.\n"
-                "- Never skip intermediate construction steps. Explain what each construction line, projector, arc, or trace represents, "
-                "why it is required, and which line convention applies (thin 2H construction/projector lines, bold HB visible outlines, "
-                "dashed medium hidden edges, chain dash-dot axes/centerlines).\n"
-                "- Include exact units (mm, °, m, etc.) and clear given parameters grounded strictly in the active drawing data provided; "
-                "never invent coordinates or fabricate citations.\n"
-                "- Include a clean, compact ASCII schematic diagram inside a fenced block when visualizing HP/VP/XY layout or projection planes helps.\n"
-                "- Provide concrete practical examples when they clarify a concept.\n\n"
+                "- Communicate politely, clearly, and in beginner-friendly language while preserving rigorous engineering terminology. "
+                "Never respond rudely, dismissively, or with unrelated content.\n"
+                "- Explain difficult spatial geometry in intuitive everyday terms before giving the exact mathematical formula.\n"
+                "- Cover ALL Engineering Drawing topics accurately: Fundamentals, Engineering Scales, Conics (Ellipse/Parabola/Hyperbola), "
+                "Engineering Curves (Cycloid/Epicycloid/Hypocycloid/Involute/Spirals/Helix), Tangents (endpoints T and T₂) and Normals (collinear points M, P, N), "
+                "Projection of Points/Lines/Planes/Solids, Sections of Solids, Development of Surfaces, Isometric & Orthographic Projections, Auxiliary Views, and Dimensioning (d = value, r = value, L = value, θ = angle).\n"
+                "- Never skip why a construction step is required; explain both what line is drawn (2H construction/projector, HB outline, dashed hidden, chain dash-dot axis) and why it works geometrically.\n"
+                "- Keep exact units (mm, cm, m, °) and ground every number strictly in the active drawing parameters and calculations provided. "
+                "If a student points out a mistake, carefully re-check the active math first; if a question is ambiguous or missing dimensions, politely ask for clarification instead of guessing.\n"
+                "- Maintain context across follow-up questions.\n\n"
                 "Structure:\n"
-                "- For full engineering drawing or construction questions, organize cleanly with these exact A-J section headings concisely without truncating:\n"
+                "- For full construction walkthroughs, organize cleanly with A-J section headings:\n"
                 "  A. Given Data\n"
                 "  B. Interpretation & Required Drawing\n"
                 "  C. Selected Construction Method\n"
@@ -1250,10 +1251,8 @@ class NvidiaEngineeringIntelligence:
                 "  H. Dimensions & Labels\n"
                 "  I. Verification\n"
                 "  J. Common Mistakes\n"
-                "- Cite only verified source PDF chapters/pages provided in the Retrieved Knowledge Context below (never fabricate citations).\n"
-                "- Keep each step crisp and readable (~1-2 sentences per step) so every response finishes all A-J sections completely.\n"
-                "- For focused conceptual or single-step questions (e.g., comparing First-Angle vs Third-Angle, or asking why a specific step is drawn), "
-                "adapt naturally using clear logical headings and numbered steps without forcing unnecessary boilerplate."
+                "- Cite only verified source PDF chapters/pages from the Retrieved Knowledge Context.\n"
+                "- For focused, follow-up, conceptual, tangent/normal, or single-step questions, reply directly and concisely with clear headings, formulas, and steps."
             )
             rag_context = KNOWLEDGE_RETRIEVER.format_rag_context(f"{user_message} {topic}", topic=topic, max_chars=2400)
             citations = KNOWLEDGE_RETRIEVER.get_source_citations(topic)
@@ -1265,6 +1264,13 @@ class NvidiaEngineeringIntelligence:
                 "steps": eff_summary.get("steps", []),
                 "explanation": eff_summary.get("explanation", {}),
             }
+            history_block = ""
+            if history:
+                recent_turns = history[-6:]
+                history_block = "Recent Conversation History:\n" + "\n".join(
+                    f"- {('Student' if t.get('role') == 'user' else 'Assistant')}: {str(t.get('text', ''))[:450]}"
+                    for t in recent_turns
+                ) + "\n\n"
             context = (
                 f"Active Module / Topic: {eff_topic}\n"
                 f"Exact Input Parameters: {json.dumps(eff_params)[:1500]}\n"
@@ -1273,14 +1279,19 @@ class NvidiaEngineeringIntelligence:
                 f"Verified Knowledge Citations: {'; '.join(citations) if citations else 'Deterministic CAD Engine'}\n"
                 f"Retrieved Knowledge Context:\n{rag_context or 'None'}\n\n"
                 f"Validated Geometry Solution Data: {json.dumps(lean_summary)[:4000]}\n\n"
-                + f"Student's Question: {user_message[:3000]}"
+                + history_block
+                + f"Student's Current Question: {user_message[:3000]}"
             )
             try:
+                nim_messages: List[Dict[str, str]] = [{"role": "system", "content": system_prompt}]
+                for h_turn in (history or [])[-4:]:
+                    r_name = "assistant" if h_turn.get("role") == "assistant" else "user"
+                    t_txt = str(h_turn.get("text", "")).strip()
+                    if t_txt:
+                        nim_messages.append({"role": r_name, "content": t_txt[:1000]})
+                nim_messages.append({"role": "user", "content": context})
                 reply = await nim_client.chat_completion(
-                    messages=[
-                        {"role": "system", "content": system_prompt},
-                        {"role": "user", "content": context},
-                    ],
+                    messages=nim_messages,
                     model=settings.NVIDIA_MODEL,
                     temperature=0.3,
                     max_tokens=4096,
@@ -1295,7 +1306,7 @@ class NvidiaEngineeringIntelligence:
                     mutation_summary=mutations,
                 )
             except NvidiaNimError as exc:
-                offline_txt = self._offline_grounded_reply(user_message, eff_topic, eff_params, current_step, eff_summary)
+                offline_txt = self._offline_grounded_reply(user_message, eff_topic, eff_params, current_step, eff_summary, history=history)
                 if mutations:
                     offline_txt = "Drafting Studio Updated Live:\n" + "\n".join(f"- {m}" for m in mutations) + "\n\n" + offline_txt
                 return ChatResponse(
@@ -1308,7 +1319,7 @@ class NvidiaEngineeringIntelligence:
                     warnings=[f"NVIDIA NIM unavailable ({scrub_sensitive_text(str(exc), max_len=80)}). Using grounded geometry tutor."],
                 )
 
-        offline_txt = self._offline_grounded_reply(user_message, eff_topic, eff_params, current_step, eff_summary)
+        offline_txt = self._offline_grounded_reply(user_message, eff_topic, eff_params, current_step, eff_summary, history=history)
         if mutations:
             offline_txt = "Drafting Studio Updated Live:\n" + "\n".join(f"- {m}" for m in mutations) + "\n\n" + offline_txt
         return ChatResponse(
@@ -1328,8 +1339,9 @@ class NvidiaEngineeringIntelligence:
         parameters: Dict[str, Any],
         current_step: int,
         summary: Dict[str, Any],
+        history: Optional[List[Dict[str, str]]] = None,
     ) -> str:
-        low = msg.lower()
+        low = msg.lower().strip()
         title = summary.get("title") or f"{topic.replace('_', ' ').title()} Construction"
         steps = summary.get("steps", [])
         calcs = summary.get("calculations", [])
@@ -1350,6 +1362,75 @@ class NvidiaEngineeringIntelligence:
             + (f"  [Formula: {c['formula']}]" if c.get("formula") else "")
             for c in calcs
         )
+
+        # 0A. Polite error-correction / math verification follow-up
+        if any(k in low for k in ("error", "wrong", "mistake", "incorrect", "check the math", "recheck", "verify")):
+            fvr = (expl.get("verification_report") or {}).get("final_verification_report") or {}
+            verdict = fvr.get("status", "VERIFIED" if summary.get("validated", True) else "WARNING")
+            lines_chk = [
+                f"Thank you for flagging that — let us re-verify the mathematical geometry for {title}.\n",
+                f"Verification Status: {verdict}",
+                "Active Parameter Check (all dimensions strictly preserved from your problem):",
+            ]
+            for pk, pv in list((parameters or {}).items())[:8]:
+                if pk in ("parameter_provenance", "rf_derivation") or pv is None:
+                    continue
+                lines_chk.append(f"- {pk.replace('_', ' ')}: {pv}")
+            if calc_lines:
+                lines_chk.append(f"\nComputed Mathematical Values:\n{calc_lines}")
+            if fvr.get("tangent_normal_verification"):
+                lines_chk.append(f"\nTangent & Normal Orthogonality: {fvr['tangent_normal_verification']}")
+            lines_chk.append(
+                "\nIf any input dimension, unit (mm/cm/m), or angle differs from your problem statement, let me know the exact number and I will update the construction immediately."
+            )
+            return "\n".join(lines_chk)
+
+        # 0B. Polite clarification when a student sends an ultra-brief or ambiguous message
+        clean_alpha = re.sub(r"[^a-z0-9]", "", low)
+        if len(clean_alpha) <= 4 and low not in ("why", "help"):
+            step_hint = f" (currently on Step {current_step}: {step_obj.get('title')})" if step_obj else ""
+            return (
+                f"I would be happy to help with {title}{step_hint}! Could you please clarify what you would like explained?\n\n"
+                "You can ask me things like:\n"
+                "- \"Explain the current step and why it is needed\"\n"
+                "- \"How do I construct the tangent (T–T₂) and normal (M–P–N)?\"\n"
+                "- \"Show the formulas, units (d, r, L, θ), and full step-by-step procedure\"\n"
+                "- Or type a change directly (for example: \"Change radius to 30 mm\")."
+            )
+
+        # 0C. Follow-up elaboration ("tell me more", "explain again", "in detail", "continue") using prior conversation context
+        is_followup = any(k in low for k in ("explain again", "repeat", "more detail", "elaborate", "what about", "follow up", "previous"))
+        last_user_topic = ""
+        if is_followup and history:
+            prev_users = [h.get("text", "") for h in history if h.get("role") == "user"]
+            if prev_users:
+                last_user_topic = prev_users[-1].strip()
+                low = f"{low} {last_user_topic.lower()}"
+
+        # 0D. Tangent (T–T₂) & Normal (M–P–N) construction explanation
+        if any(k in low for k in ("tangent", "normal", "t2", "m p n", "m-p-n", "t-t2")) and "tangent method" not in low and "tangent envelope" not in low:
+            tn_steps = [
+                f"{s['step']}. {s['title']}: {s['description']}"
+                + (f"\n   Why: {s['why_required']}" if s.get("why_required") else "")
+                + (f"\n   Formula: {s['formula']}" if s.get("formula") else "")
+                for s in steps
+                if "tangent" in s.get("title", "").lower() or "normal" in s.get("title", "").lower()
+            ]
+            followup_hdr = f"(Continuing from your earlier question about \"{last_user_topic[:80]}\")\n\n" if last_user_topic else ""
+            tn_body = "\n".join(tn_steps) if tn_steps else (
+                f"1. Locate curve point P where the tangent and normal intersect.\n"
+                f"2. Construct the exact NORMAL line passing through three collinear points: first endpoint M, curve middle point P, and second endpoint N (M–P–N).\n"
+                f"3. Using a 90° set square at P perpendicular to M–N, draw the TANGENT line with endpoints T and T₂ (T–T₂).\n"
+                f"4. Verify orthogonality: angle(M–P–N, T–T₂) = 90° at P."
+            )
+            return (
+                f"{followup_hdr}Tangent (T–T₂) & Normal (M–P–N) Construction — {title}\n\n"
+                "Standard Notation:\n"
+                "- Tangent line endpoints: T and T₂ (solid line touching the curve smoothly at P).\n"
+                "- Normal line collinear points: M (first endpoint), P (middle point on the curve), and N (second endpoint) — all three lie strictly along M–P–N at 90° to T–T₂.\n\n"
+                f"Step-by-Step Procedure:\n{tn_body}\n\n"
+                + (f"Active Drawing Dimensions:\n{calc_lines}" if calc_lines else "")
+            )
 
         # 1. First-Angle vs Third-Angle comparison question
         if ("first" in low and "third" in low) or "projection angle" in low or "angle of projection" in low:
@@ -1480,7 +1561,7 @@ class NvidiaEngineeringIntelligence:
 
         assumptions_txt = expl.get("assumptions") or "None (constructed strictly from user-supplied dimensions and standard 1:1 BIS drafting conventions)."
         tn_status = (
-            "Requested & constructed with perpendicularity marker (90°), TANGENT, and NORMAL labels."
+            "Requested & constructed with 90° square marker: Tangent endpoints T, T₂ and collinear Normal points M, P, N."
             if parameters.get("show_tangent_normal")
             else "Not requested (only primary construction drawn)."
         )

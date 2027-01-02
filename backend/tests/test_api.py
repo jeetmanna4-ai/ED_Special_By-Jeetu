@@ -1416,5 +1416,87 @@ def test_professor_geometric_reasoning_ambiguity_and_cross_topic_validation():
         assert sd["explanation"]["verification_report"]["checks_passed"] >= 1
 
 
+def test_dynamic_diameter_notation_and_assistant_upgrades():
+    # Dynamic d = {val} mm parsing & canvas dimension labels (no Ø)
+    for d_val in (40, 50, 60, 75):
+        r_d = client.post(
+            "/api/interpret",
+            data={"text": f"Draw a cycloid for a rolling circle with d = {d_val} mm on a straight line."},
+        )
+        assert r_d.status_code == 200
+        p_d = r_d.json()["parameters"]
+        assert p_d["radius"] == d_val / 2.0
+        sol_d = client.post("/api/solve", json={"topic": "curves", "parameters": p_d}).json()
+        dim_lbls = [el["data"]["label"] for el in sol_d["projections_2d"] if el["kind"] == "dimension"]
+        assert f"d = {d_val} mm" in dim_lbls
+        assert not any("Ø" in lbl for lbl in dim_lbls)
+
+    # Check circle plane, cone solid & cylinder development diameter notation
+    for topic_name, params, exp_dim in [
+        ("planes", {"shape": "circle", "size": 55.0, "theta_hp_deg": 45.0, "phi_vp_deg": 30.0}, "d = 55 mm"),
+        ("solids", {"solid_type": "cone", "base_size": 60.0, "height": 70.0, "resting_on": "generator"}, "d = 60 mm"),
+        ("development", {"solid_type": "cylinder", "base_size": 45.0, "height": 65.0}, "d = 45 mm"),
+    ]:
+        s = client.post("/api/solve", json={"topic": topic_name, "parameters": params}).json()
+        dim_lbls = [el["data"]["label"] for el in s["projections_2d"] if el["kind"] == "dimension"]
+        assert exp_dim in dim_lbls
+        assert not any("Ø" in lbl for lbl in dim_lbls)
+
+    # Engineering Assistant: tangent/normal explanation + polite clarification + error re-verification + follow-up context
+    sol_cyc = client.post(
+        "/api/solve",
+        json={"topic": "curves", "parameters": {"curve_type": "cycloid", "radius": 25.0, "show_tangent_normal": True}},
+    ).json()
+    from app.nvidia.intelligence import NVIDIA_ENGINEERING_INTELLIGENCE
+
+    r_tn = NVIDIA_ENGINEERING_INTELLIGENCE._offline_grounded_reply(
+        "How do I construct tangent and normal?",
+        "curves",
+        {"curve_type": "cycloid", "radius": 25.0, "show_tangent_normal": True},
+        4,
+        sol_cyc,
+    )
+    assert "T–T₂" in r_tn and "M–P–N" in r_tn
+
+    r_clar = NVIDIA_ENGINEERING_INTELLIGENCE._offline_grounded_reply(
+        "??",
+        "curves",
+        {"curve_type": "cycloid", "radius": 25.0},
+        1,
+        sol_cyc,
+    )
+    assert "clarify" in r_clar.lower()
+
+    r_err = NVIDIA_ENGINEERING_INTELLIGENCE._offline_grounded_reply(
+        "Wait I think there is an error in the math, please recheck.",
+        "curves",
+        {"curve_type": "cycloid", "radius": 25.0, "show_tangent_normal": True},
+        4,
+        sol_cyc,
+    )
+    assert "verify" in r_err.lower() and "Thank you" in r_err
+
+    # Follow-up question via /api/nvidia/chat API carrying history
+    chat_resp = client.post(
+        "/api/nvidia/chat",
+        json={
+            "message": "Explain that again in detail",
+            "topic": "curves",
+            "parameters": {"curve_type": "cycloid", "radius": 25.0, "show_tangent_normal": True},
+            "current_step": 4,
+            "solution_summary": {
+                "title": sol_cyc["title"],
+                "calculations": sol_cyc["calculations"],
+                "steps": sol_cyc["steps"],
+                "explanation": sol_cyc["explanation"],
+            },
+            "history": [{"role": "user", "text": "How do I construct tangent and normal?"}],
+        },
+    )
+    assert chat_resp.status_code == 200
+    assert "T–T₂" in chat_resp.json()["reply"]
+
+
+
 
 

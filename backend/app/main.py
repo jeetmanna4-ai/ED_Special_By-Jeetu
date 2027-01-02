@@ -5,7 +5,7 @@ FastAPI Application for Jeetu Drafting Studio — Hardened Backend API.
 import json
 import logging
 from contextlib import asynccontextmanager
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Path, Query, Request, Response, UploadFile
 from fastapi.exceptions import RequestValidationError
@@ -168,12 +168,18 @@ class SaveSolutionRequest(BaseModel):
         return v
 
 
+class ChatTurn(BaseModel):
+    role: Literal["user", "assistant"]
+    text: str = Field(..., min_length=1, max_length=2000)
+
+
 class ChatRequest(BaseModel):
     message: str = Field(..., min_length=1, max_length=4000)
     topic: str = Field(..., min_length=1, max_length=64)
     parameters: Dict[str, Any] = Field(default_factory=dict)
     current_step: int = Field(default=1, ge=1, le=50)
     solution_summary: Dict[str, Any] = Field(default_factory=dict)
+    history: List[ChatTurn] = Field(default_factory=list, max_length=12)
 
     @field_validator("topic")
     @classmethod
@@ -484,6 +490,7 @@ async def nvidia_chat(req: ChatRequest):
         parameters=req.parameters,
         current_step=req.current_step,
         solution_summary=req.solution_summary,
+        history=[{"role": h.role, "text": h.text} for h in req.history],
     )
 
 

@@ -586,7 +586,9 @@ def test_rgpv_mandatory_cycloid_regression_suite():
     assert calcs2["Base Tangent Length"] == "109.96"
     assert calcs2["Tangent Point Height Above Base"] == "20.00"
     pts2 = {el["data"]["label"]: el["data"]["pos"] for el in sol2["projections_2d"] if el["kind"] == "point"}
-    assert math.isclose(pts2["M"][1] - (-17.5), 20.0, abs_tol=0.05)
+    assert math.isclose(pts2["P"][1] - (-17.5), 20.0, abs_tol=0.05)
+    assert math.isclose(pts2["M"][1] - (-17.5), 0.0, abs_tol=0.05)
+    assert {"T", "T\u2082", "M", "P", "N"}.issubset(set(pts2.keys()))
     assert sol2["validated"] is True
     assert sol2["explanation"]["verification_report"]["status"] == "passed"
 
@@ -716,7 +718,7 @@ def test_part2_right_side_cycloid_exact_coordinates_and_variants():
 
 
 def test_mandatory_tangent_normal_specific_points_conics_and_audit():
-    # 1. Cycloid with Tangent and Normal strictly at specified division point P4
+    # 1. Cycloid with Tangent (T, T₂) and Normal (M, P, N) strictly at specified division point P4
     q_cyc_p4 = (
         "Draw a cycloid for a rolling circle of 50 mm diameter on a straight line "
         "and draw tangent and normal at point P4."
@@ -729,10 +731,15 @@ def test_mandatory_tangent_normal_specific_points_conics_and_audit():
     s1 = client.post("/api/solve", json={"topic": "curves", "parameters": p1}).json()
     assert s1["validated"] is True
     assert s1["explanation"]["verification_report"]["audit_checklist"]["tangent_normal_verified"] is True
-    texts1 = {el["data"]["text"].strip() for el in s1["projections_2d"] if el["kind"] == "text"}
     pts1_lbls = {el["data"]["label"].strip() for el in s1["projections_2d"] if el["kind"] == "point"}
-    assert {"T (T\u2081\u2013T\u2082)", "N (N\u2081\u2013N\u2082)"}.issubset(texts1)
-    assert {"T\u2081", "T\u2082", "N\u2081", "N\u2082"}.issubset(pts1_lbls)
+    pts1_mid = {el["data"].get("tn_mid_label") for el in s1["projections_2d"] if el["kind"] == "point" and el["data"].get("tn_mid_label")}
+    assert {"T", "T\u2082", "M", "N"}.issubset(pts1_lbls)
+    assert "P" in pts1_lbls or "P" in pts1_mid
+    # Verify dynamic d = 50 mm diameter notation (no Ø or π 50 mm)
+    cyc_dims = [el["data"]["label"] for el in s1["projections_2d"] if el["kind"] == "dimension"]
+    assert "d = 50 mm" in cyc_dims
+    assert not any("Ø" in dl for dl in cyc_dims)
+
     by_lbl1, tan1, norm1 = _curve_segments_and_normal(
         solve_engineering_curve(curve_type="cycloid", radius=25.0, show_tangent_normal=True, tangent_point_index=4)
     )
@@ -742,7 +749,7 @@ def test_mandatory_tangent_normal_specific_points_conics_and_audit():
     t_mid_y = (tan1[0].data["start"][1] + tan1[0].data["end"][1]) * 0.5
     assert math.hypot(t_mid_x - p4x, t_mid_y - p4y) < 0.05
 
-    # 2. Involute of 40 mm circle with Tangent and Normal at exact 100 mm from centre O
+    # 2. Involute of 40 mm circle with Tangent (T, T₂) and Normal (M, P, N) at exact 100 mm from centre O
     q_inv_100 = (
         "Draw an involute of a circle of 40 mm diameter. "
         "Draw tangent and normal to the involute at a point 100 mm from the centre."
@@ -756,19 +763,21 @@ def test_mandatory_tangent_normal_specific_points_conics_and_audit():
     assert p2["tangent_distance_mm"] == 100.0
     s2 = client.post("/api/solve", json={"topic": "curves", "parameters": p2}).json()
     pts2 = {el["data"]["label"]: el["data"]["pos"] for el in s2["projections_2d"] if el["kind"] == "point"}
-    assert math.isclose(math.hypot(pts2["M"][0], pts2["M"][1]), 100.0, abs_tol=0.1)
-    assert math.isclose(math.hypot(pts2["N"][0], pts2["N"][1]), 20.0, abs_tol=0.1)
-    texts2 = {el["data"]["text"].strip() for el in s2["projections_2d"] if el["kind"] == "text"}
-    assert {"T (T\u2081\u2013T\u2082)", "N (N\u2081\u2013N\u2082)"}.issubset(texts2)
+    assert math.isclose(math.hypot(pts2["P"][0], pts2["P"][1]), 100.0, abs_tol=0.1)
+    assert math.isclose(math.hypot(pts2["M"][0], pts2["M"][1]), 20.0, abs_tol=0.1)
+    assert {"T", "T\u2082", "M", "P", "N"}.issubset(set(pts2.keys()))
+    inv_dims = [el["data"]["label"] for el in s2["projections_2d"] if el["kind"] == "dimension"]
+    assert "d = 40 mm" in inv_dims
 
     # 3. Spirals & Involute of polygon gate Tangent & Normal strictly on show_tangent_normal
     s_sp_no = solve_engineering_curve(curve_type="archimedean_spiral", radius=25.0, show_tangent_normal=False)
     assert len(s_sp_no.steps) == 3
     s_sp_yes = solve_engineering_curve(curve_type="archimedean_spiral", radius=25.0, show_tangent_normal=True)
     assert len(s_sp_yes.steps) == 4
-    assert any(el.kind == "text" and el.data.get("text") == "T (T\u2081\u2013T\u2082)" for el in s_sp_yes.projections_2d)
+    sp_pts = {el.data.get("label") for el in s_sp_yes.projections_2d if el.kind == "point"}
+    assert {"T", "T\u2082", "M", "P", "N"}.issubset(sp_pts)
 
-    # 4. Conics mandatory Tangent & Normal detection & exact focal/directrix/subtangent geometry
+    # 4. Conics mandatory Tangent & Normal detection & exact T/T₂ and M/P/N collinear geometry
     conic_prompts = [
         "Construct an ellipse major axis 100 mm minor axis 60 mm by concentric circle method and draw tangent and normal at point P2.",
         "Draw a parabola of base 100 mm and height 60 mm by rectangle method and draw tangent and normal at any point.",
@@ -783,8 +792,10 @@ def test_mandatory_tangent_normal_specific_points_conics_and_audit():
         cs = client.post("/api/solve", json={"topic": "conics", "parameters": cp}).json()
         assert cs["validated"] is True
         assert cs["explanation"]["verification_report"]["audit_checklist"]["tangent_normal_verified"] is True
-        ctexts = {el["data"]["text"].strip() for el in cs["projections_2d"] if el["kind"] == "text"}
-        assert {"T (T\u2081\u2013T\u2082)", "N (N\u2081\u2013N\u2082)"}.issubset(ctexts)
+        c_pts = {el["data"]["label"] for el in cs["projections_2d"] if el["kind"] == "point"}
+        c_mids = {el["data"].get("tn_mid_label") for el in cs["projections_2d"] if el["kind"] == "point" and el["data"].get("tn_mid_label")}
+        assert {"T", "T\u2082", "M", "N"}.issubset(c_pts)
+        assert "P" in c_pts or "P" in c_mids
 
 
 

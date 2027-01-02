@@ -271,14 +271,14 @@ export function classifyTangentNormalKind(
   const role = (tnRole || "").trim().toLowerCase();
   if (role === "tangent") return "tangent";
   if (role === "normal") return "normal";
-  if (/^T[1₁]$/i.test(clean) || /^P[_]?T$/i.test(clean)) return "tangent";
+  if (/^T([12₁₂])?$/i.test(clean) || /^P[_]?T$/i.test(clean)) return "tangent";
   if (/^T[2-9₀₂-₉]|^T1\d$/i.test(clean) && (topic === "conics" || topic === "curves" || topic === "intro")) {
     return "tangent";
   }
-  if (/^N[1₁]$/i.test(clean) || /^N[2-9₂-₉]$/i.test(clean) || /^P[_]?N$/i.test(clean)) {
+  if (/^N([12₁₂])?$/i.test(clean) || /^P[_]?N$/i.test(clean)) {
     return "normal";
   }
-  if (clean === "N" && (role === "contact" || topic === "curves" || topic === "conics")) {
+  if ((clean === "M" || clean === "P" || clean === "N") && (role === "contact" || topic === "curves" || topic === "conics")) {
     return "normal";
   }
   return null;
@@ -301,7 +301,13 @@ export function formatPointDisplay(
   const primary = unique[0];
   const resolvedKind = tnKind ?? classifyTangentNormalKind(primary, tnRole);
   if (resolvedKind === "tangent") {
-    if (/^T[1₁]?$/i.test(primary) || /^P[_]?T$/i.test(primary)) {
+    if (primary === "T" || primary === "T1" || primary === "T₁") {
+      return "T · P_T = TANGENT";
+    }
+    if (primary === "T2" || primary === "T₂") {
+      return "T₂ · P_T₂ = TANGENT";
+    }
+    if (/^P[_]?T$/i.test(primary)) {
       return "P_T = TANGENT";
     }
     const m = primary.match(/^T([0-9₀-₉]+)(?:\s*\((\d+)\))?$/i);
@@ -309,24 +315,30 @@ export function formatPointDisplay(
       const idx = m[1]
         .replace(/[₀₁₂₃₄₅₆₇₈₉]/g, (c) => String("₀₁₂₃₄₅₆₇₈₉".indexOf(c)));
       const suffix = m[2] ? ` (${m[2]})` : "";
-      if (idx === "1") return `P_T${suffix} = TANGENT`;
-      return `P_T${toSubscriptDigits(idx)}${suffix} = TANGENT`;
+      if (idx === "1") return `T${suffix} · P_T = TANGENT`;
+      return `T${toSubscriptDigits(idx)}${suffix} · P_T${toSubscriptDigits(idx)} = TANGENT`;
     }
-    return `P_T (${primary}) = TANGENT`;
+    return `${primary} · P_T = TANGENT`;
   }
   if (resolvedKind === "normal") {
-    if (/^N[1₁]?$/i.test(primary) || /^P[_]?N$/i.test(primary)) {
-      return primary === "N" ? "P_N (Contact) = NORMAL" : "P_N = NORMAL";
+    if (unique.length > 1 && unique.includes("P")) {
+      const basePt = unique.find((u) => u !== "P") || primary;
+      return `${basePt} / P · P_N = NORMAL`;
+    }
+    if (primary === "M" || primary === "P" || primary === "N") {
+      return `${primary} · P_N = NORMAL`;
+    }
+    if (/^P[_]?N$/i.test(primary)) {
+      return "P_N = NORMAL";
     }
     const m = primary.match(/^N([0-9₀-₉]+)(?:\s*\((\d+)\))?$/i);
     if (m) {
       const idx = m[1]
         .replace(/[₀₁₂₃₄₅₆₇₈₉]/g, (c) => String("₀₁₂₃₄₅₆₇₈₉".indexOf(c)));
       const suffix = m[2] ? ` (${m[2]})` : "";
-      if (idx === "1") return `P_N${suffix} = NORMAL`;
-      return `P_N${toSubscriptDigits(idx)}${suffix} = NORMAL`;
+      return `P_N${idx === "1" ? "" : toSubscriptDigits(idx)}${suffix} = NORMAL`;
     }
-    return `P_N (${primary}) = NORMAL`;
+    return `${primary} · P_N = NORMAL`;
   }
 
   return `Point ${unique.join(" / ")}`;
@@ -347,18 +359,27 @@ export function describePointPurpose(params: {
 
   if (tnKind === "tangent") {
     if (topic === "intro") {
-      return "Point of tangency where the common tangent line touches the circle circumference cleanly.";
+      return `Tangent endpoint ${primary === "T2" || primary === "T₂" ? "T₂" : "T"} on the common tangent line touching the circle circumference.`;
     }
-    return "Tangent reference point lying on the exact TANGENT line perpendicular (90°) to the normal at the point of tangency.";
+    if (primary === "T2" || primary === "T₂") {
+      return "Second endpoint (T₂) of the exact TANGENT line (T–T₂) perpendicular (90°) to the normal M–P–N.";
+    }
+    return "First endpoint (T) of the exact TANGENT line (T–T₂) perpendicular (90°) to the normal M–P–N.";
   }
   if (tnKind === "normal") {
-    if (primary === "N" || tnRole === "contact") {
-      return "Instantaneous contact center along the base / directing curve from which the NORMAL line passes to the curve point.";
+    if (primary === "M") {
+      return "First endpoint (M) along the NORMAL line (M–P–N) perpendicular (90°) to the tangent T–T₂.";
     }
-    return "Normal reference point lying along the NORMAL line perpendicular (90°) to the tangent at the point of tangency.";
+    if (primary === "N") {
+      return "Second endpoint (N) along the NORMAL line (M–P–N) perpendicular (90°) to the tangent T–T₂.";
+    }
+    if (primary === "P" || labels.includes("P")) {
+      return "Middle point (P) on the curve where TANGENT (T–T₂) and NORMAL (M–P–N) intersect at 90°.";
+    }
+    return "Normal reference point lying along the NORMAL line (M–P–N) perpendicular (90°) to the tangent T–T₂.";
   }
-  if (tnRole === "contact" || (primary === "M" && (topic === "curves" || topic === "conics"))) {
-    return "Point of tangency and normality on the generated curve where TANGENT (P_T) and NORMAL (P_N) intersect at 90°.";
+  if (tnRole === "contact") {
+    return "Point of tangency and normality (P) on the generated curve where TANGENT (T–T₂) and NORMAL (M–P–N) intersect at 90°.";
   }
   if (/^C[0-9₀-₉]+$/i.test(base)) {
     return "Rolling circle center position along the center locus path used to strike compass radius arcs.";
@@ -666,6 +687,13 @@ export function assignPointColours(solution: GeometrySolution | null): PointColo
       chosenGroup.labels.push(displayLabelToAdd);
       usedDisplaySignatures.add(displayLabelToAdd);
     }
+    const midAlias =
+      typeof (rec.el.data as Record<string, unknown>)?.tn_mid_label === "string"
+        ? String((rec.el.data as Record<string, unknown>).tn_mid_label).trim()
+        : "";
+    if (midAlias && !chosenGroup.labels.includes(midAlias)) {
+      chosenGroup.labels.push(midAlias);
+    }
     chosenGroup.viewsByLabel.push({
       view: rec.view,
       step: rec.step,
@@ -711,8 +739,6 @@ export function assignPointColours(solution: GeometrySolution | null): PointColo
     }
     const tnRole3d = pt3.id.includes("pt_tangent")
       ? "tangent"
-      : pt3.id.includes("pt_normal_contact")
-      ? "contact"
       : pt3.id.includes("pt_normal")
       ? "normal"
       : undefined;
@@ -829,11 +855,7 @@ export function assignPointColours(solution: GeometrySolution | null): PointColo
       return buildAssignment(grp);
     }
     if (pointId && (pointId.includes("pt_tangent") || pointId.includes("pt_normal"))) {
-      const tnRole3d = pointId.includes("pt_tangent")
-        ? "tangent"
-        : pointId.includes("pt_normal_contact")
-        ? "contact"
-        : "normal";
+      const tnRole3d = pointId.includes("pt_tangent") ? "tangent" : "normal";
       const syntheticId = `syn3d:${pointId}:${clean}`;
       let synGrp = groups.get(syntheticId);
       if (!synGrp) {
@@ -1037,9 +1059,9 @@ export function sanitizeDimensionLabel(rawLabel: string): string {
   const lhs = label.slice(0, eqIdx).trim();
   const rhs = label.slice(eqIdx + 1).trim();
 
-  // Preserve engineering quantity symbols (L, TL, EL, PL, D, R, H, e, RF, W, h, 4s, πD)
+  // Preserve engineering quantity symbols (L, TL, EL, PL, d, D, r, R, H, W, e, x, θ, h, 4s, πd, πD)
   if (
-    /^(L|TL|EL|PL|D|R|H|W|e|h|4s|πD|R\.?F\.?|Side|Base|Height|Width|Pitch|Major|Minor|Dia|Radius|Axis|Perimeter|Overlap|Across\s+Corners)$/i.test(
+    /^(L|TL|EL|PL|D|R|H|W|e|h|x|θ|4s|πD|πd|R\.?F\.?|Side|Base|Height|Width|Pitch|Major|Minor|Dia|Radius|Axis|Perimeter|Overlap|Across\s+Corners)$/i.test(
       lhs
     )
   ) {
